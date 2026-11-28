@@ -45,8 +45,10 @@ const { launchBrowser } = require("./browser.cjs");
       let trusted = false,
         saved = null,
         seq = 0;
+      const streams = new Map();
       page.on("pageerror", (e) => errors.push(e.message));
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (socket) => {
+        streams.set(new URL(socket.url()).pathname.split("/").at(-2), socket);
         socket.onMessage((m) => frames.push(m));
         socket.send(JSON.stringify({ type: "ready", truncated: false }));
         socket.send(Buffer.from("Restored prompt $ "));
@@ -328,6 +330,7 @@ const { launchBrowser } = require("./browser.cjs");
       } else {
         await surface.locator(".xterm-screen").first().tap();
       }
+      await capture("single-terminal");
       await page.keyboard.type("echo hello");
       assert(
         frames.some((m) => Buffer.isBuffer(m)),
@@ -355,6 +358,32 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Build watch",
         exact: true,
       });
+      async function touchMergeIntoPane(source, targetTab, paneName) {
+        await targetTab.click();
+        const handle = source.locator('[aria-hidden="true"]').first();
+        await handle.evaluate((el) =>
+          el.scrollIntoView({ block: "nearest", inline: "end" }),
+        );
+        const from = await handle.boundingBox();
+        const dest = await surface
+          .getByRole("region", { name: paneName, exact: true })
+          .boundingBox();
+        const cdp = await context.newCDPSession(page);
+        for (const [type, coords] of [
+          [
+            "touchStart",
+            { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+          ],
+          ["touchMove", { x: dest.x + dest.width * 0.75, y: dest.y + 100 }],
+          ["touchEnd", null],
+        ]) {
+          await cdp.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: coords ? [coords] : [],
+          });
+        }
+        await cdp.detach();
+      }
       if (width === 1440) {
         await renamedTab.focus();
         await page.keyboard.press("Alt+ArrowLeft");
@@ -373,10 +402,24 @@ const { launchBrowser } = require("./browser.cjs");
           await surface.getByRole("tab").nth(1).textContent(),
           "Luna",
         );
-        await renamedTab.dragTo(tab1);
+        await tab1.click();
+        const pane = surface.getByRole("region", {
+          name: "Luna terminal",
+          exact: true,
+        });
+        const box = await pane.boundingBox(),
+          from = await renamedTab.boundingBox();
+        await page.mouse.move(from.x + 12, from.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width * 0.8, box.y + 60, {
+          steps: 16,
+        });
+        await page.mouse.move(box.x + box.width * 0.81, box.y + 62);
+        await pane.locator('[data-drop-side="right"]').waitFor();
+        await capture("pane-drop");
+        await page.mouse.up();
       } else {
-        await surface.getByLabel("Group with workspace").click();
-        await page.getByRole("option", { name: "Luna", exact: true }).click();
+        await touchMergeIntoPane(renamedTab, tab1, "Luna terminal");
       }
       await surface.getByRole("separator").waitFor();
       if (width === 1440)
@@ -476,6 +519,47 @@ const { launchBrowser } = require("./browser.cjs");
       await dialog.getByRole("button", { name: "Confirm removal" }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(hosts.length, 1);
+      const live = sessions[0].id;
+      await surface
+        .getByRole("tab", { name: "Production logs", exact: true })
+        .click();
+      await surface.locator(".xterm-screen").first().waitFor();
+      await streams
+        .get(live)
+        .close({ code: 1011, reason: "temporary network interruption" });
+      await surface
+        .getByText("Connection interrupted. Reconnecting…")
+        .waitFor();
+      await surface
+        .getByText("Connection interrupted. Reconnecting…")
+        .waitFor({ state: "hidden" });
+      await show();
+      await surface
+        .getByRole("button", { name: "Connect to Miro", exact: true })
+        .click();
+      const extra = surface.getByRole("tab", { name: "Miro", exact: true });
+      const existing = surface.getByRole("tab", {
+        name: "Production logs",
+        exact: true,
+      });
+      if (width === 402)
+        await touchMergeIntoPane(extra, existing, "Luna terminal");
+      else await extra.dragTo(existing);
+      await surface.getByRole("separator").waitFor();
+      const ending = sessions.pop().id;
+      await streams
+        .get(ending)
+        .close({ code: 1000, reason: "SSH session ended" });
+      await surface.getByRole("separator").waitFor({ state: "hidden" });
+      assert.equal(await surface.getByRole("tab").count(), 2);
+      sessions.pop();
+      await streams
+        .get(live)
+        .close({ code: 1000, reason: "SSH session ended" });
+      await surface
+        .getByRole("button", { name: "Connect to Miro", exact: true })
+        .waitFor();
+      assert.equal(await surface.getByRole("tab").count(), 1);
       assert.deepEqual(errors, []);
       await context.close();
       console.log(

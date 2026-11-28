@@ -24,7 +24,7 @@ export function restoreLayout(saved, sessions) {
           : "catalog",
   };
 }
-export function moveGroup(layout, source, target, position) {
+export function moveGroup(layout, source, target, position, paneId, side) {
   if (source === target) return layout;
   const moved = layout.groups.find((g) => g.id === source);
   if (!moved || !layout.groups.some((g) => g.id === target)) return layout;
@@ -32,10 +32,18 @@ export function moveGroup(layout, source, target, position) {
     index = groups.findIndex((g) => g.id === target);
   if (position === "merge") {
     const group = groups[index];
+    const at = group.ids.indexOf(paneId);
+    const ids = [...group.ids];
+    ids.splice(
+      at < 0 ? ids.length : at + Number(side === "right"),
+      0,
+      ...moved.ids,
+    );
     groups[index] = {
       ...group,
       sessionTitles: { ...group.sessionTitles, ...moved.sessionTitles },
-      ids: [...group.ids, ...moved.ids],
+      ids,
+      weights: { ...group.weights, ...moved.weights },
       split: true,
       focus: moved.focus,
     };
@@ -71,4 +79,31 @@ export function detach(layout, id) {
         ],
   );
   return { groups: next, active: id };
+}
+
+export function removeSession(layout, id) {
+  const index = layout.groups.findIndex((group) => group.ids.includes(id));
+  if (index < 0) return layout;
+  const group = layout.groups[index];
+  const ids = group.ids.filter((member) => member !== id);
+  const groups = [...layout.groups];
+  const nextId = group.id === id ? ids[0] : group.id;
+  if (ids.length) {
+    groups[index] = {
+      ...group,
+      id: nextId,
+      ids,
+      focus: group.focus === id ? ids[0] : group.focus,
+      split: ids.length > 1 && group.split,
+    };
+  } else {
+    groups.splice(index, 1);
+  }
+  return {
+    groups,
+    active:
+      layout.active !== group.id
+        ? layout.active
+        : nextId || groups[Math.min(index, groups.length - 1)]?.id || "catalog",
+  };
 }

@@ -18,11 +18,10 @@ import {
 } from "@tabler/icons-react";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import SearchDropdown from "@/components/ui/search-dropdown";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
-import { restoreLayout, moveGroup, detach } from "./layout.mjs";
+import { restoreLayout, moveGroup, detach, removeSession } from "./layout.mjs";
 
 const base = "/api/ssh-sessions";
 const empty = { groups: [], active: "catalog" };
@@ -150,6 +149,7 @@ export default function Terminals({ owner }) {
   const [drop, setDrop] = useState(null),
     pendingRequests = useRef(new Map()),
     tabstrip = useRef(null),
+    draggedGroup = useRef(null),
     resize = useRef(null),
     area = useRef(null);
   useEffect(() => {
@@ -303,16 +303,20 @@ export default function Terminals({ owner }) {
         return;
       }
     }
+    sessionEnded(id);
+  }
+  function sessionEnded(id) {
     setSessions((old) => old.filter((s) => s.id !== id));
-    setLayout((old) => {
-      const remaining = old.groups
-        .flatMap((g) => g.ids)
-        .filter((value) => value !== id);
-      return restoreLayout(
-        old,
-        remaining.map((id) => ({ id })),
-      );
-    });
+    setLayout((old) => removeSession(old, id));
+  }
+  function paneTarget(element, x) {
+    const bounds = element.getBoundingClientRect();
+    return {
+      type: "merge",
+      id: group.id,
+      paneId: element.dataset.sshPane,
+      side: x < bounds.left + bounds.width / 2 ? "left" : "right",
+    };
   }
   function dropType(target, clientX) {
     const r = target.getBoundingClientRect(),
@@ -326,6 +330,9 @@ export default function Terminals({ owner }) {
         return element?.closest("[data-ssh-detach]")
           ? { type: "detach" }
           : null;
+      const section = element?.closest("[data-ssh-pane]");
+      if (section && group && group.id !== id)
+        return paneTarget(section, event.clientX);
       const tab = element?.closest("[data-ssh-group]");
       return tab && tab.dataset.sshGroup !== id
         ? { id: tab.dataset.sshGroup, type: dropType(tab, event.clientX) }
@@ -356,7 +363,16 @@ export default function Terminals({ owner }) {
         const target = hit(event);
         if (target)
           setLayout((old) =>
-            pane ? detach(old, id) : moveGroup(old, id, target.id, target.type),
+            pane
+              ? detach(old, id)
+              : moveGroup(
+                  old,
+                  id,
+                  target.id,
+                  target.type,
+                  target.paneId,
+                  target.side,
+                ),
           );
         setDrop(null);
       },
@@ -498,10 +514,14 @@ export default function Terminals({ owner }) {
                   }}
                   title={`${groupTitle(g)} · Double-click or press F2 to rename. Alt + Left or Right moves this tab.`}
                   onDragStart={(e) => {
+                    draggedGroup.current = g.id;
                     e.dataTransfer.setData("application/x-porthub-tab", g.id);
                     e.dataTransfer.effectAllowed = "move";
                   }}
-                  onDragEnd={() => setDrop(null)}
+                  onDragEnd={() => {
+                    draggedGroup.current = null;
+                    setDrop(null);
+                  }}
                   onDragOver={(e) => {
                     if (
                       e.dataTransfer.types.includes("application/x-porthub-tab")
@@ -541,7 +561,7 @@ export default function Terminals({ owner }) {
                 {g.ids.length === 1 && (
                   <button
                     type="button"
-                    aria-label={`End ${groupTitle(g)} tab`}
+                    aria-label={`Close ${title(g.ids[0])} session`}
                     onClick={() => setEnding(g.ids[0])}
                     className="mr-1 inline-flex h-11 w-7 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
@@ -592,6 +612,33 @@ export default function Terminals({ owner }) {
               <IconPlus size={18} />
               <span className="hidden sm:inline">Add host</span>
             </Button>
+          )}
+          {group?.ids.length > 1 && (
+            <>
+              <IconButton
+                label={group.split ? "Focus view" : "Split view"}
+                onClick={() => patchGroup((g) => ({ ...g, split: !g.split }))}
+              >
+                {group.split ? (
+                  <IconFocus2 size={16} />
+                ) : (
+                  <IconColumns2 size={16} />
+                )}
+              </IconButton>
+              {!group.split && (
+                <IconButton
+                  label="Next session"
+                  onClick={() =>
+                    patchGroup((g) => ({
+                      ...g,
+                      focus: g.ids[(g.ids.indexOf(g.focus) + 1) % g.ids.length],
+                    }))
+                  }
+                >
+                  <IconTerminal2 size={16} />
+                </IconButton>
+              )}
+            </>
           )}
           {group && (
             <IconButton
@@ -728,66 +775,9 @@ export default function Terminals({ owner }) {
           </div>
         ) : (
           <>
-            {(layout.groups.length > 1 || group.ids.length > 1) && (
-              <div className="flex flex-wrap items-center gap-2 border-b border-border px-2 py-1">
-                {layout.groups.length > 1 && (
-                  <SearchDropdown
-                    aria-label="Group with workspace"
-                    value=""
-                    onChange={(e) =>
-                      setLayout((old) =>
-                        moveGroup(old, group.id, e.target.value, "merge"),
-                      )
-                    }
-                  >
-                    <option value="">Group with…</option>
-                    {layout.groups
-                      .filter((g) => g !== group)
-                      .map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {groupTitle(g)}
-                        </option>
-                      ))}
-                  </SearchDropdown>
-                )}
-                {group.ids.length > 1 && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        patchGroup((g) => ({ ...g, split: !g.split }))
-                      }
-                    >
-                      {group.split ? (
-                        <IconFocus2 size={15} />
-                      ) : (
-                        <IconColumns2 size={15} />
-                      )}{" "}
-                      {group.split ? "Focus view" : "Split view"}
-                    </Button>
-                    {!group.split && (
-                      <SearchDropdown
-                        aria-label="Focused session"
-                        value={group.focus}
-                        onChange={(e) =>
-                          patchGroup((g) => ({ ...g, focus: e.target.value }))
-                        }
-                      >
-                        {group.ids.map((id) => (
-                          <option key={id} value={id}>
-                            {title(id)}
-                          </option>
-                        ))}
-                      </SearchDropdown>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
             <div
               ref={area}
-              className="flex min-h-0 min-w-0 flex-1 overflow-x-auto bg-[#101318]"
+              className={`flex min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group.split && group.ids.length > 1 ? "p-1.5" : ""}`}
             >
               {group.ids
                 .filter((id) => group.split || id === group.focus)
@@ -799,7 +789,7 @@ export default function Terminals({ owner }) {
                         aria-orientation="vertical"
                         aria-label={`Resize ${title(id)}`}
                         tabIndex={0}
-                        className="w-2 shrink-0 cursor-col-resize touch-none bg-border hover:bg-primary focus-visible:bg-primary"
+                        className="w-1.5 shrink-0 cursor-col-resize touch-none bg-black hover:bg-zinc-700"
                         onPointerDown={(e) =>
                           startResize(e, group.ids[index - 1], id)
                         }
@@ -837,11 +827,53 @@ export default function Terminals({ owner }) {
                     )}
                     <section
                       aria-label={title(id) + " terminal"}
-                      className="flex min-h-0 min-w-[12rem] flex-col"
+                      data-ssh-pane={id}
+                      onPointerDown={() => {
+                        if (group.focus !== id)
+                          patchGroup((g) => ({ ...g, focus: id }));
+                      }}
+                      onDragOver={(event) => {
+                        if (
+                          draggedGroup.current === group.id ||
+                          !event.dataTransfer.types.includes(
+                            "application/x-porthub-tab",
+                          )
+                        )
+                          return;
+                        event.preventDefault();
+                        setDrop(paneTarget(event.currentTarget, event.clientX));
+                      }}
+                      onDragLeave={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget))
+                          setDrop(null);
+                      }}
+                      onDrop={(event) => {
+                        const source = event.dataTransfer.getData(
+                          "application/x-porthub-tab",
+                        );
+                        if (!source) return;
+                        event.preventDefault();
+                        const target = paneTarget(
+                          event.currentTarget,
+                          event.clientX,
+                        );
+                        setLayout((old) =>
+                          moveGroup(
+                            old,
+                            source,
+                            group.id,
+                            "merge",
+                            id,
+                            target.side,
+                          ),
+                        );
+                        setDrop(null);
+                      }}
+                      className={`relative flex min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${group.split && group.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
                       style={{ flex: `${group.weights?.[id] || 1} 1 0%` }}
                     >
-                      <div className="flex h-9 items-center gap-1 bg-zinc-900 px-2 text-xs text-zinc-200">
-                        {group.ids.length > 1 ? (
+                      {group.ids.length > 1 && (
+                        <div className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
                             aria-label={`Drag ${title(id)} pane`}
@@ -859,28 +891,42 @@ export default function Terminals({ owner }) {
                           >
                             <IconGripVertical size={16} />
                           </span>
-                        ) : (
-                          <IconTerminal2 size={14} />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">
-                          {title(id)}
-                        </span>
-                        {group.ids.length > 1 && (
+                          <span className="min-w-0 flex-1 truncate">
+                            {title(id)}{" "}
+                            <small className="text-zinc-500">
+                              ssh {byId.get(id)?.username}
+                            </small>
+                          </span>
+                          {group.ids.length > 1 && (
+                            <IconButton
+                              label={`Move ${title(id)} to separate tab`}
+                              onClick={() =>
+                                setLayout((old) => detach(old, id))
+                              }
+                            >
+                              <IconArrowBarToRight size={15} />
+                            </IconButton>
+                          )}
                           <IconButton
-                            label={`Move ${title(id)} to separate tab`}
-                            onClick={() => setLayout((old) => detach(old, id))}
+                            label={`Close ${title(id)} session`}
+                            onClick={() => setEnding(id)}
                           >
-                            <IconArrowBarToRight size={15} />
+                            <IconX size={15} />
                           </IconButton>
-                        )}
-                        <IconButton
-                          label={`Close ${title(id)} session`}
-                          onClick={() => setEnding(id)}
-                        >
-                          <IconX size={15} />
-                        </IconButton>
-                      </div>
-                      <SessionPane id={id} autoFocus={id === group.focus} />
+                        </div>
+                      )}
+                      <SessionPane
+                        id={id}
+                        autoFocus={id === group.focus}
+                        onEnd={sessionEnded}
+                      />
+                      {drop?.paneId === id && (
+                        <div
+                          aria-hidden
+                          data-drop-side={drop.side}
+                          className={`pointer-events-none absolute inset-y-0 z-10 w-1/2 rounded-md bg-emerald-500/30 ${drop.side === "right" ? "right-0" : "left-0"}`}
+                        />
+                      )}
                     </section>
                   </Fragment>
                 ))}

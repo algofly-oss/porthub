@@ -13,8 +13,10 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, autoFocus }) {
+export default function SessionPane({ id, autoFocus, onEnd }) {
   const element = useRef(null);
+  const endCallback = useRef(onEnd);
+  endCallback.current = onEnd;
   const selected = useRef(autoFocus);
   const readyTerminal = useRef(null);
   useEffect(() => {
@@ -41,9 +43,10 @@ export default function SessionPane({ id, autoFocus }) {
       setMessage("Connecting…");
       term = new Terminal({
         cursorBlink: true,
-        fontSize: 13,
+        fontSize: 14,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 4000,
-        theme: { background: "#101318", foreground: "#e1e5eb" },
+        theme: { background: "#000000", foreground: "#e1e5eb" },
       });
       fit = new FitAddon();
       term.loadAddon(fit);
@@ -103,7 +106,11 @@ export default function SessionPane({ id, autoFocus }) {
       };
       socket.onclose = async (event) => {
         if (disposed) return;
-        if (event.code === 1000 || event.code === 1008) {
+        if (event.code === 1000) {
+          endCallback.current(id);
+          return;
+        }
+        if (event.code === 1008) {
           setEnded(true);
           setMessage(event.reason || "Session closed.");
           return;
@@ -114,11 +121,11 @@ export default function SessionPane({ id, autoFocus }) {
           });
           const data = response.ok ? await response.json() : null;
           if (disposed) return;
-          if (
-            response.status === 401 ||
-            response.status === 403 ||
-            (data && !data.sessions.some((s) => s.id === id))
-          ) {
+          if (data && !data.sessions.some((s) => s.id === id)) {
+            endCallback.current(id);
+            return;
+          }
+          if (response.status === 401 || response.status === 403) {
             setEnded(true);
             setMessage("Session closed.");
             return;
@@ -147,7 +154,7 @@ export default function SessionPane({ id, autoFocus }) {
     };
   }, [id, attempt]);
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#101318]">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#000000]">
       {message && (
         <div
           className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"
@@ -165,7 +172,7 @@ export default function SessionPane({ id, autoFocus }) {
           )}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-hidden px-2 py-1" ref={element} />
+      <div className="min-h-0 flex-1 overflow-hidden p-2" ref={element} />
     </div>
   );
 }
