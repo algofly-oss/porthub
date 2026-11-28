@@ -2,6 +2,7 @@
 mod broker;
 mod client;
 mod groups;
+mod legacy;
 mod route;
 mod vault;
 mod test_connection;

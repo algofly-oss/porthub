@@ -184,6 +184,7 @@ async fn registered_jump_inline_jump_and_custom_destination_keep_the_same_shell(
     let app = Arc::new(App::new(
         crate::config::Config {
             machine_online_ttl_millis: 600000,
+            gateway_public_ip: std::env::var("PORTHUB_TEST_SSH_BIND_IP").ok(),
             ..Default::default()
         },
         db.clone(),
@@ -211,7 +212,12 @@ async fn exercise_route(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .await?;
     app.collection("machines").insert_one(doc!{"_id":machine,"user_id":owner,"name":"Outer jump","token":&machine_token,"last_seen_at":mongodb::bson::DateTime::now(),"ssh_terminal_state":"ready"}).await?;
 
-    let endpoint = TcpListener::bind("127.0.0.1:0").await?;
+    let bind_ip = app
+        .config
+        .gateway_public_ip
+        .as_deref()
+        .unwrap_or("127.0.0.1");
+    let endpoint = TcpListener::bind((bind_ip, 0)).await?;
     let destination = endpoint.local_addr()?;
     let endpoint_password = Uuid::new_v4().to_string();
     let pem = keypair(dir, "user")?;
@@ -294,6 +300,64 @@ async fn exercise_route(app: Arc<App>, dir: &FsPath) -> Result<()> {
             anyhow::Ok(id.to_owned())
         }
     };
+    if let Some(ip) = &app.config.gateway_public_ip {
+        let filter = doc! {"_id":machine,"user_id":owner};
+        app.collection("machines")
+            .update_one(
+                filter.clone(),
+                doc! {"$set":{"ssh_terminal_state":"upgrade_required","local_ip":ip}},
+            )
+            .await?;
+        let mapping=app.collection("connections").insert_one(doc!{"user_id":owner,"machine_id":machine,"enabled":true,"internal_ip":"127.0.0.1","internal_port":22,"external_port":i32::from(destination.port())}).await?;
+        for (target, port) in [(ip.as_str(), destination.port()), ("legacy.phub", 22)] {
+            let profile = json!({"name":"Legacy","host":target,"port":port,"machineId":machine.to_hex(),"username":"fixture","method":"password","password":endpoint_password});
+            let probe = |c: Vec<Value>| {
+                http.post(format!("{base}/ssh-hosts/test"))
+                    .header("cookie", &cookie)
+                    .json(&json!({"profile":profile,"confirmations":c}))
+                    .send()
+            };
+            let challenge = probe(vec![]).await?;
+            ensure!(challenge.status() == StatusCode::CONFLICT);
+            let d = challenge.json::<Value>().await?["detail"].clone();
+            ensure!(d["reachableAddress"] == destination.to_string());
+            let accepted = json!({"position":0,"host":target,"machineId":machine.to_hex(),"port":port,"fingerprint":d["fingerprint"]});
+            ensure!(
+                probe(vec![accepted.clone()])
+                    .await?
+                    .error_for_status()?
+                    .json::<Value>()
+                    .await?["ok"]
+                    == true
+            );
+            app.collection("machines")
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set":{"ssh_terminal_state":"disabled"}},
+                )
+                .await?;
+            ensure!(probe(vec![accepted]).await?.status() == StatusCode::FORBIDDEN);
+            app.collection("machines")
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set":{"ssh_terminal_state":"upgrade_required"}},
+                )
+                .await?;
+        }
+        app.collection("connections")
+            .update_one(
+                doc! {"_id":mapping.inserted_id},
+                doc! {"$set":{"public_access":{"pin":true}}},
+            )
+            .await?;
+        let routes = super::super::legacy::candidates(&app, owner, machine, "legacy.phub", 22)
+            .await
+            .map_err(api_error)?;
+        ensure!(routes.unwrap().is_empty());
+        app.collection("machines")
+            .update_one(filter, doc! {"$set":{"ssh_terminal_state":"ready"}})
+            .await?;
+    }
     let jump=add(json!({"name":"Registered jump","host":"jump-fixture.phub","port":entry.port(),"machineId":machine.to_hex(),"username":"jump-user","method":"password","password":a.password})).await?;
     for method in ["password", "key", "certificate"] {
         let mut target = json!({"name":format!("Target {method}"),"host":b.expected_host,"port":destination.port(),"username":"fixture","method":method,"jumpHostId":jump,"jumpHosts":[{"host":a.expected_host,"port":midpoint.port(),"username":"jump-user","method":"password","password":b.password}]});

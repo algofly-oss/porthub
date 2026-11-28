@@ -44,6 +44,7 @@ pub(super) async fn authenticate<S>(
     hop: &vault::Hop,
     trust: test_connection::Trust<'_>,
     position: usize,
+    fallback: Option<legacy::Endpoint>,
     socket: S,
 ) -> ApiResult<client::Handle<Verify>>
 where
@@ -87,7 +88,17 @@ where
     if expected.as_ref() != Some(&fingerprint) {
         let mut err = ApiError::new(StatusCode::CONFLICT, "Confirm SSH host identity.");
         err.detail = json!({"code":"host_key_confirmation_required","fingerprint":fingerprint,"algorithm":algorithm,"previousFingerprint":previous,"hostId":id.to_hex(),"hopIndex":hop.index,"host":hop.host,"position":position,"port":hop.port,"machineId":hop.machine_id.map(|id|id.to_hex())});
+        if let Some(endpoint) = fallback {
+            err.detail["reachableAddress"] = json!(endpoint.address.to_string());
+        }
         return Err(err);
+    }
+    if let Some(endpoint) = fallback {
+        let id = hop.machine_id.ok_or_else(missing)?;
+        let routes = legacy::candidates(app, owner, id, &hop.host, hop.port).await?;
+        if !routes.is_some_and(|v| v.contains(&endpoint)) {
+            return Err(unavailable());
+        }
     }
     let mut ssh = result.map_err(|_| unavailable())?;
     if matches!(trust, test_connection::Trust::Saved(_)) {

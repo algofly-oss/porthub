@@ -26,6 +26,7 @@ pub(super) async fn connect(
     let mut jumps: Vec<Connection> = Vec::new();
     let mut current: Option<Connection> = None;
     for (position, hop) in hops.into_iter().enumerate() {
+        let mut fallback = None;
         let socket: BoxStream = if let Some(previous) = current.as_ref() {
             // Resolve on the jump host. Gateway DNS may not know a private name.
             let channel = tokio::time::timeout(
@@ -42,11 +43,37 @@ pub(super) async fn connect(
             .map_err(|_| jump_unavailable())?;
             Box::new(channel.into_stream())
         } else if let Some(machine) = hop.machine_id {
-            Box::new(crate::registered_ssh_transport::dial(app, owner, machine, hop.port).await?)
+            match crate::registered_ssh_transport::dial(app, owner, machine, hop.port).await {
+                Ok(socket) => Box::new(socket),
+                Err(error) if error.status == StatusCode::CONFLICT => {
+                    let Some(routes) =
+                        super::legacy::candidates(app, owner, machine, &hop.host, hop.port).await?
+                    else {
+                        return Err(error);
+                    };
+                    let mut selected = None;
+                    for route in routes {
+                        if let Ok(Ok(stream)) = tokio::time::timeout(
+                            Duration::from_secs(4),
+                            TcpStream::connect(route.address),
+                        )
+                        .await
+                        {
+                            stream.set_nodelay(true).map_err(|_| unavailable())?;
+                            selected = Some(stream);
+                            fallback = Some(route);
+                            break;
+                        }
+                    }
+                    Box::new(selected.ok_or_else(||ApiError::new(StatusCode::BAD_GATEWAY,"This agent has no SSH bridge or reachable SSH endpoint. Choose its reachable address, expose its SSH port, or update the agent."))?)
+                }
+                Err(error) => return Err(error),
+            }
         } else {
             dial_network(&hop.host, hop.port).await?
         };
-        let connection = client::authenticate(app, owner, &hop, trust, position, socket).await?;
+        let connection =
+            client::authenticate(app, owner, &hop, trust, position, fallback, socket).await?;
         if let Some(previous) = current.replace(connection) {
             jumps.push(previous);
         }

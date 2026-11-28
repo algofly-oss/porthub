@@ -168,7 +168,7 @@ impl Scope {
         if self.machines.is_empty() {
             return Ok(true);
         }
-        Ok(app.collection("machines").count_documents(doc!{"_id":{"$in":&self.machines},"user_id":owner,"enabled":{"$ne":false},"deletion_pending":{"$ne":true},"kind":{"$ne":"virtual_host"}}).await?==self.machines.len() as u64)
+        Ok(app.collection("machines").count_documents(doc!{"_id":{"$in":&self.machines},"user_id":owner,"ssh_terminal_state":{"$ne":"disabled"},"private_owner_revoked":{"$ne":true},"enabled":{"$ne":false},"deletion_pending":{"$ne":true},"kind":{"$ne":"virtual_host"}}).await?==self.machines.len() as u64)
     }
 }
 fn parsed(s: &str) -> ApiResult<ObjectId> {
