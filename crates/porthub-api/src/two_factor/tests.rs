@@ -66,7 +66,7 @@ async fn exercise(app: Arc<App>) -> Result<()> {
             let mut user = accounts::hash_password(password.clone())
                 .await
                 .map_err(err)?;
-            user.extend(doc! {"_id":id,"name":"Fixture","username":&name});
+            user.extend(doc! {"_id":id,"name":"Fixture","username":&name,"role":"user"});
             app.collection("users").insert_one(user).await?;
             let token = uuid::Uuid::new_v4().to_string();
             app.collection("user_sessions")
