@@ -1,6 +1,7 @@
 //! Owner-only shells retained in this gateway process while browser viewers reconnect.
 mod broker;
 mod client;
+mod groups;
 mod route;
 mod vault;
 use crate::{
@@ -29,6 +30,9 @@ pub fn router() -> Router<Arc<App>> {
             "/api/ssh-hosts/{id}",
             get(vault::get).put(vault::put).delete(vault::remove),
         )
+        .route("/api/ssh-groups", axum::routing::post(groups::create))
+        .route("/api/ssh-groups/{id}", axum::routing::patch(groups::rename).delete(groups::delete))
+        .route("/api/ssh-hosts/{id}/group", axum::routing::patch(groups::assign))
         .route("/api/ssh-sessions", get(broker::list).post(create))
         .route(
             "/api/ssh-sessions/{id}",

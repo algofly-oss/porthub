@@ -185,7 +185,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
     app.collection("user_sessions")
         .insert_one(doc! {"_id":&token,"user_id":owner.to_hex()})
         .await?;
-    app.collection("machines").insert_one(doc!{"_id":id,"user_id":owner,"name":"SSH fixture","local_ip":"192.168.50.10","token":&agent,"last_seen_at":mongodb::bson::DateTime::now(),"ssh_terminal_state":"ready"}).await?;
+    app.collection("machines").insert_one(doc!{"_id":id,"user_id":owner,"name":"SSH fixture","client_os":"linux","client_os_id":"ubuntu","client_os_name":"Ubuntu 24.04","local_ip":"192.168.50.10","token":&agent,"last_seen_at":mongodb::bson::DateTime::now(),"ssh_terminal_state":"ready"}).await?;
     let pem = keypair(dir, "user")?;
     let host = keypair(dir, "host")?;
     keypair(dir, "ca")?;
@@ -365,6 +365,96 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 == StatusCode::NO_CONTENT
         );
         if method == "password" {
+            let groups_url = format!("{base}/api/ssh-groups");
+            let group = http
+                .post(&groups_url)
+                .header("cookie", &cookie)
+                .json(&json!({"name":"Servers"}))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+            ensure!(group["hostCount"] == 0);
+            let gid = group["id"].as_str().context("group ID")?;
+            let group_url = format!("{groups_url}/{gid}");
+            let move_url = format!("{settings}/{profile}/group");
+            let before = vault::row(&app, owner, ObjectId::parse_str(&profile)?)
+                .await
+                .map_err(|e| anyhow!("{}", e.detail))?
+                .unwrap();
+            ensure!(
+                http.patch(&move_url)
+                    .header("cookie", &foreign_cookie)
+                    .json(&json!({"groupId":gid}))
+                    .send()
+                    .await?
+                    .status()
+                    == StatusCode::NOT_FOUND
+            );
+            ensure!(
+                http.delete(&group_url)
+                    .header("cookie", &foreign_cookie)
+                    .send()
+                    .await?
+                    .status()
+                    == StatusCode::NOT_FOUND
+            );
+            ensure!(
+                http.patch(&move_url)
+                    .header("cookie", &cookie)
+                    .json(&json!({"groupId":gid}))
+                    .send()
+                    .await?
+                    .status()
+                    == StatusCode::NO_CONTENT
+            );
+            let renamed = http
+                .patch(&group_url)
+                .header("cookie", &cookie)
+                .json(&json!({"name":"Work"}))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+            ensure!(renamed["hostCount"] == 1 && renamed["name"] == "Work");
+            let catalog = http
+                .get(&settings)
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+            ensure!(catalog["groups"][0] == renamed && catalog["hosts"][0]["groupId"] == gid);
+            ensure!(
+                catalog["machines"][0]["os"] == "linux"
+                    && catalog["machines"][0]["distro"] == "ubuntu"
+                    && catalog["machines"][0].get("token").is_none()
+            );
+            let foreign_catalog = http
+                .get(&settings)
+                .header("cookie", &foreign_cookie)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+            ensure!(foreign_catalog["groups"] == json!([]));
+            http.delete(&group_url)
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .error_for_status()?;
+            let after = vault::row(&app, owner, ObjectId::parse_str(&profile)?)
+                .await
+                .map_err(|e| anyhow!("{}", e.detail))?
+                .unwrap();
+            ensure!(
+                before == after,
+                "moving and deleting SSH folders changed a profile"
+            );
             let mut rotated = req.clone();
             rotated["requestId"] = json!(Uuid::new_v4());
             rotated["trustedFingerprint"] = json!("SHA256:incorrect");

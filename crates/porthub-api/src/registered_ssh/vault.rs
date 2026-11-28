@@ -192,6 +192,7 @@ fn embedded(d: &Document) -> impl Iterator<Item = &Document> {
 }
 fn meta(d: &Document) -> Value {
     let mut v = metadata_endpoint(d);
+    v["groupId"] = json!(d.get_object_id("group_id").ok().map(|v| v.to_hex()));
     v["id"] = json!(store::id(d.get("_id")));
     v["name"] = json!(store::string(d, "name"));
     v["jumpHostId"] = json!(d.get_object_id("jump_host_id").ok().map(|v| v.to_hex()));
@@ -209,14 +210,15 @@ pub(super) async fn list(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult
         .await?
         .try_collect()
         .await?;
+    let groups = groups::catalog(&app, o, &rows).await?;
     let machines = address_choices(&app, o).await?;
     Ok(Json(
-        json!({"hosts":rows.iter().map(meta).collect::<Vec<_>>(),"machines":machines}),
+        json!({"hosts":rows.iter().map(meta).collect::<Vec<_>>(),"machines":machines,"groups":groups}),
     ))
 }
 async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
     use futures_util::TryStreamExt;
-    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"kind":{"$ne":"virtual_host"},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"name":1,"public_ip":1,"local_ip":1}).sort(doc!{"name":1}).await?.try_collect().await?;
+    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"kind":{"$ne":"virtual_host"},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"name":1,"public_ip":1,"local_ip":1,"client_os":1,"client_os_id":1,"client_os_name":1}).sort(doc!{"name":1}).await?.try_collect().await?;
     let mut addresses = std::collections::HashMap::<ObjectId, Vec<String>>::new();
     let prefs = app
         .collection("private_networks")
@@ -242,11 +244,43 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
             }
         }
     }
-    Ok(hosts.iter().filter_map(|m|{let id=m.get_object_id("_id").ok()?;let mut private=addresses.remove(&id).unwrap_or_default();
-        if let Ok(ip)=m.get_str("local_ip"){if ip.parse::<std::net::IpAddr>().is_ok(){private.push(ip.to_owned());}}
-        private.sort();private.dedup();
-        let public=m.get_str("public_ip").ok().filter(|ip|ip.parse::<std::net::IpAddr>().is_ok()).into_iter().collect::<Vec<_>>();
-        Some(json!({"id":id.to_hex(),"name":store::string(m,"name"),"privateAddresses":private,"publicAddresses":public}))}).collect())
+    let mut machines = Vec::new();
+    for machine in hosts {
+        let Ok(id) = machine.get_object_id("_id") else {
+            continue;
+        };
+        let mut private = addresses.remove(&id).unwrap_or_default();
+        let ip = |field| {
+            machine
+                .get_str(field)
+                .ok()
+                .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+        };
+        if let Some(local) = ip("local_ip") {
+            private.push(local.to_owned());
+        }
+        private.sort();
+        private.dedup();
+        let os = machine
+            .get_str("client_os")
+            .ok()
+            .filter(|v| matches!(*v, "windows" | "linux" | "macos"));
+        let platform = machine
+            .get_str("client_os_name")
+            .ok()
+            .filter(|v| v.chars().count() <= 160 && !v.chars().any(char::is_control));
+        let distro = machine.get_str("client_os_id").ok().filter(|v| {
+            v.len() <= 64
+                && v.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        });
+        machines.push(json!({
+            "id":id.to_hex(), "name":store::string(&machine,"name"),
+            "os":os, "platform":platform, "distro":distro,
+            "privateAddresses":private, "publicAddresses":ip("public_ip").into_iter().collect::<Vec<_>>()
+        }));
+    }
+    Ok(machines)
 }
 pub(super) async fn get(
     State(app): State<Arc<App>>,
@@ -512,6 +546,15 @@ async fn save(
                 format!("hops.{i}.fingerprint"),
                 hop.get_str("fingerprint").ok(),
             );
+        }
+        if let Some(group) = app
+            .collection(COLLECTION)
+            .find_one(doc! {"_id":id,"user_id":o})
+            .projection(doc! {"group_id":1})
+            .await?
+            .and_then(|current| current.get_object_id("group_id").ok())
+        {
+            d.insert("group_id", group);
         }
         let result = app.collection(COLLECTION).replace_one(filter, &d).await?;
         if result.matched_count != 1 {
