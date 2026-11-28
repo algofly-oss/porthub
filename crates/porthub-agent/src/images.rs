@@ -311,6 +311,8 @@ fn clipboard_pixels() -> Result<image::RgbaImage> {
 
 struct UploadImage {
     encoded: Vec<u8>,
+    #[cfg(target_os = "macos")]
+    generation: Option<isize>,
     // Retain common screenshot sizes for a direct byte comparison. Large captures
     // can use their lossless wire payload to verify a subsequent clipboard read.
     pixels: Option<image::RgbaImage>,
@@ -339,7 +341,56 @@ impl UploadImage {
         }
         ensure!(encoded.len() <= MAX_BYTES, "Clipboard image exceeds 50 MB");
         let pixels = (image.as_raw().len() <= 16 * 1024 * 1024).then_some(image);
-        Ok(Self { encoded, pixels })
+        Ok(Self { encoded, pixels, #[cfg(target_os = "macos")] generation: None })
+    }
+
+    fn capture() -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            Self::from_mac_board(&board, clipboard_pixels)
+        }
+        #[cfg(not(target_os = "macos"))]
+        Self::from_pixels(clipboard_pixels()?)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn from_mac_board(board: &objc2_app_kit::NSPasteboard, pixels: impl FnOnce() -> Result<image::RgbaImage>) -> Result<Self> {
+        let generation = board.changeCount();
+        // PNG-only screenshot producers need no TIFF conversion. Keep the
+        // portal's usual decode/normalize path authoritative over public bytes.
+        let png = board.dataForType(unsafe { objc2_app_kit::NSPasteboardTypePNG })
+            .filter(|data| data.len() > 0 && data.len() <= MAX_BYTES)
+            .map(|data| data.to_vec())
+            .filter(|data| image::guess_format(data).ok() == Some(image::ImageFormat::Png));
+        if let Some(png) = &png {
+            let (width, height) = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png).into_dimensions()?;
+            ensure!((1..=32 * 1024 * 1024).contains(&(u64::from(width) * u64::from(height))),
+                "Clipboard image exceeds 32 megapixels or is empty");
+        }
+        let encoded = match png {
+            Some(png) if png.len() <= 1024 * 1024 => png,
+            Some(png) => {
+                // A large PNG may compress much better; retain whichever wire
+                // representation is smaller. PNG-only pasteboards can still upload.
+                let rgba = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?.into_rgba8();
+                match Self::from_pixels(rgba) {
+                    Ok(alternative) if alternative.encoded.len() < png.len() => alternative.encoded,
+                    _ => png,
+                }
+            }
+            None => Self::from_pixels(pixels()?)?.encoded,
+        };
+        ensure!(board.changeCount() == generation, "Clipboard changed while reading the image");
+        Ok(Self { encoded, pixels: None, generation: Some(generation) })
+    }
+
+    fn unchanged(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(generation) = self.generation {
+            return objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() == generation;
+        }
+        clipboard_pixels().is_ok_and(|current| self.matches(&current))
     }
 
     fn matches(&self, current: &image::RgbaImage) -> bool {
@@ -399,7 +450,7 @@ async fn upload_clipboard(args: Args) -> Result<()> {
     } else {
         crate::service::Layout::system()?
     };
-    let mut original = match tokio::task::spawn_blocking(|| UploadImage::from_pixels(clipboard_pixels()?)).await? {
+    let mut original = match tokio::task::spawn_blocking(UploadImage::capture).await? {
         Ok(original) => original,
         Err(error) => {
             if let Some(url) = clipboard_upload_url(registration)? {
@@ -422,7 +473,11 @@ async fn upload_clipboard(args: Args) -> Result<()> {
     let reply = tokio::time::timeout(Duration::from_secs(330), async {
         stream.write_all(&header).await?;
         stream.write_all(&original.encoded).await?;
-        if original.pixels.is_some() {
+        #[cfg(target_os = "macos")]
+        let release_encoded = original.generation.is_some() || original.pixels.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let release_encoded = original.pixels.is_some();
+        if release_encoded {
             // A raw comparison is available, release the wire payload during the upload.
             original.encoded = Vec::new();
         }
@@ -453,7 +508,7 @@ async fn upload_clipboard(args: Args) -> Result<()> {
     let registration_id = registration.id.clone();
     let registration_user = registration.user;
     tokio::task::spawn_blocking(move || {
-        ensure!(clipboard_pixels().is_ok_and(|current| original.matches(&current)),"Image uploaded. Clipboard changed during upload, so it was preserved. Copy the URL from Hosted images.");
+        ensure!(original.unchanged(),"Image uploaded. Clipboard changed during upload, so it was preserved. Copy the URL from Hosted images.");
         copy_url(&url)?;
         if let Err(error) = remember_upload(&registration_id, registration_user, &url) {
             eprintln!("Image link copied, but its repeat-paste record could not be saved: {error}");
@@ -581,6 +636,30 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn named_mac_pasteboard_keeps_native_png_and_detects_replacement() {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+        use objc2_foundation::NSData;
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let pixels = image::RgbaImage::from_pixel(5, 4, image::Rgba([40, 12, 190, 128]));
+        let mut png = Cursor::new(Vec::new());
+        pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        board.clearContents();
+        assert!(board.setData_forType(Some(&NSData::with_bytes(png.get_ref())), unsafe { NSPasteboardTypePNG }));
+        let upload = UploadImage::from_mac_board(&board, || panic!("small PNG must skip TIFF decode")).unwrap();
+        assert_eq!(upload.encoded, *png.get_ref());
+        assert_eq!(upload.generation, Some(board.changeCount()));
+        board.clearContents();
+        assert_ne!(upload.generation, Some(board.changeCount()));
+        let raced = UploadImage::from_mac_board(&board, || {
+            board.clearContents();
+            Ok(pixels)
+        });
+        assert!(raced.is_err());
+        unsafe { board.releaseGlobally() };
+    }
+
     #[test]
     fn multipart_threshold_keeps_small_uploads_on_one_request() {
         assert!(!use_parallel_upload(IMAGE_PART_BYTES - 1, true));

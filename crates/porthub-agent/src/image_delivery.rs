@@ -205,18 +205,25 @@ fn release_modifiers() -> Result<()> {
 }
 #[cfg(target_os = "macos")]
 fn foreground() -> Result<String> {
-    let id = output("osascript", &["-e", "tell application \"System Events\" to get unix id of first application process whose frontmost is true"])
-        .context("Allow PortHub desktop automation in macOS Privacy & Security settings")?;
-    ensure!(!id.is_empty(), "No focused desktop application");
-    Ok(id)
+    let pid = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()
+        .context("No focused desktop application")?.processIdentifier();
+    ensure!(pid > 0, "No focused desktop application");
+    Ok(pid.to_string())
 }
 #[cfg(target_os = "macos")]
-fn paste(_window: &str) -> Result<()> {
+fn paste(window: &str) -> Result<()> {
+    let pid: i32 = window.parse()?;
+    // Focus can change while System Events starts. Check again in the process
+    // issuing the keystroke, immediately before delivery.
+    let script = format!(r#"tell application "System Events"
+if (unix id of first application process whose frontmost is true) is not {pid} then error "Focus changed; paste the copied link manually."
+keystroke "v" using command down
+end tell"#);
     output(
         "osascript",
         &[
             "-e",
-            "tell application \"System Events\" to keystroke \"v\" using command down",
+            &script,
         ],
     )?;
     Ok(())
