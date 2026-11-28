@@ -5,6 +5,7 @@ import {
   IconColumns2,
   IconFocus2,
   IconPlus,
+  IconPencil,
   IconSearch,
   IconSettings,
   IconTerminal2,
@@ -72,8 +73,10 @@ export default function Terminals({ owner }) {
   const [settings, setSettings] = useState(null),
     [challenge, setChallenge] = useState(null),
     [ending, setEnding] = useState(null);
+  const [rename, setRename] = useState(null);
   const [drop, setDrop] = useState(null),
     pendingRequests = useRef(new Map()),
+    tabstrip = useRef(null),
     resize = useRef(null),
     area = useRef(null);
   useEffect(() => {
@@ -106,6 +109,11 @@ export default function Terminals({ owner }) {
     } catch {}
   }, [ready, key, layout]);
   const group = layout.groups.find((g) => g.id === layout.active);
+  useEffect(() => {
+    tabstrip.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [layout.active, layout.groups.length]);
   const byId = new Map(sessions.map((s) => [s.id, s]));
   function title(id) {
     const s = byId.get(id);
@@ -118,9 +126,33 @@ export default function Terminals({ owner }) {
     );
   }
   function groupTitle(g) {
+    if (g.title) return g.title;
     return g.ids.length === 1
       ? title(g.ids[0])
       : `${title(g.ids[0])} +${g.ids.length - 1}`;
+  }
+  function startRename(g) {
+    setRename({ id: g.id, value: groupTitle(g), workspace: g.ids.length > 1 });
+  }
+  function saveRename(event) {
+    event.preventDefault();
+    const name = rename.value.trim().slice(0, 120);
+    if (!name) return;
+    setLayout((old) => ({
+      ...old,
+      groups: old.groups.map((g) => {
+        if (g.id !== rename.id) return g;
+        return {
+          ...g,
+          title: name,
+          sessionTitles:
+            g.ids.length === 1
+              ? { ...g.sessionTitles, [g.ids[0]]: name }
+              : g.sessionTitles,
+        };
+      }),
+    }));
+    setRename(null);
   }
   function patchGroup(fn) {
     setLayout((old) => ({
@@ -317,6 +349,7 @@ export default function Terminals({ owner }) {
             <IconPlus size={18} />
           </IconButton>
           <div
+            ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
             className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
@@ -327,7 +360,14 @@ export default function Terminals({ owner }) {
                 role="tab"
                 aria-selected={g === group}
                 draggable
+                onDoubleClick={() => startRename(g)}
+                aria-keyshortcuts="F2"
                 onKeyDown={(e) => {
+                  if (e.key === "F2") {
+                    e.preventDefault();
+                    startRename(g);
+                    return;
+                  }
                   if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
                   const delta = e.key === "ArrowLeft" ? -1 : 1,
                     neighbor = layout.groups[layout.groups.indexOf(g) + delta];
@@ -349,7 +389,7 @@ export default function Terminals({ owner }) {
                     ]?.focus();
                   }
                 }}
-                title="Alt + Left or Right moves this tab"
+                title="Double-click or press F2 to rename. Alt + Left or Right moves this tab."
                 onDragStart={(e) => {
                   e.dataTransfer.setData("application/x-porthub-tab", g.id);
                   e.dataTransfer.effectAllowed = "move";
@@ -379,6 +419,14 @@ export default function Terminals({ owner }) {
               </button>
             ))}
           </div>
+          {group && (
+            <IconButton
+              label={group.ids.length > 1 ? "Rename workspace" : "Rename tab"}
+              onClick={() => startRename(group)}
+            >
+              <IconPencil size={16} />
+            </IconButton>
+          )}
         </div>
         {error && (
           <div
@@ -570,6 +618,41 @@ export default function Terminals({ owner }) {
               setSettings(null);
             }}
           />
+        </Dialog>
+      )}
+      {rename && (
+        <Dialog
+          opened
+          title={rename.workspace ? "Rename workspace" : "Rename tab"}
+          onClose={() => setRename(null)}
+        >
+          <form className="space-y-4" onSubmit={saveRename}>
+            <label className="block text-sm font-medium">
+              Title
+              <input
+                data-autofocus
+                maxLength={120}
+                value={rename.value}
+                onFocus={(event) => event.target.select()}
+                onChange={(event) =>
+                  setRename({ ...rename, value: event.target.value })
+                }
+                className="mt-1 block w-full rounded-md border border-input bg-control px-3 py-2 text-base sm:text-sm"
+              />
+            </label>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={!rename.value.trim()}>
+                Save title
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setRename(null)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
         </Dialog>
       )}
       {challenge && (

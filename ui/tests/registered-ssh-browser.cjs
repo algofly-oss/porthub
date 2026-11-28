@@ -205,19 +205,46 @@ const { launchBrowser } = require("./browser.cjs");
       const tab1 = surface.getByRole("tab", { name: "Luna", exact: true }),
         tab2 = surface.getByRole("tab", { name: "Miro", exact: true });
       await tab2.waitFor();
+      await tab2.focus();
+      await page.keyboard.press("F2");
+      const rename = page.getByRole("dialog", { name: "Rename tab" });
+      await rename.getByLabel("Title").fill("Temporary");
+      await page.keyboard.press("Escape");
+      await tab2.waitFor();
+      await surface
+        .getByRole("button", { name: "Rename tab", exact: true })
+        .click();
+      await rename.getByLabel("Title").fill("Build watch");
+      await rename.getByRole("button", { name: "Save title" }).click();
+      const renamedTab = surface.getByRole("tab", {
+        name: "Build watch",
+        exact: true,
+      });
       if (width === 1440) {
-        await tab2.focus();
+        await renamedTab.focus();
         await page.keyboard.press("Alt+ArrowLeft");
         assert.equal(
           await surface.getByRole("tab").first().textContent(),
-          "Miro",
+          "Build watch",
         );
-        await tab2.dragTo(tab1);
+        await renamedTab.dragTo(tab1);
       } else {
         await surface.getByLabel("Group with workspace").click();
         await page.getByRole("option", { name: "Luna", exact: true }).click();
       }
       await surface.getByRole("separator").waitFor();
+      if (width === 1440)
+        await surface.getByRole("tab", { name: /Luna \+1/ }).dblclick();
+      else
+        await surface.getByRole("button", { name: "Rename workspace" }).click();
+      const workspaceName = page
+        .getByRole("dialog", { name: "Rename workspace" })
+        .getByLabel("Title");
+      await workspaceName.fill("  Production logs  ");
+      await workspaceName.press("Enter");
+      await surface
+        .getByRole("tab", { name: "Production logs", exact: true })
+        .waitFor();
       if (process.env.PORTHUB_TEST_SCREENSHOT_DIR)
         await page.screenshot({
           path:
@@ -231,13 +258,15 @@ const { launchBrowser } = require("./browser.cjs");
       await surface.getByRole("button", { name: "Focus view" }).click();
       assert.equal(await surface.locator(".xterm").count(), 1);
       await page.reload();
-      await surface.getByRole("tab", { name: /Luna \+1/ }).waitFor();
+      await surface
+        .getByRole("tab", { name: "Production logs", exact: true })
+        .waitFor();
       assert.equal(seq, 2);
       await surface.getByRole("button", { name: "Split view" }).click();
       await surface
         .getByRole("button", { name: "Move Miro to separate tab" })
         .click();
-      await surface.getByRole("tab", { name: "Miro", exact: true }).waitFor();
+      await renamedTab.waitFor();
       await surface.getByRole("button", { name: "Close Miro session" }).click();
       await page
         .getByRole("button", { name: "End session", exact: true })

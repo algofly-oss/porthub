@@ -31,6 +31,7 @@ export function moveGroup(layout, source, target, position) {
     const group = groups[index];
     groups[index] = {
       ...group,
+      sessionTitles: { ...group.sessionTitles, ...moved.sessionTitles },
       ids: [...group.ids, ...moved.ids],
       split: true,
       focus: moved.focus,
@@ -54,7 +55,16 @@ export function detach(layout, id) {
             ids: rest,
             focus: rest.includes(g.focus) ? g.focus : rest[0],
           },
-          { id, ids: [id], focus: id, split: false },
+          {
+            id,
+            ids: [id],
+            focus: id,
+            split: false,
+            title: group.sessionTitles?.[id],
+            sessionTitles: group.sessionTitles?.[id]
+              ? { [id]: group.sessionTitles[id] }
+              : undefined,
+          },
         ],
   );
   return { groups: next, active: id };
