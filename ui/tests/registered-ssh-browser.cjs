@@ -465,7 +465,28 @@ const { launchBrowser } = require("./browser.cjs");
       await rename.getByLabel("Title").fill("Temporary");
       await page.keyboard.press("Escape");
       await tab2.waitFor();
-      await tab2.dblclick();
+      if (width === 1440) await tab2.click({ button: "right" });
+      else {
+        await tab2.evaluate((el) =>
+          el.scrollIntoView({ inline: "center", block: "nearest" }),
+        );
+        const box = await tab2.locator("span.truncate").boundingBox();
+        const dev = await context.newCDPSession(page);
+        await dev.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [
+            { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          ],
+        });
+        await page.getByRole("menu", { name: "Tab actions" }).waitFor();
+        await dev.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+        await dev.detach();
+      }
+      await capture("tab-actions");
+      await page.getByRole("menuitem", { name: "Rename" }).click();
       await rename.getByLabel("Title").fill("Build watch");
       await rename.getByRole("button", { name: "Save title" }).click();
       const renamedTab = surface.getByRole("tab", {
@@ -714,8 +735,12 @@ const { launchBrowser } = require("./browser.cjs");
       });
       await connectMiro.click();
       await surface.getByRole("tab", { name: "Miro", exact: true }).waitFor();
-      await show();
-      await connectMiro.click();
+      const firstMiro = surface.getByRole("tab", { name: "Miro", exact: true });
+      await firstMiro.focus();
+      await page.keyboard.press("Shift+F10");
+      await page
+        .getByRole("menuitem", { name: "Duplicate", exact: true })
+        .click();
       const second = surface.getByRole("tab", {
         name: "Miro (2)",
         exact: true,

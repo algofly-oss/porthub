@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
+import TabActions from "./TabActions";
 import HostCatalog from "./HostCatalog";
 import { restoreLayout, moveGroup, detach, removeSession } from "./layout.mjs";
 
@@ -185,6 +186,20 @@ export default function Terminals({ owner }) {
   const [closing, setClosing] = useState(false),
     [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const dismissMenu = useCallback(() => setMenu(null), []);
+  const hold = useRef(null);
+  function cancelHold() {
+    clearTimeout(hold.current?.timer);
+    hold.current = null;
+  }
+  useEffect(() => () => clearTimeout(hold.current?.timer), []);
+  const menuGroup = layout.groups.find((g) => g.id === menu?.id);
+  const duplicateHost =
+    menuGroup &&
+    hosts.find(
+      (h) => h.id === sessions.find((s) => s.id === menuGroup.focus)?.hostId,
+    );
   const [drop, setDrop] = useState(null),
     pendingRequests = useRef(new Map()),
     tabstrip = useRef(null),
@@ -533,7 +548,7 @@ export default function Terminals({ owner }) {
             {layout.groups.map((g) => (
               <div
                 key={g.id}
-                className={`flex shrink-0 items-center rounded-xl ${g === group ? "bg-control" : "bg-surface hover:bg-accent"}`}
+                className={`flex w-40 shrink-0 items-center rounded-xl sm:w-52 lg:w-56 ${g === group ? "bg-control" : "bg-surface hover:bg-accent"}`}
               >
                 <button
                   data-ssh-group={g.id}
@@ -541,8 +556,62 @@ export default function Terminals({ owner }) {
                   aria-selected={g === group}
                   draggable
                   onDoubleClick={() => startRename(g)}
-                  aria-keyshortcuts="F2"
+                  aria-keyshortcuts="F2 Shift+F10"
+                  aria-haspopup="menu"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    cancelHold();
+                    setMenu({
+                      id: g.id,
+                      x: e.clientX,
+                      y: e.clientY,
+                      trigger: e.currentTarget,
+                    });
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType !== "touch") return;
+                    cancelHold();
+                    const {
+                      clientX: x,
+                      clientY: y,
+                      currentTarget: trigger,
+                    } = e;
+                    hold.current = {
+                      x,
+                      y,
+                      timer: setTimeout(() => {
+                        setMenu({ id: g.id, x, y, trigger });
+                        hold.current = null;
+                      }, 450),
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    if (
+                      hold.current &&
+                      Math.hypot(
+                        e.clientX - hold.current.x,
+                        e.clientY - hold.current.y,
+                      ) > 8
+                    )
+                      cancelHold();
+                  }}
+                  onPointerUp={cancelHold}
+                  onPointerCancel={cancelHold}
                   onKeyDown={(e) => {
+                    if (
+                      e.key === "ContextMenu" ||
+                      (e.shiftKey && e.key === "F10")
+                    ) {
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setMenu({
+                        id: g.id,
+                        x: rect.left,
+                        y: rect.bottom,
+                        trigger: e.currentTarget,
+                      });
+                      return;
+                    }
                     if (e.key === "F2") {
                       e.preventDefault();
                       startRename(g);
@@ -581,6 +650,8 @@ export default function Terminals({ owner }) {
                   }}
                   title={`${groupTitle(g)} · Double-click or press F2 to rename. Alt + Left or Right moves this tab.`}
                   onDragStart={(e) => {
+                    cancelHold();
+                    dismissMenu();
                     draggedGroup.current = g.id;
                     e.dataTransfer.setData("application/x-porthub-tab", g.id);
                     e.dataTransfer.effectAllowed = "move";
@@ -609,8 +680,10 @@ export default function Terminals({ owner }) {
                     setLayout((old) => moveGroup(old, source, g.id, position));
                     setDrop(null);
                   }}
-                  onClick={() => setLayout((old) => ({ ...old, active: g.id }))}
-                  className={`inline-flex h-11 min-w-0 max-w-[min(8rem,32vw)] items-center rounded-lg sm:min-w-28 sm:max-w-48 px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                  onClick={() => {
+                    if (!menu) setLayout((old) => ({ ...old, active: g.id }));
+                  }}
+                  className={`inline-flex h-11 min-w-0 flex-1 items-center rounded-lg px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
                   <span
                     {...touchDrag(g.id)}
@@ -930,6 +1003,29 @@ export default function Terminals({ owner }) {
           </>
         )}
       </div>
+      {menu && menuGroup && (
+        <TabActions
+          menu={menu}
+          group={menuGroup}
+          canDuplicate={Boolean(duplicateHost) && !connectingHost}
+          onDismiss={dismissMenu}
+          onRename={() => startRename(menuGroup)}
+          onDuplicate={() => connect(duplicateHost)}
+          onSplit={() =>
+            setLayout((old) => ({
+              ...old,
+              active: menuGroup.id,
+              groups: old.groups.map((g) =>
+                g.id === menuGroup.id ? { ...g, split: !g.split } : g,
+              ),
+            }))
+          }
+          onClose={() => {
+            setCloseError("");
+            setEnding(menuGroup.focus);
+          }}
+        />
+      )}
       {choosing && (
         <Dialog
           opened
