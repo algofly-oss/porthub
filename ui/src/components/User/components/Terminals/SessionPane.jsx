@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 import { themes } from "./themes.mjs";
+import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
 import { retryDelay } from "./retry.mjs";
 
 function focusTerminal(term) {
@@ -44,6 +45,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
     selected.current = visible && autoFocus;
     if (visible && autoFocus) focusTerminal(readyTerminal.current);
   }, [autoFocus, visible]);
+  const [copySelection, setCopySelection] = useState(null);
   const [message, setMessage] = useState("Connecting…");
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState("connecting");
@@ -55,6 +57,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       term,
       fit,
       socket,
+      disposeClipboard,
       resize,
       timer,
       frame;
@@ -86,6 +89,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       fit = new FitAddon();
       term.loadAddon(fit);
       term.open(element.current);
+      disposeClipboard = attachTerminalClipboard(term, element.current, setCopySelection);
       const url = new URL(
         `/api/ssh-sessions/${encodeURIComponent(id)}/stream`,
         window.location.origin,
@@ -203,11 +207,18 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         socket.onclose = null;
         socket.close();
       }
+      disposeClipboard?.();
       term?.dispose();
     };
   }, [id, attempt, onStreamState, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {copySelection && (
+        <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
+          onClick={async () => { if (await writeTerminalClipboard(copySelection)) setCopySelection(null); }}>
+          Copy selection
+        </Button>
+      )}
       {message && (
         <div
           className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"
