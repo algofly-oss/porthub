@@ -24,6 +24,8 @@ const { launchBrowser } = require("./browser.cjs");
         challenge = "opaque-test-challenge",
         otp = "123456",
         password = "fixture-only";
+      let stallConfirm = false;
+      let releaseConfirmation;
       let releaseVerification;
       const stalledVerification = new Promise((resolve) => {
         releaseVerification = resolve;
@@ -71,6 +73,10 @@ const { launchBrowser } = require("./browser.cjs");
           path === "/api/auth/2fa/confirm" ||
           path === "/api/auth/2fa/recovery"
         ) {
+          if (stallConfirm && path.endsWith("/confirm")) {
+            await new Promise(resolve => { releaseConfirmation = resolve; });
+            return route.abort().catch(()=>{});
+          }
           if (data.code !== otp) {
             status = 400;
             body = { detail: "Incorrect authenticator code." };
@@ -130,6 +136,16 @@ const { launchBrowser } = require("./browser.cjs");
       await dialog.getByRole("button", { name: "Verify and enable" }).click();
       await dialog.getByRole("alert").waitFor();
       await dialog.getByLabel("Authenticator code").fill(otp);
+      stallConfirm = true;
+      await dialog.getByRole("button", { name: "Verify and enable" }).click();
+      await dialog.getByRole("button", { name: "Enabling…" }).waitFor();
+      if (width === 402) await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await dialog.getByText(/request was interrupted/i).waitFor({timeout: 17000});
+      assert.equal(await dialog.getByLabel("Authenticator code").inputValue(), otp);
+      assert.equal(await dialog.locator("code").textContent(), secret);
+      assert(!enabled);
+      releaseConfirmation();
+      stallConfirm = false;
       await dialog.getByRole("button", { name: "Verify and enable" }).click();
       await dialog.getByRole("list", { name: "Recovery codes" }).waitFor();
       assert.deepEqual(

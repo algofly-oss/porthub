@@ -1,5 +1,5 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import apiRoutes from "@/shared/routes/apiRoutes";
 import { copyText } from "@/shared/utils/clipboard";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { CodeField } from "@/components/Account/SecondFactor";
 
+const WAIT = 12000;
 const base = apiRoutes.twoFactor;
 const titles = {
   enroll: "Set up an authenticator",
@@ -29,11 +30,17 @@ export default function TwoFactor() {
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [copied, setCopied] = useState(false);
+  const operation = useRef(null);
+  const [notice, setNotice] = useState("");
+  useEffect(() => () => {
+    operation.current?.abort();
+    operation.current = null;
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setLoadError("");
     axios
-      .get(base, { signal: controller.signal })
+      .get(base, { signal: controller.signal, timeout: WAIT })
       .then(({ data }) => {
         if (!controller.signal.aborted) setStatus(data);
       })
@@ -55,7 +62,10 @@ export default function TwoFactor() {
   }
   async function submit(e) {
     e.preventDefault();
-    if (busy) return;
+    if (operation.current) return;
+    let controller = new AbortController();
+    operation.current = controller;
+    setNotice("");
     setBusy(true);
     setError("");
     try {
@@ -66,7 +76,9 @@ export default function TwoFactor() {
           : step === "enroll"
             ? { password }
             : { password, code },
+        { signal: controller.signal, timeout: WAIT },
       );
+      if (operation.current !== controller) return;
       if (step === "enroll") {
         setSetup(data);
         setPassword("");
@@ -83,14 +95,40 @@ export default function TwoFactor() {
         setStatus({ enabled: false, recoveryCodesRemaining: 0 });
       }
     } catch (err) {
+      if (operation.current !== controller) return;
       const detail = err.response?.data?.detail;
-      setError(
-        typeof detail === "string"
-          ? detail
-          : "Could not update two-factor authentication. Try again.",
-      );
+      if (err.response && err.response.status < 500) {
+        setError(typeof detail === "string" ? detail : "Could not update two-factor authentication.");
+        return;
+      }
+      // The server may have committed the change before its reply was lost.
+      // Never repeat a one-time verification or recovery-code rotation automatically.
+      controller = new AbortController();
+      operation.current = controller;
+      setBusy("checking");
+      try {
+        const { data: current } = await axios.get(base, { signal: controller.signal, timeout: 5000 });
+        if (operation.current !== controller) return;
+        setStatus(current);
+        if (step === "confirm" && current.enabled) {
+          reset();
+          setNotice("Two-factor authentication is enabled. Use Replace recovery codes to save a new set.");
+        } else if (step === "disable" && !current.enabled) {
+          reset();
+          setNotice("Two-factor authentication is off.");
+        } else {
+          setError(step === "recovery" ? "The recovery codes could not be retrieved. Generate a fresh set when you are ready." :
+            "The request was interrupted. You can try again with a current code or cancel setup.");
+        }
+      } catch {
+        if (operation.current === controller)
+          setError("The request was interrupted and the current status could not be checked. Reopen security settings to check before trying again.");
+      }
     } finally {
-      setBusy(false);
+      if (operation.current === controller) {
+        operation.current = null;
+        setBusy(false);
+      }
     }
   }
   async function copy() {
@@ -164,6 +202,7 @@ export default function TwoFactor() {
           </div>
         </>
       )}
+      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {step && (
         <Dialog
           opened
@@ -272,7 +311,9 @@ export default function TwoFactor() {
               )}
               <div className="flex flex-wrap gap-2">
                 <Button disabled={busy} type="submit">
-                  {step === "enroll"
+                  {busy === "checking" ? "Checking status…" : busy ? ({
+                    enroll: "Preparing…", confirm: "Enabling…", recovery: "Replacing…", disable: "Turning off…"
+                  }[step]) : step === "enroll"
                     ? "Continue"
                     : step === "confirm"
                       ? "Verify and enable"
@@ -281,10 +322,9 @@ export default function TwoFactor() {
                         : "Turn off"}
                 </Button>
                 <Button
-                  disabled={busy}
                   type="button"
                   variant="ghost"
-                  onClick={() => reset()}
+                  onClick={() => { if (operation.current) operation.current.abort(); else reset(); }}
                 >
                   Cancel
                 </Button>
