@@ -747,6 +747,18 @@ const { launchBrowser } = require("./browser.cjs");
       }
       if (width === 1440) await surface.getByRole("separator").waitFor();
       else await surface.getByLabel("Workspace panes").waitFor();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("[data-ssh-pane] .xterm")]
+          .filter((el) => el.clientHeight)
+          .every((el) => {
+            const last = el.querySelector(".xterm-rows")?.lastElementChild;
+            return (
+              last &&
+              last.getBoundingClientRect().bottom <=
+                el.parentElement.getBoundingClientRect().bottom + 0.5
+            );
+          }),
+      );
       if (width === 1440)
         await surface.getByRole("tab", { name: /Luna \+1/ }).dblclick();
       else {
