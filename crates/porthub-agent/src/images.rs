@@ -458,6 +458,43 @@ fn copy_url(url: &str) -> Result<()> {
         Ok(())
     }
 }
+async fn upload_image(control: &crate::control::Control, request_id: &str, bytes: Vec<u8>)
+    -> Result<crate::control::Reply, crate::control::Failure> {
+    use crate::control::Failure;
+    use futures_util::{stream, StreamExt, TryStreamExt};
+    use sha2::{Digest, Sha256};
+    const PART: usize = 1024 * 1024;
+    let bytes = bytes::Bytes::from(bytes);
+    let size = bytes.len();
+    if size >= 2 * PART {
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let prefix = format!("machines/client/images/{request_id}");
+        let base = control.authorities().into_iter().next().ok_or(Failure::Unavailable)?;
+        let parts = stream::iter(0..size.div_ceil(PART)).map(|index| {
+            let data = bytes.slice(index * PART..size.min((index + 1) * PART));
+            let path = format!("{prefix}/parts/{index}");
+            let digest = &digest;
+            let base = &base;
+            async move {
+                control.image_request(reqwest::Method::PUT, &path, data, size, digest, base).await.map(|_| ())
+            }
+        }).buffer_unordered(4).try_collect::<Vec<_>>().await;
+        match parts {
+            Ok(_) => match control.image_request(reqwest::Method::POST, &format!("{prefix}/complete"), bytes::Bytes::new(), size, &digest, &base).await {
+                Ok(reply) => return Ok(reply),
+                Err(Failure::Rejected(409)) | Err(Failure::Unavailable) => {}, // Origin restart or split ingress.
+                Err(error) => return Err(error),
+            },
+            Err(Failure::Rejected(404 | 405)) | Err(Failure::Unavailable) => {}, // Old or unavailable origin.
+            Err(error) => return Err(error),
+        }
+    }
+    control.request(reqwest::Method::POST, "machines/client/images", Some(json!({
+        "machine_id":control.profile().machine_id,"token":control.profile().token,
+        "image":STANDARD.encode(bytes),"request_id":request_id,"name":"Clipboard image"
+    })), &[]).await
+}
+
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut reader: BufReader<S>,
     control: &crate::control::Control,
@@ -474,7 +511,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     );
     let mut bytes = vec![0; size as usize];
     tokio::time::timeout(Duration::from_secs(15), reader.read_exact(&mut bytes)).await??;
-    let result = control.request(reqwest::Method::POST,"machines/client/images",Some(json!({"machine_id":control.profile().machine_id,"token":control.profile().token,"image":STANDARD.encode(bytes),"request_id":request_id,"name":"Clipboard image"})),&[]).await;
+    let result = upload_image(control, request_id, bytes).await;
     let reply = match result {
         Ok(reply) => reply
             .json()

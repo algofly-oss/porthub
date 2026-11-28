@@ -443,6 +443,16 @@ impl Control {
         query: &[(&str, String)],
         accept: Option<&str>,
     ) -> Result<Reply, Failure> {
+        self.send_request(method, path, body, query, accept, None).await
+    }
+
+    pub(crate) async fn image_request(&self, method: Method, path: &str, data: bytes::Bytes,
+        size: usize, digest: &str, base: &str) -> Result<Reply, Failure> {
+        self.send_request(method, path, None, &[], None, Some((data, size, digest, base))).await
+    }
+
+    async fn send_request(&self, method: Method, path: &str, body: Option<Value>,
+        query: &[(&str, String)], accept: Option<&str>, image: Option<(bytes::Bytes, usize, &str, &str)>) -> Result<Reply, Failure> {
         let mut query = query.to_vec();
         if matches!(
             path,
@@ -465,7 +475,7 @@ impl Control {
         }
         // Image JSON may contain a 50 MB file plus base64 overhead. Keep normal
         // control requests short while allowing image uploads on slower links.
-        let image_upload = method == Method::POST && path == "machines/client/images";
+        let image_upload = image.is_some() || (method == Method::POST && path == "machines/client/images");
         let attempt = Duration::from_secs(if image_upload { 270 } else { 40 });
         let deadline = Instant::now() + Duration::from_secs(if image_upload { 300 } else { 45 });
         #[cfg(feature = "private-sparse")]
@@ -479,7 +489,7 @@ impl Control {
             };
             if needs_clock {self.recover_clock().await?;tried_clock=true;}
         }
-        'authorities: for base in self.authorities() {
+        'authorities: for base in image.as_ref().map_or_else(|| self.authorities(), |(_, _, _, base)| vec![(*base).to_owned()]) {
           for _ in 0..8 {
             if Instant::now() >= deadline { return Err(Failure::Unavailable); }
             let (http, candidate) = match self.http_for(&base).await { Ok(path) => path, Err(_) => continue 'authorities };
@@ -490,6 +500,13 @@ impl Control {
             if matches!(path, "machines/client/sync" | "machines/client/changes.toml") {
                 let enabled = self.ssh_terminal_enabled.load(std::sync::atomic::Ordering::Relaxed);
                 request = request.header("x-porthub-ssh-capable", if enabled { "1" } else { "disabled" });
+            }
+            if let Some((bytes, size, digest, _)) = &image {
+                request = request.bearer_auth(&self.profile.token)
+                    .header("x-porthub-machine", &self.profile.machine_id)
+                    .header("x-porthub-image-size", size.to_string())
+                    .header("x-porthub-image-sha256", *digest)
+                    .body(bytes.clone());
             }
             if let Some(accept) = accept {
                 request = request.header(reqwest::header::ACCEPT, accept);

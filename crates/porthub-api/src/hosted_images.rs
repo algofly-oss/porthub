@@ -24,6 +24,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{io::Cursor, sync::Arc};
 
+pub(crate) mod parallel;
+
 pub const COLLECTION: &str = "hosted_images";
 pub const MAX_BYTES: usize = 50_000_000;
 pub const MAX_BODY_BYTES: usize = (MAX_BYTES + 2) / 3 * 4 + 64 * 1024;
@@ -60,6 +62,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/images/public/{id}", get(public))
         .route("/i/{filename}", get(short_public))
         .route("/api/machines/client/images", post(upload))
+        .merge(parallel::router())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -180,10 +183,39 @@ async fn upload(
     Json(body): Json<Upload>,
 ) -> ApiResult<Json<Value>> {
     let _lifecycle = app.account_lifecycle.read().await;
+    let (owner, machine_name) = identity(
+        &app,
+        &headers,
+        body.machine_id.as_deref(),
+        body.token.as_deref(),
+    )
+    .await?;
+    if body.image.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err(invalid());
+    }
+    let bytes = STANDARD.decode(&body.image).map_err(|_| invalid())?;
+    publish(
+        &app,
+        owner,
+        machine_name,
+        body.machine_id.is_some(),
+        body.request_id,
+        body.name,
+        bytes,
+    )
+    .await
+}
+
+async fn identity(
+    app: &App,
+    headers: &HeaderMap,
+    machine_id: Option<&str>,
+    token: Option<&str>,
+) -> ApiResult<(mongodb::bson::oid::ObjectId, Option<String>)> {
     let mut machine_name = None;
-    let owner = match (&body.machine_id, &body.token) {
+    let owner = match (machine_id, token) {
         (Some(id), Some(token)) if !token.is_empty() && token.len() <= 512 => {
-            let machine = machine_client::authenticate(&app, id, token).await?;
+            let machine = machine_client::authenticate(app, id, token).await?;
             machine_name = ["name", "hostname_override", "client_hostname", "hostname"]
                 .iter()
                 .find_map(|key| {
@@ -197,16 +229,24 @@ async fn upload(
                 .get_object_id("user_id")
                 .map_err(|_| ApiError::bad_request("Machine has no account owner"))?
         }
-        (None, None) => auth::current_user(&app, &headers)
+        (None, None) => auth::current_user(app, headers)
             .await?
             .get_object_id("_id")
             .map_err(|_| ApiError::unauthenticated())?,
         _ => return Err(ApiError::unauthenticated()),
     };
-    if body.image.len() > MAX_BYTES.div_ceil(3) * 4 {
-        return Err(invalid());
-    }
-    let bytes = STANDARD.decode(&body.image).map_err(|_| invalid())?;
+    Ok((owner, machine_name))
+}
+
+async fn publish(
+    app: &App,
+    owner: mongodb::bson::oid::ObjectId,
+    machine_name: Option<String>,
+    from_machine: bool,
+    request_id: Option<String>,
+    name: String,
+    bytes: Vec<u8>,
+) -> ApiResult<Json<Value>> {
     let (bytes, width, height) = tokio::task::spawn_blocking(move || normalize(&bytes))
         .await
         .map_err(|_| {
@@ -215,9 +255,7 @@ async fn upload(
     indexes(&app).await?;
     // Serialize quota admission and insertion within this API process.
     let _admission = app.hosted_images_lock.lock().await;
-    let id = body
-        .request_id
-        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     if !valid_id(&id) {
         return Err(ApiError::bad_request("Invalid upload identity"));
     }
@@ -258,21 +296,9 @@ async fn upload(
         retained -= previous.get_i64("size").unwrap_or(0);
         expired.push(previous.get("_id").cloned().unwrap());
     }
-    let name: String = body
-        .name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(160)
-        .collect();
+    let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
     let mut row = doc! {"_id":&id,"owner_id":owner,"name":if name.is_empty(){"Clipboard image"}else{&name},"size":bytes.len() as i64,"width":i64::from(width),"height":i64::from(height),"created_at":DateTime::now()};
-    row.insert(
-        "source",
-        if body.machine_id.is_some() {
-            "machine"
-        } else {
-            "browser"
-        },
-    );
+    row.insert("source", if from_machine { "machine" } else { "browser" });
     if let Some(name) = machine_name {
         row.insert("machine_name", name);
     }

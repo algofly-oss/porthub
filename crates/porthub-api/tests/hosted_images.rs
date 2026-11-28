@@ -149,3 +149,72 @@ async fn bulk_image_deletion_is_explicit_and_owner_scoped() -> Result<()> {
     }.await;
     case.db.drop().await?;result
 }
+
+#[tokio::test]
+#[ignore = "requires isolated MongoDB via PORTHUB_TEST_MONGO_URI"]
+async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Result<()> {
+    use futures_util::{stream, StreamExt, TryStreamExt};
+    use rand::{RngCore, SeedableRng};
+    use sha2::{Digest, Sha256};
+    use std::time::{Duration, Instant};
+    let case = Case::new(Config::default()).await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let router = case.router.clone().layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            // Controlled 2 MiB/s per connection with 15ms round-trip. Actual TCP, API and DB.
+            let length = request.headers().get("content-length").and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            tokio::time::sleep(Duration::from_secs_f64(0.015 + length as f64 / 2097152.0)).await;
+            next.run(request).await
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let result = async {
+        let (owner, _) = case.user("parallel@example.invalid", "user").await?;
+        let machine = ObjectId::new();
+        let token = "parallel-image-test";
+        case.app.collection("machines").insert_one(doc!{"_id":machine,"user_id":owner,"token":token}).await?;
+        let client = reqwest::Client::builder().http1_only().build()?;
+        let url = format!("{base}/api/machines/client/images");
+        let single = |data: Vec<u8>| {
+            let payload = json!({"machine_id":machine.to_hex(),"token":token,"image":STANDARD.encode(data)});
+            client.post(&url).json(&payload)
+        };
+        let start = Instant::now();
+        single(png()).send().await?.error_for_status()?;
+        let tiny = start.elapsed();
+        let mut pixels = vec![0; 1200 * 1200 * 3];
+        rand::rngs::StdRng::seed_from_u64(11).fill_bytes(&mut pixels);
+        let original = image::RgbImage::from_raw(1200, 1200, pixels).unwrap();
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        original.write_to(&mut encoded, image::ImageFormat::Png)?;
+        let data = encoded.into_inner();
+        let start = Instant::now();
+        single(data.clone()).send().await?.error_for_status()?;
+        let serial = start.elapsed();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let auth = |request: reqwest::RequestBuilder| request.bearer_auth(token)
+            .header("x-porthub-machine",machine.to_hex()).header("x-porthub-image-size",data.len())
+            .header("x-porthub-image-sha256",&digest);
+        let put = |index: usize, chunk: &[u8]| auth(client.put(format!("{url}/{id}/parts/{index}"))).body(chunk.to_vec());
+        let finish = || auth(client.post(format!("{url}/{id}/complete")));
+        let start = Instant::now();
+        stream::iter(data.chunks(1024*1024).enumerate()).map(|(index, chunk)| {
+            let request = put(index, chunk);
+            async move { request.send().await?.error_for_status().map(|_| ()) }
+        }).buffer_unordered(4).try_collect::<Vec<_>>().await?;
+        ensure!(case.app.collection("hosted_images").find_one(doc!{"_id":&id}).await?.is_none());
+        let published: Value = finish().send().await?.error_for_status()?.json().await?;
+        let parallel = start.elapsed();
+        let retry: Value = finish().send().await?.error_for_status()?.json().await?;
+        ensure!(published["url"] == retry["url"]);
+        let content = client.get(format!("{base}{}",published["path"].as_str().unwrap())).send().await?.error_for_status()?.bytes().await?;
+        ensure!(image::load_from_memory(&content)?.to_rgb8() == original);
+        eprintln!("clipboard upload controlled-link timings: tiny single {tiny:?}, {} bytes single {serial:?}, parallel {parallel:?}", data.len());
+        Ok::<(),anyhow::Error>(())
+    }.await;
+    server.abort();
+    case.db.drop().await?;
+    result
+}
