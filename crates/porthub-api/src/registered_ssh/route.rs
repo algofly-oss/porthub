@@ -1,6 +1,6 @@
 //! SSH routing is explicit. Only the first hop is dialled by this gateway;
 //! subsequent addresses are reached inside the preceding authenticated SSH hop.
-use super::{client, unavailable, vault, Create};
+use super::{client, test_connection::Trust, unavailable, vault};
 use crate::{
     error::{ApiError, ApiResult},
     App,
@@ -18,14 +18,14 @@ pub(super) async fn connect(
     app: &Arc<App>,
     owner: ObjectId,
     hops: Vec<vault::Hop>,
-    request: &Create,
+    trust: Trust<'_>,
 ) -> ApiResult<(Connection, Vec<Connection>)> {
     if hops.is_empty() || hops.len() > 9 {
         return Err(ApiError::bad_request("Choose up to eight jump hosts."));
     }
     let mut jumps: Vec<Connection> = Vec::new();
     let mut current: Option<Connection> = None;
-    for hop in hops {
+    for (position, hop) in hops.into_iter().enumerate() {
         let socket: BoxStream = if let Some(previous) = current.as_ref() {
             // Resolve on the jump host. Gateway DNS may not know a private name.
             let channel = tokio::time::timeout(
@@ -46,7 +46,7 @@ pub(super) async fn connect(
         } else {
             dial_network(&hop.host, hop.port).await?
         };
-        let connection = client::authenticate(app, owner, &hop, request, socket).await?;
+        let connection = client::authenticate(app, owner, &hop, trust, position, socket).await?;
         if let Some(previous) = current.replace(connection) {
             jumps.push(previous);
         }

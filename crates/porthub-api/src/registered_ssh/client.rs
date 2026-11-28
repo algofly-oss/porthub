@@ -31,7 +31,8 @@ pub(super) async fn open(
     req: &Create,
 ) -> ApiResult<Process> {
     tokio::time::timeout(Duration::from_secs(90), async {
-        let (ssh, parents) = super::route::connect(app, owner, route, req).await?;
+        let (ssh, parents) =
+            super::route::connect(app, owner, route, test_connection::Trust::Saved(req)).await?;
         shell(ssh, parents, req).await
     })
     .await
@@ -41,7 +42,8 @@ pub(super) async fn authenticate<S>(
     app: &Arc<App>,
     owner: ObjectId,
     hop: &vault::Hop,
-    req: &Create,
+    trust: test_connection::Trust<'_>,
+    position: usize,
     socket: S,
 ) -> ApiResult<client::Handle<Verify>>
 where
@@ -49,13 +51,20 @@ where
 {
     let id = hop.profile_id;
     let previous = hop.fingerprint.clone();
-    let confirm = req.trusted_host_id.as_deref() == Some(id.to_hex().as_str())
-        && req.trusted_hop_index == hop.index;
-    let expected = if confirm {
-        req.trusted_fingerprint.clone().or_else(|| previous.clone())
-    } else {
-        previous.clone()
+    let confirmed = match trust {
+        test_connection::Trust::Saved(req)
+            if req.trusted_host_id.as_deref() == Some(&id.to_hex())
+                && req.trusted_hop_index == hop.index =>
+        {
+            req.trusted_fingerprint.as_ref()
+        }
+        test_connection::Trust::Draft(confirmations) => confirmations
+            .iter()
+            .find(|c| c.matches(position, hop))
+            .map(|c| &c.fingerprint),
+        _ => None,
     };
+    let expected = confirmed.cloned().or_else(|| previous.clone());
     let observed = Arc::new(Mutex::new(None));
     let handler = Verify {
         expected: expected.clone(),
@@ -77,27 +86,29 @@ where
     };
     if expected.as_ref() != Some(&fingerprint) {
         let mut err = ApiError::new(StatusCode::CONFLICT, "Confirm SSH host identity.");
-        err.detail = json!({"code":"host_key_confirmation_required","fingerprint":fingerprint,"algorithm":algorithm,"previousFingerprint":previous,"hostId":id.to_hex(),"hopIndex":hop.index,"host":hop.host});
+        err.detail = json!({"code":"host_key_confirmation_required","fingerprint":fingerprint,"algorithm":algorithm,"previousFingerprint":previous,"hostId":id.to_hex(),"hopIndex":hop.index,"host":hop.host,"position":position,"port":hop.port,"machineId":hop.machine_id.map(|id|id.to_hex())});
         return Err(err);
     }
     let mut ssh = result.map_err(|_| unavailable())?;
-    let field = hop.index.map_or_else(
-        || "fingerprint".to_owned(),
-        |i| format!("hops.{i}.fingerprint"),
-    );
-    let filter =
-        doc! {"_id":id,"user_id":owner,"revision":&hop.revision,&field:previous.as_deref()};
-    if app
-        .collection(vault::COLLECTION)
-        .update_one(filter, doc! {"$set":{&field:&fingerprint}})
-        .await?
-        .matched_count
-        == 0
-    {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "SSH profile changed. Reconnect to verify the host.",
-        ));
+    if matches!(trust, test_connection::Trust::Saved(_)) {
+        let field = hop.index.map_or_else(
+            || "fingerprint".to_owned(),
+            |i| format!("hops.{i}.fingerprint"),
+        );
+        let filter =
+            doc! {"_id":id,"user_id":owner,"revision":&hop.revision,&field:previous.as_deref()};
+        if app
+            .collection(vault::COLLECTION)
+            .update_one(filter, doc! {"$set":{&field:&fingerprint}})
+            .await?
+            .matched_count
+            == 0
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "SSH profile changed. Reconnect to verify the host.",
+            ));
+        }
     }
     let c = &hop.credential;
     let auth = if c.method == "password" {
@@ -169,26 +180,18 @@ async fn await_request_reply(
         }
     }
 }
-async fn shell(
-    ssh: client::Handle<Verify>,
-    parents: Vec<client::Handle<Verify>>,
-    req: &Create,
-) -> ApiResult<Process> {
+pub(super) async fn open_shell_channel(
+    ssh: &client::Handle<Verify>,
+    cols: u16,
+    rows: u16,
+) -> ApiResult<(russh::Channel<client::Msg>, Vec<u8>)> {
     let mut ch = ssh
         .channel_open_session()
         .await
         .map_err(|_| unavailable())?;
-    ch.request_pty(
-        true,
-        "xterm-256color",
-        req.cols.into(),
-        req.rows.into(),
-        0,
-        0,
-        &[],
-    )
-    .await
-    .map_err(|_| unavailable())?;
+    ch.request_pty(true, "xterm-256color", cols.into(), rows.into(), 0, 0, &[])
+        .await
+        .map_err(|_| unavailable())?;
     let mut early_output = Vec::new();
     await_request_reply(
         &mut ch,
@@ -203,6 +206,14 @@ async fn shell(
         "The SSH server declined the shell.",
     )
     .await?;
+    Ok((ch, early_output))
+}
+async fn shell(
+    ssh: client::Handle<Verify>,
+    parents: Vec<client::Handle<Verify>>,
+    req: &Create,
+) -> ApiResult<Process> {
+    let (mut ch, early_output) = open_shell_channel(&ssh, req.cols, req.rows).await?;
     let (tx, mut inputs) = mpsc::channel(64);
     let (outputs, rx) = mpsc::channel(32);
     let cancel = CancellationToken::new();

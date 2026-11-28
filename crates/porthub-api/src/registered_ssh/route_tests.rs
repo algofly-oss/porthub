@@ -305,6 +305,25 @@ async fn exercise_route(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 target["certificate"] = json!(cert_pem);
             }
         }
+        if method == "password" {
+            let mut confirmations = Vec::new();
+            for position in 0..=3 {
+                let response = http
+                    .post(format!("{base}/ssh-hosts/test"))
+                    .header("cookie", &cookie)
+                    .json(&json!({"profile":target,"confirmations":confirmations}))
+                    .send()
+                    .await?;
+                if position == 3 {
+                    ensure!(response.error_for_status()?.json::<Value>().await?["ok"] == true);
+                    break;
+                }
+                ensure!(response.status() == StatusCode::CONFLICT);
+                let d = response.json::<Value>().await?["detail"].clone();
+                ensure!(d["position"] == position && d["code"] == "host_key_confirmation_required");
+                confirmations.push(json!({"host":d["host"],"port":d["port"],"machineId":d["machineId"],"position":position,"fingerprint":d["fingerprint"]}));
+            }
+        }
         let id = add(target).await?;
         let mut request = json!({"hostId":id,"requestId":Uuid::new_v4(),"cols":90,"rows":24});
         let mut seen = Vec::new();

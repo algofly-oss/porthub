@@ -316,6 +316,50 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 c["certificate"] = json!(cert_text)
             }
         }
+        if method == "password" {
+            let test_url = format!("{settings}/test");
+            let submit = |body: Value| {
+                http.post(&test_url)
+                    .header("cookie", &cookie)
+                    .json(&body)
+                    .send()
+            };
+            let challenge = submit(json!({"profile":c})).await?;
+            ensure!(challenge.status() == StatusCode::CONFLICT);
+            let detail = challenge.json::<Value>().await?["detail"].clone();
+            ensure!(detail["position"] == 0 && detail["machineId"] == id.to_hex());
+            let confirmation = json!({"position":0,"host":detail["host"],"port":22,"machineId":id.to_hex(),"fingerprint":detail["fingerprint"]});
+            let mut wrong = c.clone();
+            wrong["password"] = json!("invalid");
+            ensure!(
+                submit(json!({"profile":wrong,"confirmations":[confirmation]}))
+                    .await?
+                    .status()
+                    == StatusCode::FORBIDDEN
+            );
+            ensure!(
+                submit(json!({"profile":c,"confirmations":[confirmation]}))
+                    .await?
+                    .error_for_status()?
+                    .json::<Value>()
+                    .await?["ok"]
+                    == true
+            );
+            ensure!(
+                app.collection(vault::COLLECTION)
+                    .count_documents(doc! {"user_id":owner})
+                    .await?
+                    == 0
+            );
+            let sessions = http
+                .get(format!("{base}/api/ssh-sessions"))
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .json::<Value>()
+                .await?;
+            ensure!(sessions["sessions"] == json!([]));
+        }
         let request = if let Some(id) = &saved {
             http.put(format!("{settings}/{id}"))
         } else {
@@ -370,6 +414,40 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 == StatusCode::NO_CONTENT
         );
         if method == "password" {
+            let mut reuse = c.clone();
+            reuse.as_object_mut().unwrap().remove("password");
+            let before = vault::row(&app, owner, ObjectId::parse_str(&profile)?)
+                .await
+                .map_err(api_error)?
+                .unwrap();
+            let draft = json!({"profile":reuse,"existingHostId":profile});
+            ensure!(
+                http.post(format!("{settings}/test"))
+                    .header("cookie", &foreign_cookie)
+                    .json(&draft)
+                    .send()
+                    .await?
+                    .status()
+                    == StatusCode::NOT_FOUND
+            );
+            ensure!(
+                http.post(format!("{settings}/test"))
+                    .header("cookie", &cookie)
+                    .json(&draft)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json::<Value>()
+                    .await?["ok"]
+                    == true
+            );
+            ensure!(
+                before
+                    == vault::row(&app, owner, ObjectId::parse_str(&profile)?)
+                        .await
+                        .map_err(api_error)?
+                        .unwrap()
+            );
             let groups_url = format!("{base}/api/ssh-groups");
             let group = http
                 .post(&groups_url)

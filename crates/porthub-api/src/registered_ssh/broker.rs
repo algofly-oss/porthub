@@ -99,6 +99,14 @@ impl Default for Broker {
     }
 }
 impl Broker {
+    pub(super) fn acquire_slot(&self) -> ApiResult<tokio::sync::OwnedSemaphorePermit> {
+        self.slots.clone().try_acquire_owned().map_err(|_| {
+            ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Terminal session capacity reached.",
+            )
+        })
+    }
     pub fn revoke(&self, owner: ObjectId, id: ObjectId) {
         for s in self
             .sessions
@@ -183,12 +191,7 @@ pub(super) async fn start(
             return Ok(Json(old.info()));
         }
     }
-    let slot = broker.slots.clone().try_acquire_owned().map_err(|_| {
-        ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Terminal session capacity reached.",
-        )
-    })?;
+    let slot = broker.acquire_slot()?;
     let process = provider.await?;
     // Publish under the same lock as credential changes and machine retirement.
     // Dropping the input sender closes the remote channel on failed admission.

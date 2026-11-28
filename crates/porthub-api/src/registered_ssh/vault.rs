@@ -490,13 +490,13 @@ pub(super) async fn put(
 ) -> ApiResult<Json<Value>> {
     save(&app, owner(&app, &h).await?, parsed(&id)?, p, false).await
 }
-async fn save(
+pub(super) async fn draft(
     app: &App,
     o: ObjectId,
     id: ObjectId,
     p: Profile,
     new: bool,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(Document, Option<Document>)> {
     let name = p.name.trim();
     if name.is_empty() || name.chars().count() > 80 || p.jump_hosts.len() >= MAX_HOPS {
         return Err(ApiError::bad_request(
@@ -526,6 +526,16 @@ async fn save(
         );
     }
     d.extend(doc!{"_id":id,"name":name,"hops":hops,"jump_host_id":jump,"user_id":o,"revision":Uuid::new_v4().to_string()});
+    Ok((d, old))
+}
+async fn save(
+    app: &App,
+    o: ObjectId,
+    id: ObjectId,
+    p: Profile,
+    new: bool,
+) -> ApiResult<Json<Value>> {
+    let (mut d, old) = draft(app, o, id, p, new).await?;
     let _guard = app.connection_lock.lock().await;
     chain(app, o, id, d.clone()).await?;
     for e in embedded(&d).chain(std::iter::once(&d)) {
