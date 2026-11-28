@@ -60,6 +60,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       disposeClipboard,
       resize,
       timer,
+      recoveryTimer,
       frame;
     function scheduleRetry() {
       if (disposed) return;
@@ -98,20 +99,38 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
       let lastSize;
+      let firstReplay = false;
+      let truncatedReplay = false;
+      let awaitingRepaint = false;
+      let probingSince = null;
+      function sendSize(cols, rows) {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        cols = Math.max(1, Math.min(1000, cols));
+        rows = Math.max(1, Math.min(1000, rows));
+        const size = cols + "x" + rows;
+        if (size === lastSize) return;
+        lastSize = size;
+        socket.send(JSON.stringify({type:"resize",cols,rows}));
+      }
+      function restoreSize() {
+        clearTimeout(recoveryTimer);
+        probingSince = null;
+        if (!disposed) sendSize(term.cols, term.rows);
+      }
       function measure() {
-        if (!element.current?.clientWidth || !element.current?.clientHeight)
-          return;
+        if (!element.current?.clientWidth || !element.current?.clientHeight) return;
         fit.fit();
-        const size = term.cols + "x" + term.rows;
-        if (socket.readyState === WebSocket.OPEN && size !== lastSize) {
-          lastSize = size;
-          socket.send(
-            JSON.stringify({
-              type: "resize",
-              cols: Math.max(1, Math.min(1000, term.cols)),
-              rows: Math.max(1, Math.min(1000, term.rows)),
-            }),
-          );
+        // Curses replays can start mid-screen or contain output from an older
+        // geometry. A real PTY size transition asks the running app to redraw.
+        if (awaitingRepaint && socket.readyState === WebSocket.OPEN) {
+          // A partial ANSI replay contains deltas, not a complete grid. Make the
+          // remote TUI repaint even when the restored viewport has the same size.
+          awaitingRepaint = false;
+          probingSince = performance.now();
+          sendSize(term.cols, term.rows > 1 ? term.rows - 1 : 2);
+          recoveryTimer = setTimeout(restoreSize, 1500);
+        } else if (probingSince === null) {
+          sendSize(term.cols, term.rows);
         }
       }
       measureTerminal.current = measure;
@@ -133,6 +152,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       const encoder = new TextEncoder();
       function sendInput(bytes) {
         if (socket.readyState !== WebSocket.OPEN) return;
+        if (!truncatedReplay) firstReplay = false;
         for (let i = 0; i < bytes.length; i += 32768)
           socket.send(bytes.subarray(i, i + 32768));
       }
@@ -152,11 +172,19 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket.onmessage = ({ data }) => {
         if (disposed) return;
         if (data instanceof ArrayBuffer) {
+          const replay = firstReplay;
+          firstReplay = false;
+          if (probingSince !== null && performance.now() - probingSince >= 100) restoreSize();
           const buffer = term.buffer.active;
           const follow = buffer.viewportY === buffer.baseY;
           const gesture = scrollGesture;
           term.write(new Uint8Array(data), () => {
-            if (!disposed && follow && gesture === scrollGesture && buffer === term.buffer.active &&
+            if (disposed) return;
+            if (replay && (truncatedReplay || term.buffer.active.type === "alternate")) {
+              awaitingRepaint = true;
+              scheduleMeasure();
+            }
+            if (follow && gesture === scrollGesture && buffer === term.buffer.active &&
                 buffer.viewportY < buffer.baseY) term.scrollToBottom();
           });
           return;
@@ -164,6 +192,8 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         try {
           const event = JSON.parse(data);
           if (event.type === "ready") {
+            firstReplay = true;
+            truncatedReplay = event.truncated === true;
             retries.current = 0;
             setPhase("ready");
             setMessage("");
@@ -221,6 +251,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       measureTerminal.current = null;
       mountedTerminal.current = null;
       clearTimeout(timer);
+      clearTimeout(recoveryTimer);
       cancelAnimationFrame(frame);
       resize?.disconnect();
       if (socket) {

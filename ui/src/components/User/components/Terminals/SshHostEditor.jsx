@@ -671,15 +671,6 @@ export default function SshHostEditor({
                 ? "Testing connection…"
                 : "Test connection"}
             </Button>
-            <Button
-              disabled={
-                test?.state === "testing" || (mode === "saved" && !jump)
-              }
-              type="submit"
-              size="sm"
-            >
-              {existing ? "Save host" : "Add host"}
-            </Button>
             {existing && (
               <Button
                 type="button"
@@ -690,6 +681,16 @@ export default function SshHostEditor({
                 Remove host
               </Button>
             )}
+            <Button
+              disabled={
+                test?.state === "testing" || (mode === "saved" && !jump)
+              }
+              type="submit"
+              size="sm"
+              className="ml-auto"
+            >
+              {existing ? "Save host" : "Add host"}
+            </Button>
           </div>
         )}
       </fieldset>
