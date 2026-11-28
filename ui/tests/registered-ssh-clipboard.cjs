@@ -54,6 +54,12 @@ const { launchBrowser } = require("./browser.cjs");
     await drag();
     await osc("tmux 🐚", true);
     await page.waitForFunction(() => writes.includes("tmux 🐚"));
+    for (const count of [2, 3]) {
+      await page.mouse.click(area.x + cell * 2, y, { clickCount: count });
+      await osc("click count " + count);
+      await page.waitForFunction(n => writes.includes("click count " + n), count);
+      await osc("duplicate");
+    }
     await page.evaluate(() => { simulateDenied = true; });
     await drag();
     await osc("retry me");

@@ -50,6 +50,10 @@ export function attachTerminalClipboard(term, element, onDenied) {
     if (event.isTrusted && event.button === 0)
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   }, capture);
+  element.addEventListener("mousedown", event => {
+    if (event.isTrusted && event.button === 0 && event.detail >= 2)
+      gestureUntil = performance.now() + GESTURE_WINDOW;
+  }, capture);
   window.addEventListener("pointerup", event => {
     if (drag?.id !== event.pointerId) return;
     if (event.isTrusted && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 3)
