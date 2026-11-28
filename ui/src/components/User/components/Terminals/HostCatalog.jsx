@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import axios from "axios";
 import {
   IconPlus,
@@ -41,19 +41,22 @@ function HostBadge({ machine, busy }) {
       : /linux|ubuntu|debian|fedora|arch|alpine|rhel/.test(metadata)
         ? "linux"
         : null;
+  const badgeColors = {
+    ubuntu: "bg-[#d65a2d]",
+    debian: "bg-[#b91850]",
+    rhel: "bg-[#bf2424]",
+    redhat: "bg-[#bf2424]",
+  };
   const color =
-    distro === "ubuntu"
-      ? "bg-[#b84120]"
-      : os === "windows"
-        ? "bg-[#176ca7]"
-        : os === "macos"
-          ? "bg-[#53597b]"
-          : os === "linux"
-            ? "bg-[#78542a]"
-            : "bg-control text-muted-foreground";
+    badgeColors[distro] ||
+    (os === "windows"
+      ? "bg-[#1678b5]"
+      : os === "macos"
+        ? "bg-neutral-600"
+        : "bg-control text-muted-foreground");
   return (
     <span
-      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${os ? "text-white" : ""} ${color}`}
+      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${badgeColors[distro] || os === "windows" || os === "macos" ? "text-white" : ""} ${color}`}
       title={machine?.distro || os || "SSH host"}
     >
       {busy ? (
@@ -64,6 +67,91 @@ function HostBadge({ machine, busy }) {
         <IconServer size={19} />
       )}
     </span>
+  );
+}
+function useAgentStatus(ids) {
+  const [status, setStatus] = useState({});
+  useEffect(() => {
+    const ctl = new AbortController();
+    let busy = false;
+    async function refresh() {
+      if (busy || document.hidden || !ids) return;
+      busy = true;
+      const next = {};
+      const keys = ids.split(",");
+      try {
+        for (let i = 0; i < keys.length; i += 100) {
+          const { data } = await axios.get("/api/inventory/status", {
+            signal: ctl.signal,
+            params: { ids: keys.slice(i, i + 100).join(",") },
+          });
+          for (const row of data.data || []) next[row._id] = row;
+        }
+        if (!ctl.signal.aborted) setStatus(next);
+      } catch {
+        if (!ctl.signal.aborted) setStatus({});
+      } finally {
+        busy = false;
+      }
+    }
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      ctl.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
+  }, [ids]);
+  return status;
+}
+function AgentStatus({ row }) {
+  if (!row) return null;
+  if (
+    row.connection_status === "online" ||
+    (!row.connection_status && row.is_active === true)
+  )
+    return (
+      <span
+        role="img"
+        aria-label="Agent online"
+        title="Agent online"
+        className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+      />
+    );
+  if (row.connection_status === "auth_required" || row.auth_required)
+    return (
+      <small className="truncate text-[10px] text-muted-foreground">
+        Sign-in required
+      </small>
+    );
+  if (row.connection_status !== "offline" && row.is_active !== false)
+    return null;
+  const raw = row.last_seen_at;
+  const time = raw
+    ? new Date(
+        typeof raw === "string" && !/(Z|[+-]\d\d:\d\d)$/i.test(raw)
+          ? raw + "Z"
+          : raw,
+      ).getTime()
+    : NaN;
+  let label = "Offline";
+  if (Number.isFinite(time)) {
+    const mins = Math.max(0, Math.floor((Date.now() - time) / 60000));
+    label =
+      mins < 1
+        ? "Last seen just now"
+        : `Last seen ${mins < 60 ? mins + "m" : mins < 1440 ? Math.floor(mins / 60) + "h" : Math.floor(mins / 1440) + "d"} ago`;
+  }
+  return (
+    <small
+      title={Number.isFinite(time) ? new Date(time).toLocaleString() : label}
+      className="truncate text-[10px] leading-4 text-muted-foreground"
+    >
+      {label}
+    </small>
   );
 }
 export default function HostCatalog({
@@ -88,6 +176,7 @@ export default function HostCatalog({
   reportError,
   errorNotice,
 }) {
+  const agentStatus = useAgentStatus([...machines.keys()].sort().join(","));
   const [dropFolder, setDropFolder] = useState(null),
     [editor, editFolder] = useState(null),
     [deleting, setDeleting] = useState(false),
@@ -210,7 +299,7 @@ export default function HostCatalog({
         className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground"
       >
         <header className="space-y-2 px-3 pt-3 sm:px-5">
-          <label className="search-field w-full text-muted-foreground">
+          <label className="search-field w-full text-muted-foreground dark:bg-surface">
             <IconSearch size={16} />
             <input
               type="search"
@@ -246,8 +335,11 @@ export default function HostCatalog({
                 </Button>
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item icon={<IconPlus size={15} />} onClick={openChooser}>
-                  New SSH host
+                <Menu.Item
+                  icon={<IconPlus size={15} />}
+                  onClick={() => edit({})}
+                >
+                  Use a custom address
                 </Menu.Item>
                 <Menu.Item
                   icon={<IconFolderPlus size={15} />}
@@ -321,7 +413,7 @@ export default function HostCatalog({
                       }}
                       className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left"
                     >
-                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-control text-muted-foreground">
+                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-control text-primary">
                         <IconFolders size={21} />
                       </span>
                       <span className="min-w-0">
@@ -382,8 +474,11 @@ export default function HostCatalog({
                       busy={connectingHost === host.id}
                     />
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold leading-5">
-                        {host.name}
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold leading-5">
+                          {host.name}
+                        </span>
+                        <AgentStatus row={agentStatus[host.machineId]} />
                       </span>
                       <span className="block truncate text-xs leading-5 text-muted-foreground">
                         {connectingHost === host.id ? (

@@ -49,12 +49,13 @@ function newRequestId() {
     hex.slice(20),
   ].join("-");
 }
-function HostSearch({ name, value, onChange, autoFocus = false }) {
+function HostSearch({ name, value, onChange, autoFocus = false, ...props }) {
   return (
     <label className="search-field flex max-w-md items-center gap-2 rounded-lg border border-transparent bg-control px-2.5 text-muted-foreground">
       <IconSearch size={16} />
       <input
         type="search"
+        {...props}
         aria-label={name}
         placeholder={name}
         autoFocus={autoFocus}
@@ -145,8 +146,57 @@ export default function Terminals({ owner }) {
         .includes(machineQuery.trim().toLowerCase()),
     ),
   );
+  const [highlightedMachine, highlightMachine] = useState(null);
+  const selectedMachine =
+    filteredMachines.find((m) => m.id === highlightedMachine) ||
+    filteredMachines[0];
+  useEffect(() => {
+    if (choosing && selectedMachine) {
+      document
+        .getElementById("ssh-choice-" + selectedMachine.id)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [choosing, selectedMachine?.id]);
+  function activateMachine(machine) {
+    const profile = hosts.find((host) => host.machineId === machine.id);
+    if (profile) {
+      setChoosing(false);
+      connect(profile);
+    } else {
+      chooseHost(suggestedHost(machine));
+    }
+  }
+  function pickerKey(event) {
+    if (
+      !selectedMachine ||
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229
+    )
+      return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      activateMachine(selectedMachine);
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      highlightMachine(
+        filteredMachines[event.key === "Home" ? 0 : filteredMachines.length - 1]
+          .id,
+      );
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const index =
+        filteredMachines.indexOf(selectedMachine) +
+        (event.key === "ArrowDown" ? 1 : -1);
+      highlightMachine(
+        filteredMachines[
+          Math.max(0, Math.min(index, filteredMachines.length - 1))
+        ].id,
+      );
+    }
+  }
   function openChooser() {
     setPickerStatus("loading");
+    highlightMachine(null);
     setMachineQuery("");
     setChoosing(true);
   }
@@ -904,7 +954,7 @@ export default function Terminals({ owner }) {
                       setCloseError("");
                       setEnding(g.ids[0]);
                     }}
-                    className="order-first ml-1 inline-flex h-11 w-6 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
                   >
                     <IconX size={14} />
                   </button>
@@ -912,18 +962,16 @@ export default function Terminals({ owner }) {
               </div>
             ))}
           </div>
-          {group && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="Add host"
-              className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
-              disabled={!ready}
-              onClick={openChooser}
-            >
-              <IconPlus size={18} />
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="New terminal"
+            className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
+            disabled={!ready}
+            onClick={openChooser}
+          >
+            <IconPlus size={18} />
+          </Button>
         </div>
         {connectingHost && (
           <div
@@ -942,7 +990,7 @@ export default function Terminals({ owner }) {
           </div>
         )}
         {group && error && errorNotice}
-        {!group ? (
+        {!group && (
           <HostCatalog
             hosts={hosts}
             setHosts={setHosts}
@@ -965,36 +1013,39 @@ export default function Terminals({ owner }) {
             reportError={setError}
             errorNotice={errorNotice}
           />
-        ) : (
-          <>
-            {group.ids.length > 1 && (
-              <div
-                className="flex shrink-0 gap-1 overflow-x-auto bg-black px-2 py-1 sm:hidden"
-                aria-label="Workspace panes"
-              >
-                {group.ids.map((id) => (
-                  <button
-                    type="button"
-                    key={id}
-                    aria-pressed={group.focus === id}
-                    onClick={() => patchGroup((g) => ({ ...g, focus: id }))}
-                    className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs ${group.focus === id ? "bg-zinc-800 text-white" : "text-zinc-400"}`}
-                  >
-                    <IconTerminal2 size={14} />
-                    {title(id)}
-                  </button>
-                ))}
-              </div>
-            )}
+        )}
+        <>
+          {group && group.ids.length > 1 && (
             <div
-              ref={area}
-              className={`flex min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+              className="flex shrink-0 gap-1 overflow-x-auto bg-black px-2 py-1 sm:hidden"
+              aria-label="Workspace panes"
             >
-              {group.ids
-                .filter((id) => group.split || id === group.focus)
-                .map((id, index) => (
+              {group.ids.map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-pressed={group.focus === id}
+                  onClick={() => patchGroup((g) => ({ ...g, focus: id }))}
+                  className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs ${group.focus === id ? "bg-zinc-800 text-white" : "text-zinc-400"}`}
+                >
+                  <IconTerminal2 size={14} />
+                  {title(id)}
+                </button>
+              ))}
+            </div>
+          )}
+          <div
+            ref={area}
+            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+          >
+            {layout.groups.flatMap((ownerGroup) =>
+              ownerGroup.ids.map((id, index) => {
+                const shown =
+                  group?.id === ownerGroup.id &&
+                  (ownerGroup.split || ownerGroup.focus === id);
+                return (
                   <Fragment key={id}>
-                    {index > 0 && (
+                    {shown && ownerGroup.split && index > 0 && (
                       <div
                         role="separator"
                         aria-orientation="vertical"
@@ -1002,7 +1053,7 @@ export default function Terminals({ owner }) {
                         tabIndex={0}
                         className="hidden w-1.5 sm:block shrink-0 cursor-col-resize touch-none bg-black hover:bg-zinc-700"
                         onPointerDown={(e) =>
-                          startResize(e, group.ids[index - 1], id)
+                          startResize(e, ownerGroup.ids[index - 1], id)
                         }
                         onPointerMove={(e) => {
                           const r = resize.current;
@@ -1025,12 +1076,12 @@ export default function Terminals({ owner }) {
                           if (!["ArrowLeft", "ArrowRight"].includes(e.key))
                             return;
                           e.preventDefault();
-                          const first = group.ids[index - 1];
+                          const first = ownerGroup.ids[index - 1];
                           changeWidths(
                             first,
                             id,
-                            group.weights?.[first] || 1,
-                            group.weights?.[id] || 1,
+                            ownerGroup.weights?.[first] || 1,
+                            ownerGroup.weights?.[id] || 1,
                             e.key === "ArrowRight" ? 0.1 : -0.1,
                           );
                         }}
@@ -1040,12 +1091,12 @@ export default function Terminals({ owner }) {
                       aria-label={title(id) + " terminal"}
                       data-ssh-pane={id}
                       onPointerDown={() => {
-                        if (group.focus !== id)
+                        if (ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
                       }}
                       onDragOver={(event) => {
                         if (
-                          draggedGroup.current === group.id ||
+                          draggedGroup.current === ownerGroup.id ||
                           !event.dataTransfer.types.includes(
                             "application/x-porthub-tab",
                           )
@@ -1072,7 +1123,7 @@ export default function Terminals({ owner }) {
                           moveGroup(
                             old,
                             source,
-                            group.id,
+                            ownerGroup.id,
                             "merge",
                             id,
                             target.side,
@@ -1080,10 +1131,10 @@ export default function Terminals({ owner }) {
                         );
                         setDrop(null);
                       }}
-                      className={`relative ${group.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${group.split && group.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
-                      style={{ flex: `${group.weights?.[id] || 1} 1 0%` }}
+                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
+                      style={{ flex: `${ownerGroup.weights?.[id] || 1} 1 0%` }}
                     >
-                      {group.ids.length > 1 && (
+                      {ownerGroup.ids.length > 1 && (
                         <div className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
@@ -1108,7 +1159,7 @@ export default function Terminals({ owner }) {
                               </small>
                             </span>
                           </span>
-                          {group.ids.length > 1 && (
+                          {ownerGroup.ids.length > 1 && (
                             <IconButton
                               label={`Move ${title(id)} to separate tab`}
                               onClick={() =>
@@ -1131,7 +1182,8 @@ export default function Terminals({ owner }) {
                       )}
                       <SessionPane
                         id={id}
-                        autoFocus={id === group.focus}
+                        visible={shown}
+                        autoFocus={shown && id === ownerGroup.focus}
                         onEnd={sessionEnded}
                         onMissing={onMissing}
                         onStreamState={streamState}
@@ -1145,10 +1197,11 @@ export default function Terminals({ owner }) {
                       )}
                     </section>
                   </Fragment>
-                ))}
-            </div>
-          </>
-        )}
+                );
+              }),
+            )}
+          </div>
+        </>
       </div>
       {menu && menuGroup && (
         <TabActions
@@ -1197,22 +1250,42 @@ export default function Terminals({ owner }) {
           <HostSearch
             name="Search registered machines"
             value={machineQuery}
-            onChange={setMachineQuery}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="ssh-machine-options"
+            aria-activedescendant={
+              selectedMachine ? "ssh-choice-" + selectedMachine.id : undefined
+            }
+            onKeyDown={pickerKey}
+            onChange={(value) => {
+              setMachineQuery(value);
+              highlightMachine(null);
+            }}
             autoFocus
           />
           <h2 className="mb-1 mt-4 text-xs font-medium text-muted-foreground">
             Registered machines
           </h2>
-          <ul className="max-h-64 overflow-y-auto">
+          <ul
+            role="listbox"
+            aria-label="Registered machines"
+            id="ssh-machine-options"
+            className="max-h-64 overflow-y-auto"
+          >
             {filteredMachines.map((machine) => {
               const profile = suggestedHost(machine);
               return (
-                <li key={machine.id}>
+                <li key={machine.id} role="presentation">
                   <button
                     type="button"
-                    aria-label={`Set up SSH for ${profile.name}`}
-                    onClick={() => chooseHost(profile)}
-                    className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
+                    role="option"
+                    id={"ssh-choice-" + machine.id}
+                    aria-selected={selectedMachine?.id === machine.id}
+                    tabIndex={-1}
+                    aria-label={profile.name}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => activateMachine(machine)}
+                    className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent aria-selected:bg-accent"
                   >
                     <IconServer
                       size={16}
@@ -1261,11 +1334,6 @@ export default function Terminals({ owner }) {
                 : "No registered machines."}
             </p>
           )}
-          <div className="mt-3 border-t border-border pt-3">
-            <Button variant="outline" size="sm" onClick={() => chooseHost({})}>
-              <IconPlus size={15} /> Use a custom address
-            </Button>
-          </div>
         </Dialog>
       )}
       {settings && (

@@ -60,8 +60,10 @@ const { launchBrowser } = require("./browser.cjs");
         saved = null,
         seq = 0;
       const streams = new Map();
+      let openedStreams = 0;
       page.on("pageerror", (e) => errors.push(e.message));
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (socket) => {
+        openedStreams++;
         streams.set(new URL(socket.url()).pathname.split("/").at(-2), socket);
         socket.onMessage((m) => frames.push(m));
         socket.send(JSON.stringify({ type: "ready", truncated: false }));
@@ -134,6 +136,11 @@ const { launchBrowser } = require("./browser.cjs");
             1,
           );
           status = 204;
+        } else if (path === "/api/inventory/status") {
+          body = {data: [
+            {_id: "condor", connection_status: "online", is_active: true},
+            {_id: "machine1", connection_status: "offline", last_seen_at: new Date(Date.now()-125*60000).toISOString().slice(0,-1)},
+          ].filter((row) => url.searchParams.get("ids").split(",").includes(row._id))};
         } else if (path === "/api/groups/list") {
           body = {
             data: hosts.length ? [{ _id: "site", name: "Datacenter" }] : [],
@@ -310,6 +317,7 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("button", { name: "Open machine group Datacenter" })
         .click();
+      await surface.getByRole("img", {name:"Agent online"}).waitFor();
       await surface
         .getByRole("button", { name: "Set up SSH for Condor" })
         .click();
@@ -364,17 +372,17 @@ const { launchBrowser } = require("./browser.cjs");
       await search.fill("");
       inventoryResponse = "delay";
       await surface
-        .getByRole("button", { name: "Add host", exact: true })
+        .getByRole("button", { name: "New terminal", exact: true })
         .click();
       const chooser = page.getByRole("dialog", {
         name: "Add host",
         exact: true,
       });
-      const machineSearch = chooser.getByRole("searchbox", {
+      const machineSearch = chooser.getByRole("combobox", {
         name: "Search registered machines",
       });
-      const suggestion = chooser.getByRole("button", {
-        name: "Set up SSH for Luna",
+      const suggestion = chooser.getByRole("option", {
+        name: "Luna",
         exact: true,
       });
       await page.waitForFunction(
@@ -406,9 +414,9 @@ const { launchBrowser } = require("./browser.cjs");
       }
       await machineSearch.fill("unmatched");
       await chooser.getByText("No matching registered machines.").waitFor();
-      await chooser
-        .getByRole("button", { name: "Use a custom address" })
-        .click();
+      await chooser.getByLabel("Close host picker").click();
+      await surface.getByLabel("Host actions").click();
+      await page.getByRole("menuitem", {name: "Use a custom address"}).click();
       await page
         .getByRole("dialog", { name: "Add SSH host" })
         .getByLabel("Close SSH settings")
@@ -424,7 +432,9 @@ const { launchBrowser } = require("./browser.cjs");
       await chooser
         .getByText("Could not refresh registered machines.")
         .waitFor({ state: "hidden" });
-      await suggestion.click();
+      await machineSearch.fill("Luna");
+      assert.equal(await suggestion.getAttribute("aria-selected"), "true");
+      await machineSearch.press("Enter");
       const dialog = page.getByRole("dialog"),
         target = dialog.getByRole("group", { name: "Destination" });
       assert.equal(
@@ -475,6 +485,7 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Luna", exact: true })
         .waitFor();
       await search.fill("");
+      await surface.getByText("Last seen 2h ago").waitFor();
       assert.equal(saved.host, "luna.phub");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");
@@ -488,7 +499,10 @@ const { launchBrowser } = require("./browser.cjs");
       failFirstConnection = new Promise((resolve) => {
         releaseConnection = resolve;
       });
-      await lunaConnect.click();
+      await surface.getByLabel("New terminal", {exact:true}).click();
+      await machineSearch.fill("lun");
+      await machineSearch.press("Enter");
+      await chooser.waitFor({state:"hidden"});
       await lunaConnect.getByText("Connecting…").waitFor();
       assert.equal(await lunaConnect.getAttribute("aria-busy"), "true");
       assert.equal(
@@ -591,6 +605,9 @@ const { launchBrowser } = require("./browser.cjs");
         }
         await cdp.detach();
       }
+      await surface.locator(".xterm").nth(1).waitFor({state: "attached"});
+      const beforeSwitch = openedStreams;
+      const originalInputs = await surface.locator(".xterm-helper-textarea").elementHandles();
       if (width === 1440) {
         await renamedTab.focus();
         await page.keyboard.press("Alt+ArrowLeft");
@@ -659,7 +676,7 @@ const { launchBrowser } = require("./browser.cjs");
           .getByRole("tab", { name: "Production logs", exact: true })
           .click({ button: "right" });
         await page.getByRole("menuitem", { name: "Focus view" }).click();
-        assert.equal(await surface.locator(".xterm").count(), 1);
+        assert.equal(await surface.locator(".xterm:visible").count(), 1);
       } else {
         const switcher = surface.getByLabel("Workspace panes");
         await switcher
@@ -670,6 +687,8 @@ const { launchBrowser } = require("./browser.cjs");
           .getByRole("button", { name: "Miro", exact: true })
           .click();
       }
+      assert.equal(openedStreams, beforeSwitch, "Switching, merging and focusing panes reopened a socket");
+      for (const input of originalInputs) assert(await input.evaluate(el => el.isConnected), "xterm was remounted");
       let finishLoad;
       slowSessions = new Promise((resolve) => {
         finishLoad = resolve;
@@ -691,6 +710,11 @@ const { launchBrowser } = require("./browser.cjs");
           .click({ button: "right" });
         await page.getByRole("menuitem", { name: "Split view" }).click();
       }
+      await surface.locator(".xterm").nth(1).waitFor({state: "attached"});
+      for (let i = 0; openedStreams < beforeSwitch + 2 && i < 100; i++)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(openedStreams, beforeSwitch + 2, "Reload should attach one stream per session");
+      const beforeDetach = openedStreams;
       const header = surface.locator("[data-ssh-header]");
       const headerBox = await header.boundingBox();
       assert.equal(
@@ -740,6 +764,7 @@ const { launchBrowser } = require("./browser.cjs");
         await touch.detach();
       }
       await renamedTab.waitFor();
+      assert.equal(openedStreams, beforeDetach, "Detaching a pane reopened a socket");
       await surface.getByRole("button", { name: "Close Miro session" }).click();
       await capture("close-dialog");
       let releaseClose;
@@ -865,6 +890,7 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("tab", { name: "Miro (1)", exact: true })
         .waitFor();
+      await second.locator("[data-stream-ready]").waitFor();
       await capture("duplicate-sessions");
       const lost = sessions.pop(); // simulate broker restart while the selected tab is open
       const replacement = page.waitForResponse(
