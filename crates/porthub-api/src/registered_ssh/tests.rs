@@ -169,6 +169,7 @@ async fn registered_shell_browser_fixture() -> Result<()> {
         .map_err(|_| anyhow!("keys initialized"))?;
     let result = fixture(app, dir.path()).await;
     db.drop().await?;
+    db.client().clone().shutdown().await;
     result
 }
 
