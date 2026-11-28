@@ -147,6 +147,28 @@ where
     }
     Ok(ssh)
 }
+async fn await_request_reply(
+    channel: &mut russh::Channel<client::Msg>,
+    early_output: &mut Vec<u8>,
+    declined: &'static str,
+) -> ApiResult<()> {
+    // Requests are serialized. Flow control and terminal output can arrive
+    // before the acknowledgement, especially with OpenSSH session channels.
+    loop {
+        match channel.wait().await {
+            Some(ChannelMsg::Success) => return Ok(()),
+            Some(ChannelMsg::Failure) => return Err(ApiError::bad_request(declined)),
+            None | Some(ChannelMsg::Close | ChannelMsg::Eof) => return Err(unavailable()),
+            Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                if data.len() > 64 * 1024 - early_output.len() {
+                    return Err(unavailable());
+                }
+                early_output.extend_from_slice(&data);
+            }
+            Some(_) => {}
+        }
+    }
+}
 async fn shell(
     ssh: client::Handle<Verify>,
     parents: Vec<client::Handle<Verify>>,
@@ -167,13 +189,20 @@ async fn shell(
     )
     .await
     .map_err(|_| unavailable())?;
-    if !matches!(ch.wait().await, Some(ChannelMsg::Success)) {
-        return Err(ApiError::bad_request("The SSH server declined the PTY."));
-    }
+    let mut early_output = Vec::new();
+    await_request_reply(
+        &mut ch,
+        &mut early_output,
+        "The SSH server declined the PTY.",
+    )
+    .await?;
     ch.request_shell(true).await.map_err(|_| unavailable())?;
-    if !matches!(ch.wait().await, Some(ChannelMsg::Success)) {
-        return Err(ApiError::bad_request("The SSH server declined the shell."));
-    }
+    await_request_reply(
+        &mut ch,
+        &mut early_output,
+        "The SSH server declined the shell.",
+    )
+    .await?;
     let (tx, mut inputs) = mpsc::channel(64);
     let (outputs, rx) = mpsc::channel(32);
     let cancel = CancellationToken::new();
@@ -181,6 +210,9 @@ async fn shell(
     tokio::spawn(async move {
         let _connection = ssh;
         let _parents = parents;
+        if !early_output.is_empty() && outputs.send(early_output).await.is_err() {
+            return;
+        }
         loop {
             tokio::select! {biased;_=stop.cancelled()=>break,
                 b=ch.wait()=>match b{Some(ChannelMsg::Data{data}|ChannelMsg::ExtendedData{data,..})=>{if outputs.send(data.to_vec()).await.is_err(){break}},None|Some(ChannelMsg::Close|ChannelMsg::Eof)=>break,_=>{}},
@@ -194,4 +226,49 @@ async fn shell(
         output: rx,
         cancel,
     })
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server and account"]
+async fn openssh_interactive_shell() -> anyhow::Result<()> {
+    use anyhow::Context;
+    let socket =
+        tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
+    let handler = Verify {
+        expected: Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),
+        seen: Arc::default(),
+    };
+    let mut ssh = client::connect_stream(Arc::default(), socket, handler).await?;
+    let auth = ssh
+        .authenticate_password(
+            std::env::var("PORTHUB_TEST_OPENSSH_USER")?,
+            std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD")?,
+        )
+        .await?;
+    anyhow::ensure!(auth.success(), "test account authentication failed");
+    let req: Create = serde_json::from_value(json!({"hostId":"test","cols":80,"rows":24}))?;
+    let mut process = shell(ssh, Vec::new(), &req)
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e.detail))?;
+    process
+        .input
+        .send(Input::Bytes(
+            b"printf 'PH_SHELL_%d_OK\\n' 73; exit\n".to_vec(),
+        ))
+        .await
+        .map_err(|_| anyhow::anyhow!("SSH input closed"))?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut output = Vec::new();
+        while let Some(chunk) = process.output.recv().await {
+            output.extend(chunk);
+            if String::from_utf8_lossy(&output).contains("PH_SHELL_73_OK") {
+                return Some(());
+            }
+        }
+        None
+    })
+    .await?
+    .context("remote shell did not execute the command")?;
+    Ok(())
 }

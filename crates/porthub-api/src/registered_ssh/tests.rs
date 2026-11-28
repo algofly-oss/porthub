@@ -98,6 +98,7 @@ impl server::Handler for Server {
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
         let (mut up, mut down) = tokio::io::split(ch.into_stream());
+        s.data(id, b"EARLY_SHELL_BANNER\r\n".as_slice())?;
         s.channel_success(id)?;
         let handle = s.handle();
         tokio::spawn(async move {
@@ -409,7 +410,8 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         })
         .await?;
         ensure!(
-            String::from_utf8_lossy(&buffer).contains("FIRST_READY")
+            String::from_utf8_lossy(&buffer).contains("EARLY_SHELL_BANNER")
+                && String::from_utf8_lossy(&buffer).contains("FIRST_READY")
                 && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
         );
         if method != "key" {
