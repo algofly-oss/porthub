@@ -130,6 +130,7 @@ export default function useAuth() {
         username,
         password,
       });
+      if (response?.data?.requiresTwoFactor && typeof response.data.challenge === "string") return response.data;
       if (response?.data?.msg === "success") {
         await getAccountInfo();
       }
@@ -137,6 +138,15 @@ export default function useAuth() {
     } catch (error) {
       return error?.response?.data?.detail;
     }
+  };
+
+  const verifySecondFactor = async (challenge, code) => {
+    invalidateAccountRequest();
+    await axios.post(apiRoutes.twoFactor + "/verify", {challenge, code});
+    invalidateAccountRequest();
+    const account = await getAccountInfo();
+    if (!account?.username) throw new Error("Could not load your account after verifying.");
+    await router.replace(uiRoutes.home);
   };
 
   const signOut = async (args) => {
@@ -176,6 +186,7 @@ export default function useAuth() {
     connectionError,
     signUp,
     signIn,
+    verifySecondFactor,
     signOut,
     getAccountInfo,
     getAuthSettings,

@@ -5,6 +5,7 @@ let apiRoutes = {
   // auth
   signUp: "/auth/signup",
   signIn: "/auth/signin",
+  twoFactor: "/auth/2fa",
   signOut: "/auth/signout",
   accountInfo: "/auth/me",
   userPreferences: "/auth/preferences",

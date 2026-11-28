@@ -1,3 +1,4 @@
+import SecondFactor from "./SecondFactor";
 import Link from "next/link";
 import TextBox from "@/shared/components/TextBox";
 import useAuth from "@/shared/hooks/useAuth";
@@ -9,6 +10,7 @@ import { MdLockOutline, MdOutlineMailOutline } from "react-icons/md";
 export default function SignIn() {
   const auth = useAuth();
   const [values, setValues] = useState({ email: "", password: "" });
+  const [challenge,setChallenge]=useState(null);
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const signUpDisabled = auth.authSettings?.signup_disabled === true;
@@ -23,12 +25,16 @@ export default function SignIn() {
     setBusy(true);
     try {
       const result = await auth.signIn(values.email.trim(), values.password);
-      if (result === "success") await auth.autoRoute();
+      if(result?.requiresTwoFactor){setValues(v=>({...v,password:""}));setChallenge(result.challenge);}
+      else if (result === "success") await auth.autoRoute();
       else if (result === "incorrect username") setErrors({ email: "Check your email address." });
       else if (result === "incorrect password") setErrors({ password: "That password did not match. Try again." });
       else setErrors({ form: "Could not sign in. Check your connection and try again." });
     } finally { setBusy(false); }
   }
+  if(challenge)return <SecondFactor onCancel={()=>{setChallenge(null);setErrors({});}} onVerify={async code=>{
+    await auth.verifySecondFactor(challenge,code);
+  }}/>;
   return <div className="w-full">
     <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Welcome back</h1>
     <p className="mb-6 mt-2 text-sm leading-6 text-muted-foreground">Sign in to continue.</p>

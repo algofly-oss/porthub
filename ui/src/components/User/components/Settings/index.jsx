@@ -1,3 +1,5 @@
+import TwoFactor from "./TwoFactor";
+import {useDemo} from "@/shared/demo/DemoProvider";
 import useUrlTab from "@/shared/hooks/useUrlTab";
 import { useWorkspaceState } from "@/shared/contexts/workspaceCache";
 import SearchSelect from "@/components/ui/search-select";
@@ -163,6 +165,7 @@ const readProfilePictureFile = async (file) => {
 
 export default function Settings({ active = true }) {
   const theme = useTheme();
+  const demo=useDemo();
   const [category, setCategory] = useUrlTab("tab",["profile","security","notifications","appearance"],"profile",{enabled:active});
   const [savingNavigation, setSavingNavigation] = useState(false);
   const auth = useAuth();
@@ -514,6 +517,7 @@ export default function Settings({ active = true }) {
 
         <section hidden={category !== "security"}>
           <SettingsIntro title="Security" description="Keep your account secure and review the devices that can access your workspace." />
+          {active && category==="security" && !demo && <SettingsRow title="Two-factor authentication" description="Use an authenticator app to verify your identity when you sign in."><TwoFactor/></SettingsRow>}
           <SettingsRow title="Change Password" description="Use a unique password that you do not use for other accounts.">
             <form className="space-y-4" onSubmit={event=>{event.preventDefault();handleSavePassword();}}>
               <PasswordField label="Current password" field="currentPassword" visibilityKey="accountCurrent" autoComplete="current-password" {...{passwordForm,setPasswordForm,passwordVisibility,renderPasswordToggle}} />
