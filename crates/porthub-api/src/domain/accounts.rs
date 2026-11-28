@@ -47,6 +47,20 @@ pub async fn hash_password(password: String) -> ApiResult<Document> {
     })
 }
 
+pub fn valid_terminal_theme(theme: &str) -> bool {
+    matches!(theme, "default" | "one-dark" | "dracula" | "solarized-dark" | "light" | "ubuntu")
+}
+
+pub fn preferences(user: &Document) -> Value {
+    let prefs = user.get_document("preferences").ok();
+    let theme = prefs.and_then(|p| p.get_str("terminal_theme").ok())
+        .filter(|theme| valid_terminal_theme(theme)).unwrap_or("default");
+    json!({
+        "nav_collapsed": prefs.and_then(|p| p.get_bool("nav_collapsed").ok()).unwrap_or(false),
+        "terminal_theme": theme
+    })
+}
+
 pub fn serialize(user: &Document) -> Value {
     let username = store::string(user, "username");
     let email = store::string(user, "email");
@@ -55,7 +69,7 @@ pub fn serialize(user: &Document) -> Value {
         "email":if email.is_empty() {username} else {email}, "role":store::field(user,"role"),
         "created_at":store::field(user,"created_at"), "profile_picture":store::field(user,"profile_picture"),
         "has_password":!password_hash(user).is_empty(),
-        "preferences":{"nav_collapsed":user.get_document("preferences").ok().and_then(|p|p.get_bool("nav_collapsed").ok()).unwrap_or(false)},
+        "preferences":preferences(user),
     })
 }
 

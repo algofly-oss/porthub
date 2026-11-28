@@ -227,7 +227,7 @@ pub async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Js
         "email":str_value(&user,"email",str_value(&user,"username","")), "role":str_value(&user,"role",""),
         "created_at":field("created_at"), "profile_picture":field("profile_picture"),
         "has_password": user.get("password").is_some_and(|p| match p { Bson::Binary(b) => !b.bytes.is_empty(), Bson::String(s) => !s.is_empty(), _ => false }),
-        "preferences":{"nav_collapsed":user.get_document("preferences").ok().and_then(|p|p.get_bool("nav_collapsed").ok()).unwrap_or(false)}
+        "preferences":crate::domain::accounts::preferences(&user)
     })))
 }
 

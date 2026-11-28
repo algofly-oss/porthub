@@ -138,21 +138,31 @@ async fn preferences(
     headers: HeaderMap,
     ApiBody(raw): ApiBody,
 ) -> ApiResult<Json<Value>> {
-    let mut model = Model::new(raw)?;
-    let collapsed = model.required_bool("nav_collapsed");
-    model.finish()?;
-    let user = auth::current_user(&app, &headers).await?;
-    let result = app
-        .collection("users")
-        .update_one(
-            doc! {"_id":user.get("_id")},
-            doc! {"$set":{"preferences.nav_collapsed":collapsed}},
-        )
-        .await?;
-    if result.matched_count == 0 {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "User not found"));
+    let fields = raw.as_object().ok_or_else(|| ApiError::bad_request("Expected account preferences."))?;
+    let mut changes = mongodb::bson::Document::new();
+    for (key, value) in fields {
+        match key.as_str() {
+            "nav_collapsed" => {
+                let collapsed = value.as_bool().ok_or_else(|| ApiError::bad_request("Expected a boolean navigation preference."))?;
+                changes.insert("preferences.nav_collapsed", collapsed);
+            }
+            "terminal_theme" => {
+                let theme = value.as_str().filter(|t| accounts::valid_terminal_theme(t))
+                    .ok_or_else(|| ApiError::bad_request("Unknown terminal theme."))?;
+                changes.insert("preferences.terminal_theme", theme);
+            }
+            _ => return Err(ApiError::bad_request("Unknown account preference.")),
+        }
     }
-    Ok(Json(json!({"nav_collapsed":collapsed})))
+    if changes.is_empty() {return Err(ApiError::bad_request("No account preference supplied."));}
+    let user = auth::current_user(&app, &headers).await?;
+    let updated = app.collection("users").find_one_and_update(
+        doc!{"_id":user.get("_id"),"account_deletion":{"$exists":false}},
+        doc!{"$set":changes},
+    ).projection(doc!{"preferences":1})
+      .return_document(mongodb::options::ReturnDocument::After)
+      .await?.ok_or_else(ApiError::unauthenticated)?;
+    Ok(Json(accounts::preferences(&updated)))
 }
 
 fn picture(model: &mut Model) -> Option<(String, String)> {
