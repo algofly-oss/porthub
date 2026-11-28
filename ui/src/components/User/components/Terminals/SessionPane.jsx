@@ -15,7 +15,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMissing }) {
+export default function SessionPane({ id, visible = true, autoFocus, onEnd, onStreamState, onMissing }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -23,11 +23,17 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMis
   missingCallback.current = onMissing;
   const retries = useRef(0);
   const selected = useRef(autoFocus);
+  const measureTerminal = useRef(null);
+  useEffect(() => {
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => measureTerminal.current?.());
+    return () => cancelAnimationFrame(frame);
+  }, [visible]);
   const readyTerminal = useRef(null);
   useEffect(() => {
-    selected.current = autoFocus;
-    if (autoFocus) focusTerminal(readyTerminal.current);
-  }, [autoFocus]);
+    selected.current = visible && autoFocus;
+    if (visible && autoFocus) focusTerminal(readyTerminal.current);
+  }, [autoFocus, visible]);
   const [message, setMessage] = useState("Connecting…");
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState("connecting");
@@ -89,6 +95,7 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMis
             }),
           );
       }
+      measureTerminal.current = measure;
       resize = new ResizeObserver(() => {
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(measure);
@@ -176,6 +183,7 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMis
       controller.abort();
       onStreamState(id, false);
       readyTerminal.current = null;
+      measureTerminal.current = null;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       resize?.disconnect();
