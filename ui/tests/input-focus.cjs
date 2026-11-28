@@ -35,6 +35,10 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
           const read = node => {
             const style = getComputedStyle(node);
             const result = Object.fromEntries(["backgroundColor", "color", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "borderTopWidth", "borderRadius", "boxShadow"].map(key => [key, style[key]]));
+            // Tailwind composes rings with elevation. Discard only fully transparent
+            // layers when comparing painted shadows, retaining every visible layer.
+            result.boxShadow = result.boxShadow.split(/, (?![^()]*\))/)
+              .filter(layer => !layer.includes("rgba(0, 0, 0, 0)")).join(", ") || "none";
             // A border with zero width cannot produce a visible colour change.
             for (const side of ["Top", "Right", "Bottom", "Left"]) if (style[`border${side}Width`] === "0px") result[`border${side}Color`] = "not painted";
             return result;
@@ -77,7 +81,7 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
         assert(await field.evaluate(element => document.activeElement === element), "Tab returns to the audited input");
-        assert.equal(await field.evaluate(element => getComputedStyle(element).outlineStyle), "solid", "Keyboard navigation retains an external focus marker");
+        assert.equal(await field.evaluate(element => getComputedStyle(element).outlineStyle), "none", "Keyboard navigation keeps the default field neutral");
         assert.deepEqual(await snapshot(field), before, "Keyboard focus must not change field fill, border or text colour");
         await field.click();
         assert.equal(await field.evaluate(element => getComputedStyle(element).outlineStyle), "none", "Switching back to pointer removes the keyboard-only marker");

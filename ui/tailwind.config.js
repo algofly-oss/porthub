@@ -1,3 +1,22 @@
+const flowbite = require("flowbite/plugin");
+
+// Keep Flowbite's form normalization and selected states. Focus appearance is
+// owned by PortHub so focusing a field cannot replace its resting border.
+const formBase = {
+  ...flowbite,
+  handler(api) {
+    flowbite.handler({ ...api, addBase(rules) {
+      const base = {};
+      for (const [selector, declarations] of Object.entries(rules)) {
+        if (selector.includes(":focus") && ("box-shadow" in declarations || "outline" in declarations)) continue;
+        const { "&:focus": focus, ...rest } = declarations;
+        base[selector] = rest;
+      }
+      api.addBase(base);
+    } });
+  },
+};
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: [
@@ -20,5 +39,5 @@ module.exports = {
       primary: { DEFAULT: "#2563eb", hover: "#1d4ed8" },
     } },
   },
-  plugins: [require("flowbite/plugin")],
+  plugins: [formBase],
 };

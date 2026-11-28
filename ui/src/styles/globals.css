@@ -74,10 +74,31 @@ html.workspace-active, html.workspace-active body { height: 100%; overflow: hidd
 html.theme-changing *, html.theme-changing *::before, html.theme-changing *::after {
   transition: none !important;
 }
-:focus-visible { outline: 2px solid hsl(var(--muted-foreground)); outline-offset: 3px; }
-/* Text fields keep their resting appearance on click/tap, including searchable selects. */
-:root :is(input:not([type=checkbox]):not([type=radio]), textarea, select),
-:root :is(input:not([type=checkbox]):not([type=radio]), textarea, select):focus { outline: none !important; box-shadow: none !important; }
+/* PortHub interaction preference: focus alone does not add a highlight. Mark a
+   deliberately designed keyboard cue with data-focus-indicator="inset"; the
+   inset outline stays inside compact controls and clipped scrolling regions. */
+:root :focus:not([data-focus-indicator="inset"]),
+:root [data-focus-indicator="inset"]:focus {
+  outline: none !important;
+}
+html[data-keyboard-navigation] [data-focus-indicator="inset"]:focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: -2px;
+}
+/* Remove the focus ring layers but retain Tailwind elevation on the control
+   or composite field. Selected, invalid and drag-over states remain separate. */
+:root :is([class*="focus:ring-"], [class*="focus-visible:ring-"]):focus,
+:root [class*="focus-within:ring-"]:focus-within {
+  --tw-ring-offset-shadow: 0 0 transparent !important;
+  --tw-ring-shadow: 0 0 transparent !important;
+}
+:root :is(input:not([type=checkbox]):not([type=radio]), textarea, select):focus {
+  --tw-ring-offset-shadow: 0 0 transparent !important;
+  --tw-ring-shadow: 0 0 transparent !important;
+}
+:root .border-input:is([class~="focus:border-primary"], [class~="focus:border-blue-500"]):focus:not([aria-invalid="true"], [data-invalid]:not([data-invalid="false"])) {
+  border-color: hsl(var(--input));
+}
 /* Light fields need a visible boundary on both page and white card surfaces.
    Search has one boundary around the icon and field, rather than two nested borders. */
 html:not(.dark) :is(input:not([type]), input[type="text"], input[type="search"],
@@ -92,12 +113,6 @@ html:not(.dark) :is(input, textarea, select):is([aria-invalid="true"], [data-inv
 html:not(.dark) .search-field { border-color: hsl(var(--input)); }
 html:not(.dark) .search-field input { border: 0 !important; }
 .search-field input:focus { border-color: transparent !important; }
-/* Text inputs match :focus-visible even after a mouse click. Only Tab navigation
-   gets an external focus marker; it never changes the field's fill or border. */
-html[data-keyboard-navigation] :is(input:not([type=checkbox]):not([type=radio]), textarea, select):focus-visible {
-  outline: 2px solid hsl(var(--muted-foreground)) !important;
-  outline-offset: 3px;
-}
 .collection-surface { background: hsl(var(--surface)); border-radius: 12px; box-shadow: 0 1px 3px #00000006; }
 .workspace-counts { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 18px; }
 .workspace-count { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: hsl(var(--muted-foreground)); }
@@ -227,12 +242,6 @@ input[type="number"] {
 
 /* Composite fields draw one border around the icon, input and action. */
 html:not(.dark) .compound-field input { border: 0 !important; background: transparent !important; }
-
-/* Clicking a checkbox must not inherit a keyboard-only focus ring. */
-html:not([data-keyboard-navigation]) :is([role="checkbox"], input[type="checkbox"]):focus {
-  outline: none !important;
-  box-shadow: none !important;
-}
 
 /* Previews are stored in light colors; match Excalidraw's live dark canvas.
    Apply at display time so saved previews follow each viewer's theme. */
