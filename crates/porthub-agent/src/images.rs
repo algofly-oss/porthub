@@ -364,7 +364,7 @@ impl UploadImage {
             .map(|data| data.to_vec())
             .filter(|data| image::guess_format(data).ok() == Some(image::ImageFormat::Png));
         if let Some(png) = &png {
-            let (width, height) = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png).into_dimensions()?;
+            let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png).into_dimensions()?;
             ensure!((1..=32 * 1024 * 1024).contains(&(u64::from(width) * u64::from(height))),
                 "Clipboard image exceeds 32 megapixels or is empty");
         }
@@ -643,7 +643,7 @@ mod tests {
         use objc2_foundation::NSData;
         let board = NSPasteboard::pasteboardWithUniqueName();
         let pixels = image::RgbaImage::from_pixel(5, 4, image::Rgba([40, 12, 190, 128]));
-        let mut png = Cursor::new(Vec::new());
+        let mut png = std::io::Cursor::new(Vec::new());
         pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
         board.clearContents();
         assert!(board.setData_forType(Some(&NSData::with_bytes(png.get_ref())), unsafe { NSPasteboardTypePNG }));
@@ -657,7 +657,8 @@ mod tests {
             Ok(pixels)
         });
         assert!(raced.is_err());
-        unsafe { board.releaseGlobally() };
+        // AppKit owns the named pasteboard until explicitly released.
+        unsafe { let _: () = objc2::msg_send![&*board, releaseGlobally]; }
     }
 
     #[test]

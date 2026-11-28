@@ -5361,6 +5361,7 @@ dependencies = [
  "libc",
  "nlink",
  "notify 8.2.1",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "porthub-components",
