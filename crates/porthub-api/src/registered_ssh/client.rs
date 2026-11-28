@@ -251,11 +251,14 @@ async fn openssh_interactive_shell() -> anyhow::Result<()> {
     let mut process = shell(ssh, Vec::new(), &req)
         .await
         .map_err(|e| anyhow::anyhow!("{}", e.detail))?;
+    let command = match std::env::var("PORTHUB_TEST_OPENSSH_SHELL").as_deref() {
+        Ok("cmd") => "set PH_CONFIRM=73\r\necho PH_SHELL_%PH_CONFIRM%_OK\r\nexit\r\n",
+        Ok("powershell") => "$n=73\r\nWrite-Output (\"PH_SHELL_{0}_OK\" -f $n)\r\nexit\r\n",
+        _ => "printf 'PH_SHELL_%d_OK\\n' 73; exit\n",
+    };
     process
         .input
-        .send(Input::Bytes(
-            b"printf 'PH_SHELL_%d_OK\\n' 73; exit\n".to_vec(),
-        ))
+        .send(Input::Bytes(command.as_bytes().to_vec()))
         .await
         .map_err(|_| anyhow::anyhow!("SSH input closed"))?;
     tokio::time::timeout(Duration::from_secs(10), async {
