@@ -35,7 +35,18 @@ const { launchBrowser } = require("./browser.cjs");
         let body = {},
           status = 200;
         const data = req.postDataJSON() || {};
-        if (path === "/api/auth/me" && !authenticated) {
+        if (path === "/api/access/invitations/preview")
+          body = {
+            workspace: "Demo",
+            role: "member",
+            email: "demo@example.org",
+            expires_at: new Date(Date.now() + 86400000).toISOString(),
+          };
+        else if (path === "/api/access/invitations/accept") {
+          assert(authenticated);
+          assert.equal(data.token, "fake-invite");
+          body = { workspace_id: "fixture-workspace" };
+        } else if (path === "/api/auth/me" && !authenticated) {
           body = { detail: "User not logged in" };
           status = 401;
         } else if (path === "/api/auth/signin") {
@@ -189,6 +200,19 @@ const { launchBrowser } = require("./browser.cjs");
       await page
         .getByRole("button", { name: "Set up authenticator" })
         .waitFor();
+      authenticated = false;
+      used = false;
+      await page.goto(base + "join#fake-invite");
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Sign In & Join" }).click();
+      await page
+        .getByRole("heading", { name: "Verify your identity" })
+        .waitFor();
+      assert(!authenticated);
+      await page.getByRole("button", { name: "Use a recovery code" }).click();
+      await page.getByLabel("Recovery code").fill(codes[0]);
+      await page.getByRole("button", { name: "Verify and sign in" }).click();
+      await page.waitForURL("**/home?view=access&workspace=fixture-workspace");
       assert(!enabled);
       assert.deepEqual(errors, []);
       await context.close();
