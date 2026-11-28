@@ -161,7 +161,7 @@ export default function HostCatalog({
         aria-label="My machines"
         className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground"
       >
-        <header className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 sm:px-5">
+        <header className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 sm:px-5">
           <Button
             aria-label="Add host"
             size="sm"
