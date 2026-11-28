@@ -529,6 +529,8 @@ pub async fn run_with_logs(
             ))
         });
     let mut client_features=crate::features::subscribe(&path);
+    control.report_ssh_terminal(client_features.borrow().enabled(crate::features::Feature::SshTerminal));
+    let mut ssh_workers=crate::registered_ssh_transport::Workers::new();
     let mut monitor = crate::routes::Monitor::new(options.heartbeat, options.probe_timeout);
     let mut _component_maintenance = None;
     let mut components_started = false;
@@ -578,6 +580,7 @@ pub async fn run_with_logs(
             changed=client_features.changed()=>{
                 if changed.is_err(){break;}
                 let policy=client_features.borrow_and_update().clone();
+                control.report_ssh_terminal(policy.enabled(crate::features::Feature::SshTerminal));
                 if !policy.enabled(crate::features::Feature::AutoUpdate){_component_maintenance=None;components_started=false;}
                 if !policy.enabled(crate::features::Feature::PublicForwarding){session.stop().await;}
                 #[cfg(any(target_os="linux",target_os="macos"))]
@@ -593,6 +596,7 @@ pub async fn run_with_logs(
         };
         match reply {
             Ok(reply) => {
+                ssh_workers.offer(&reply,&control,&client_features,&cancel);
                 if initial {
                     next_heartbeat = tokio::time::Instant::now() + options.heartbeat;
                 }

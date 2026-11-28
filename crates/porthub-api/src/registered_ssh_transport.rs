@@ -1,0 +1,335 @@
+//! Single-use reverse TCP rendezvous for registered hosts. Only the enrolled
+//! machine may claim a ticket issued by its owner's SSH session manager.
+use crate::{
+    domain::machine_client,
+    error::{ApiError, ApiResult},
+    App,
+};
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, State,
+    },
+    http::{HeaderMap, HeaderValue, StatusCode},
+    response::Response,
+    routing::get,
+    Router,
+};
+use futures_util::{SinkExt, StreamExt};
+use mongodb::bson::{doc, oid::ObjectId};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+    sync::oneshot,
+    time::Instant,
+};
+use uuid::Uuid;
+
+pub const HEADER: &str = "x-porthub-ssh-dial";
+const WAIT: Duration = Duration::from_secs(20);
+struct Pending {
+    owner: ObjectId,
+    machine: ObjectId,
+    port: u16,
+    expires: Instant,
+    offered: bool,
+    ready: oneshot::Sender<ApiResult<DuplexStream>>,
+}
+#[derive(Default)]
+pub struct Hub(Mutex<HashMap<Uuid, Pending>>);
+impl Hub {
+    pub(crate) fn wants_delivery(&self, id: &str) -> bool {
+        let Ok(machine) = ObjectId::parse_str(id) else {
+            return false;
+        };
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .any(|p| p.machine == machine && !p.offered && p.expires > Instant::now())
+    }
+    pub(crate) fn deliver(&self, id: &str, headers: &mut HeaderMap) {
+        let Ok(machine) = ObjectId::parse_str(id) else {
+            return;
+        };
+        let mut entries = self.0.lock().unwrap();
+        if let Some((ticket, p)) = entries
+            .iter_mut()
+            .find(|(_, p)| p.machine == machine && !p.offered && p.expires > Instant::now())
+        {
+            headers.insert(
+                HEADER,
+                HeaderValue::from_str(&format!("{ticket}/{}", p.port))
+                    .expect("UUID and port are valid header text"),
+            );
+            p.offered = true;
+        }
+    }
+}
+struct Ticket<'a>(&'a Hub, Uuid);
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        self.0 .0.lock().unwrap().remove(&self.1);
+    }
+}
+pub async fn dial(
+    app: &Arc<App>,
+    owner: ObjectId,
+    machine: ObjectId,
+    port: u16,
+) -> ApiResult<DuplexStream> {
+    if port == 0 {
+        return Err(ApiError::bad_request("Invalid SSH port"));
+    }
+    let record=app.collection("machines").find_one(doc!{"_id":machine,"user_id":owner,"enabled":{"$ne":false},"deletion_pending":{"$ne":true},"kind":{"$ne":"virtual_host"}}).await?.ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Registered machine unavailable"))?;
+    if crate::domain::inventory::status(app, &record) != "online" {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Machine is offline",
+        ));
+    }
+    match record.get_str("ssh_terminal_state").ok() {
+        Some("ready") => {}
+        Some("disabled") => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "SSH terminal access is disabled on this machine",
+            ))
+        }
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Update the PortHub agent on this machine to use SSH terminals",
+            ))
+        }
+    }
+    let ticket = Uuid::new_v4();
+    let (ready, rx) = oneshot::channel();
+    {
+        let mut entries = app.ssh_transport.0.lock().unwrap();
+        if entries.len() >= 256 || entries.values().filter(|p| p.machine == machine).count() >= 8 {
+            return Err(ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many SSH connections pending",
+            ));
+        }
+        entries.insert(
+            ticket,
+            Pending {
+                owner,
+                machine,
+                port,
+                offered: false,
+                expires: Instant::now() + WAIT,
+                ready,
+            },
+        );
+    }
+    let _guard = Ticket(&app.ssh_transport, ticket);
+    app.config_signals.changed(&machine.to_hex());
+    tokio::time::timeout(WAIT, rx)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Machine did not answer the SSH connection request",
+            )
+        })?
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "Machine disconnected during SSH setup",
+            )
+        })?
+}
+pub fn router() -> Router<Arc<App>> {
+    Router::new().route("/api/machines/client/ssh/{ticket}", get(claim))
+}
+async fn claim(
+    State(app): State<Arc<App>>,
+    Path(ticket): Path<Uuid>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let id = headers
+        .get("x-porthub-machine-id")
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(ApiError::unauthenticated)?;
+    let token = headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(ApiError::unauthenticated)?;
+    let machine = machine_client::authenticate(&app, id, token).await?;
+    let missing = || ApiError::new(StatusCode::NOT_FOUND, "SSH connection request expired");
+    let pending = {
+        let mut entries = app.ssh_transport.0.lock().unwrap();
+        let p = entries.get(&ticket).ok_or_else(missing)?;
+        if !p.offered
+            || p.expires <= Instant::now()
+            || machine.get_object_id("_id").ok() != Some(p.machine)
+            || machine.get_object_id("user_id").ok() != Some(p.owner)
+        {
+            return Err(missing());
+        }
+        entries.remove(&ticket).expect("locked entry")
+    };
+    if let Some(reason) = headers.get("x-porthub-ssh-error") {
+        let error = if reason == "disabled" {
+            "SSH terminal access is disabled on this machine"
+        } else {
+            "Could not connect to the machine's local SSH service"
+        };
+        let _ = pending
+            .ready
+            .send(Err(ApiError::new(StatusCode::BAD_GATEWAY, error)));
+        return Err(ApiError::new(StatusCode::CONFLICT, error));
+    }
+    Ok(ws
+        .max_frame_size(65536)
+        .max_message_size(65536)
+        .on_upgrade(move |socket| async move {
+            let (client, wire) = tokio::io::duplex(65536);
+            if pending.ready.send(Ok(client)).is_ok() {
+                bridge(socket, wire).await;
+            }
+        }))
+}
+async fn bridge(socket: WebSocket, wire: DuplexStream) {
+    let (mut tx, mut rx) = socket.split();
+    let (mut reader, mut writer) = tokio::io::split(wire);
+    let up = async {
+        while let Some(Ok(msg)) = rx.next().await {
+            match msg {
+                Message::Binary(data) => writer.write_all(&data).await.map_err(|_| ())?,
+                Message::Text(text) if text == "eof" => {
+                    writer.shutdown().await.map_err(|_| ())?;
+                    return Ok(());
+                }
+                Message::Ping(_) | Message::Pong(_) => {}
+                _ => break,
+            }
+        }
+        Err::<(), ()>(())
+    };
+    let down = async {
+        let mut buf = [0; 16384];
+        loop {
+            let n = reader.read(&mut buf).await.map_err(|_| ())?;
+            if n == 0 {
+                tx.send(Message::Text("eof".into())).await.map_err(|_| ())?;
+                return Ok::<(), ()>(());
+            }
+            tx.send(Message::Binary(buf[..n].to_vec().into()))
+                .await
+                .map_err(|_| ())?;
+        }
+    };
+    tokio::select! { _=up=>{}, _=down=>{} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_intended_machine_gets_pending_ticket_once() {
+        let hub = Hub::default();
+        let machine = ObjectId::new();
+        let foreign = ObjectId::new();
+        let ticket = Uuid::new_v4();
+        let (ready, _rx) = oneshot::channel();
+        hub.0.lock().unwrap().insert(
+            ticket,
+            Pending {
+                owner: ObjectId::new(),
+                machine,
+                port: 2202,
+                expires: Instant::now() + WAIT,
+                offered: false,
+                ready,
+            },
+        );
+        let mut h = HeaderMap::new();
+        hub.deliver(&foreign.to_hex(), &mut h);
+        assert!(h.is_empty());
+        assert!(hub.wants_delivery(&machine.to_hex()));
+        hub.deliver(&machine.to_hex(), &mut h);
+        assert_eq!(h[HEADER].to_str().unwrap(), format!("{ticket}/2202"));
+        h.clear();
+        assert!(!hub.wants_delivery(&machine.to_hex()));
+        hub.deliver(&machine.to_hex(), &mut h);
+        assert!(h.is_empty());
+        drop(Ticket(&hub, ticket));
+        assert!(hub.0.lock().unwrap().is_empty());
+    }
+    #[tokio::test]
+    #[ignore = "requires an isolated Mongo fixture"]
+    async fn enrolled_machine_can_claim_its_owners_dial_once() -> anyhow::Result<()> {
+        use std::future::IntoFuture;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Frame};
+        let db = mongodb::Client::with_uri_str(std::env::var("PORTHUB_TEST_MONGO_URI")?)
+            .await?
+            .database(&format!(
+                "porthub_ssh_transport_{}",
+                Uuid::new_v4().simple()
+            ));
+        let app = Arc::new(App::new(Default::default(), db.clone()));
+        let exercise = async {
+            let (owner, machine, other) = (ObjectId::new(), ObjectId::new(), ObjectId::new());
+            for (id, token) in [(machine, "fixture-enrollment"), (other, "other-fixture")] {
+                app.collection("machines").insert_one(doc!{"_id":id,"user_id":owner,"token":token,"enabled":true,"ssh_terminal_state":"ready","last_seen_at":mongodb::bson::DateTime::now()}).await?;
+            }
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let _server = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
+                axum::serve(listener, router().with_state(app.clone())).into_future(),
+            ));
+            let req = {
+                let app = app.clone();
+                tokio::spawn(async move { dial(&app, owner, machine, 2202).await })
+            };
+            let id = machine.to_hex();
+            while !app.ssh_transport.wants_delivery(&id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let mut h = HeaderMap::new();
+            app.ssh_transport.deliver(&id, &mut h);
+            let (ticket, port) = h[HEADER].to_str()?.split_once('/').unwrap();
+            assert_eq!(port, "2202");
+            let connect = |id: ObjectId, token: &str| -> anyhow::Result<_> {
+                let mut r = format!("ws://{addr}/api/machines/client/ssh/{ticket}")
+                    .into_client_request()?;
+                r.headers_mut()
+                    .insert("authorization", format!("Bearer {token}").parse()?);
+                r.headers_mut()
+                    .insert("x-porthub-machine-id", id.to_hex().parse()?);
+                Ok(tokio_tungstenite::connect_async(r))
+            };
+            assert!(connect(other, "other-fixture")?.await.is_err());
+            assert!(connect(machine, "incorrect")?.await.is_err());
+            let (mut ws, _) = connect(machine, "fixture-enrollment")?.await?;
+            assert!(connect(machine, "fixture-enrollment")?.await.is_err());
+            let mut stream = req.await?.map_err(|e| anyhow::anyhow!("{}", e.detail))?;
+            stream.write_all(b"SSH-2.0-client\r\n").await?;
+            assert_eq!(
+                ws.next().await.unwrap()?.into_data().as_ref(),
+                b"SSH-2.0-client\r\n"
+            );
+            ws.send(Frame::Binary(b"SSH-2.0-server\r\n".as_slice().into()))
+                .await?;
+            let mut reply = [0u8; 16];
+            stream.read_exact(&mut reply).await?;
+            assert_eq!(&reply, b"SSH-2.0-server\r\n");
+            drop(stream);
+            assert_eq!(ws.next().await.unwrap()?.into_text()?, "eof");
+            anyhow::Ok(())
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(12), exercise).await;
+        db.drop().await?;
+        outcome?
+    }
+}

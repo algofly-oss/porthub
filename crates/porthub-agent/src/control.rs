@@ -94,6 +94,7 @@ impl RegistrationClock {
 }
 
 pub struct Control {
+    ssh_terminal_enabled: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     test_paths: Option<Vec<crate::outbound::Candidate>>,
     profile: Profile,
@@ -124,6 +125,7 @@ impl Control {
             .timeout(Duration::from_secs(40))
             .build()?;
         Ok(Self {
+            ssh_terminal_enabled: std::sync::atomic::AtomicBool::new(true),
             #[cfg(test)]
             test_paths: None,
             profile,
@@ -485,6 +487,10 @@ impl Control {
                 .request(method.clone(), format!("{base}/api/{path}"))
                 .header("x-porthub-agent-protocol", "rust-v1")
                 .timeout(deadline.saturating_duration_since(Instant::now()).min(attempt));
+            if matches!(path, "machines/client/sync" | "machines/client/changes.toml") {
+                let enabled = self.ssh_terminal_enabled.load(std::sync::atomic::Ordering::Relaxed);
+                request = request.header("x-porthub-ssh-capable", if enabled { "1" } else { "disabled" });
+            }
             if let Some(accept) = accept {
                 request = request.header(reqwest::header::ACCEPT, accept);
             }
@@ -559,6 +565,9 @@ impl Control {
             Some("application/vnd.porthub.private-install+json"),
         )
         .await
+    }
+    pub(crate) fn report_ssh_terminal(&self, enabled: bool) {
+        self.ssh_terminal_enabled.store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
     pub async fn sync(&self, hostname: &str, handled: &str) -> Result<Reply, Failure> {
         self.request(Method::POST,"machines/client/sync",Some(serde_json::json!({"machine_id":self.profile.machine_id,"token":self.profile.token,"hostname":hostname,"local_ip":local_address(),"client_os":std::env::consts::OS,"client_arch":std::env::consts::ARCH,"client_os_id":crate::os_info::current().id,"client_os_name":crate::os_info::current().name,"client_version":crate::VERSION,"client_update_last_handled_request_id":handled,"is_active":true})),&[]).await

@@ -277,6 +277,9 @@ async fn session(
     if legacy {
         return Ok((controls,Json(json!({"msg":"Machine synced successfully","data":serialized,"config":config,"endpoints":view.endpoints(&app,&machine)}))).into_response());
     }
+    if headers.contains_key("x-porthub-ssh-capable") {
+        app.ssh_transport.deliver(&id, &mut controls);
+    }
     let action = if uri.path().ends_with("/auth") {
         "authenticated"
     } else {
@@ -337,7 +340,8 @@ async fn config(
         tokio::pin!(notification);
         notification.as_mut().enable();
         result = machine_client::bundle(&app, &machine, &view).await?;
-        if !changes
+        if (toml && headers.contains_key("x-porthub-ssh-capable") && app.ssh_transport.wants_delivery(&id))
+            || !changes
             || result["version"] != since
             || machine_client::control_headers(&app, &machine) != original_controls
             || tokio::time::Instant::now() >= deadline
@@ -360,6 +364,9 @@ async fn config(
     }
     let mut controls = machine_client::control_headers(&app, &machine);
     controls.insert("cache-control", HeaderValue::from_static("no-store"));
+    if headers.contains_key("x-porthub-ssh-capable") {
+        app.ssh_transport.deliver(&id, &mut controls);
+    }
     controls.insert(
         "x-porthub-machine-id",
         id.parse()

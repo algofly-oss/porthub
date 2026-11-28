@@ -27,6 +27,7 @@ pub enum Feature {
     Images,
     #[value(skip)]
     Terminal,
+    SshTerminal,
     Expose,
     PublicForwarding,
     PrivateNetwork,
@@ -34,7 +35,7 @@ pub enum Feature {
     DirectConnections,
 }
 impl Feature {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Keyboard,
         Self::Usb,
         Self::Metrics,
@@ -48,6 +49,7 @@ impl Feature {
         Self::PublicForwarding,
         Self::PrivateNetwork,
         Self::AutoUpdate,
+        Self::SshTerminal,
         Self::DirectConnections,
     ];
     pub fn name(self) -> &'static str {
@@ -62,6 +64,7 @@ impl Feature {
             Self::MediaReceive => "media-receive",
             Self::Images => "images",
             Self::Terminal => "terminal",
+            Self::SshTerminal => "ssh-terminal",
             Self::Expose => "expose",
             Self::PublicForwarding => "public-forwarding",
             Self::PrivateNetwork => "private-network",
@@ -90,7 +93,17 @@ fn drive_feature(feature: Feature) -> bool {
 fn media_feature(feature: Feature) -> bool {
     matches!(feature, Feature::MicrophoneShare | Feature::CameraShare | Feature::MediaReceive)
 }
-fn policy_scope(feature: Feature) -> u8 { if drive_feature(feature) {1} else if media_feature(feature) {2} else {0} }
+fn policy_scope(feature: Feature) -> u8 {
+    match feature {
+        Feature::SshTerminal => 3,
+        f if drive_feature(f) => 1,
+        f if media_feature(f) => 2,
+        _ => 0,
+    }
+}
+fn ssh_policy_path(profile: &Path) -> PathBuf {
+    crate::profile::sibling(profile, ".ssh-terminal-policy.json")
+}
 fn media_policy_path(profile: &Path) -> PathBuf {crate::profile::sibling(profile, ".media-policy.json")}
 fn drive_policy_path(profile: &Path) -> PathBuf {
     crate::profile::sibling(profile, ".drive-health-policy.json")
@@ -140,6 +153,14 @@ pub(crate) fn load(profile: &Path) -> Result<Policy> {
             Err(_)=>for feature in [Feature::MicrophoneShare,Feature::CameraShare,Feature::MediaReceive] {policy.disabled.insert(feature,true);},
         }
     }
+    let ssh = ssh_policy_path(profile);
+    if ssh.try_exists()? {
+        let enabled = crate::profile::read_private(&ssh).ok()
+            .filter(|bytes| bytes.len() <= 1024)
+            .and_then(|bytes| serde_json::from_slice::<bool>(&bytes).ok())
+            .unwrap_or(false);
+        policy.disabled.insert(Feature::SshTerminal, !enabled);
+    }
     Ok(policy)
 }
 
@@ -181,6 +202,11 @@ fn set(profile: &Path, feature: Feature, enabled: bool) -> Result<Policy> {
     persisted
         .disabled
         .retain(|key, _| policy_scope(*key) == policy_scope(feature));
+    if feature == Feature::SshTerminal {
+        crate::profile::write_private(&ssh_policy_path(profile), &serde_json::to_vec(&enabled)?, true)?;
+        sender.send_replace(policy.clone());
+        return Ok(policy);
+    }
     let destination = if drive_feature(feature) {
         drive_policy_path(profile)
     } else if media_feature(feature) {

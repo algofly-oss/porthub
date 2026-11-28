@@ -96,3 +96,5 @@ pub mod windows_update;
 
 #[cfg(windows)]
 use windows_update as autoupdate;
+
+mod registered_ssh_transport;
