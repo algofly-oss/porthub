@@ -62,6 +62,8 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMis
         fontSize: 14,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 4000,
+        scrollSensitivity: 1.4,
+        smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
         theme: { background: "#000000", foreground: "#e1e5eb" },
       });
       fit = new FitAddon();
