@@ -849,7 +849,7 @@ export default function Terminals({ owner }) {
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`flex h-11 w-44 min-w-[7.5rem] max-w-[11rem] basis-44 shrink items-center rounded-lg border sm:h-9 sm:min-w-[8.5rem] sm:w-56 sm:max-w-[15rem] sm:basis-56 lg:w-60 lg:basis-60 ${tabSurface(g === group)}`}
+                className={`flex h-11 w-44 min-w-[10rem] max-w-[11rem] basis-44 shrink items-center rounded-lg border sm:h-9 sm:min-w-[8.5rem] sm:w-56 sm:max-w-[15rem] sm:basis-56 lg:w-60 lg:basis-60 ${tabSurface(g === group)}`}
               >
                 <button
                   data-ssh-group={g.id}
