@@ -168,6 +168,8 @@ export default function HostCatalog({
   filteredHosts,
   ready,
   connectingHost,
+  pendingLabel,
+  cancelConnection,
   connect,
   edit,
   openChooser,
@@ -223,6 +225,10 @@ export default function HostCatalog({
         ? folder.members.has(h.machineId)
         : h.groupId === folder.id),
   );
+  const pendingHost =
+    connectingHost && hosts.find((host) => host.id === connectingHost);
+  if (pendingHost && !shown.some((host) => host.id === connectingHost))
+    shown.unshift(pendingHost);
   const accessed = (host) =>
     recent[host.machineId ? "machine:" + host.machineId : "host:" + host.id] ||
     0;
@@ -507,7 +513,12 @@ export default function HostCatalog({
                       </span>
                       <span className="block truncate text-xs leading-5 text-muted-foreground">
                         {connectingHost === host.id ? (
-                          "Connecting…"
+                          <span
+                            role="status"
+                            title={pendingLabel || "Connecting…"}
+                          >
+                            {pendingLabel || "Connecting…"}
+                          </span>
                         ) : (
                           <>
                             {host.username ? host.username + "@" : ""}
@@ -520,7 +531,18 @@ export default function HostCatalog({
                       </span>
                     </span>
                   </button>
-                  {!host.machine && (
+                  {connectingHost === host.id && (
+                    <Button
+                      size="sm"
+                      type="button"
+                      variant="secondary"
+                      aria-label="Cancel connection"
+                      onClick={cancelConnection}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  {!host.machine && connectingHost !== host.id && (
                     <button
                       type="button"
                       className={action}
@@ -530,19 +552,21 @@ export default function HostCatalog({
                       <IconSettings size={16} />
                     </button>
                   )}
-                  {!host.machine && folders.length > 0 && (
-                    <button
-                      type="button"
-                      className={action}
-                      aria-label={`Move ${host.name} to group`}
-                      onClick={() => {
-                        setMoving(host);
-                        setFolderSearch("");
-                      }}
-                    >
-                      <IconFolderSymlink size={16} />
-                    </button>
-                  )}
+                  {!host.machine &&
+                    connectingHost !== host.id &&
+                    folders.length > 0 && (
+                      <button
+                        type="button"
+                        className={action}
+                        aria-label={`Move ${host.name} to group`}
+                        onClick={() => {
+                          setMoving(host);
+                          setFolderSearch("");
+                        }}
+                      >
+                        <IconFolderSymlink size={16} />
+                      </button>
+                    )}
                 </li>
               ))}
             </ul>

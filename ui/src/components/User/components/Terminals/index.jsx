@@ -1023,14 +1023,27 @@ export default function Terminals({ owner }) {
                       setCloseError("");
                       setEnding(g.ids[0]);
                     }}
-                    className="order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
+                    className="group/close order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
                   >
-                    <IconX size={14} />
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-md group-hover/close:bg-accent group-focus-visible/close:bg-accent">
+                      <IconX size={14} />
+                    </span>
                   </button>
                 )}
               </div>
             ))}
           </div>
+          {group && connectingHost && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              aria-label="Cancel connection"
+              onClick={cancelConnection}
+            >
+              Cancel connection
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -1042,22 +1055,6 @@ export default function Terminals({ owner }) {
             <IconPlus size={18} />
           </Button>
         </div>
-        {connectingHost && (
-          <div
-            role="status"
-            className="flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground"
-          >
-            <span>{pendingLabel || "Connecting…"}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7"
-              onClick={cancelConnection}
-            >
-              Cancel connection
-            </Button>
-          </div>
-        )}
         {group && error && errorNotice}
         {!group && (
           <HostCatalog
@@ -1074,6 +1071,8 @@ export default function Terminals({ owner }) {
             filteredHosts={filteredHosts}
             ready={ready}
             connectingHost={connectingHost}
+            pendingLabel={pendingLabel}
+            cancelConnection={cancelConnection}
             connect={connect}
             edit={setSettings}
             openChooser={openChooser}
