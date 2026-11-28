@@ -43,7 +43,7 @@ export default function SecondFactor({ onVerify, onCancel }) {
     try {
       await onVerify(code.trim());
     } catch (err) {
-      setCode("");
+      setCode((current) => (current === code ? "" : current));
       const detail = err?.response?.data?.detail;
       setError(
         typeof detail === "string"

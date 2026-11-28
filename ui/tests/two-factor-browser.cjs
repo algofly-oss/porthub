@@ -24,6 +24,10 @@ const { launchBrowser } = require("./browser.cjs");
         challenge = "opaque-test-challenge",
         otp = "123456",
         password = "fixture-only";
+      let releaseVerification;
+      const stalledVerification = new Promise((resolve) => {
+        releaseVerification = resolve;
+      });
       let enabled = false,
         authenticated = true,
         used = false,
@@ -89,6 +93,7 @@ const { launchBrowser } = require("./browser.cjs");
             body = { msg: "success" };
           } else {
             status = 401;
+            await stalledVerification;
             body = { detail: "Invalid verification code." };
           }
         } else {
@@ -161,7 +166,22 @@ const { launchBrowser } = require("./browser.cjs");
         .waitFor();
       await page.getByLabel("Authenticator code").fill("000000");
       await page.getByRole("button", { name: "Verify and sign in" }).click();
-      await page.getByRole("alert").waitFor();
+      await page.getByRole("button", { name: "Verifying…" }).waitFor();
+      await page.getByLabel("Authenticator code").fill(otp);
+      releaseVerification();
+      await page
+        .getByText("Invalid verification code.", { exact: true })
+        .waitFor();
+      assert.equal(
+        await page.getByLabel("Authenticator code").inputValue(),
+        otp,
+        "An earlier failed attempt must preserve new input",
+      );
+      assert(
+        await page
+          .getByRole("button", { name: "Verify and sign in" })
+          .isEnabled(),
+      );
       assert(!authenticated);
       await page.getByRole("button", { name: "Back to sign in" }).click();
       assert.equal(
