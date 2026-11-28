@@ -49,11 +49,19 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
       async function audit(name, scope = page) {
         stage = name;
         const inputs = scope.locator(fields);
-        for (const field of await inputs.all()) {
+        // Open/closing comboboxes can insert or remove search inputs. Bind
+        // each audit to its original element instead of a live nth() index.
+        const count = await inputs.evaluateAll(elements => {
+          elements.forEach((element, index) => element.dataset.focusAudit = String(index));
+          return elements.length;
+        });
+        for (let index = 0; index < count; index++) {
+          const field = scope.locator(`[data-focus-audit="${index}"]`);
           if (!await field.isVisible() || !await field.isEnabled()) continue;
           await field.evaluate(element => element.blur());
           await page.mouse.move(0, 0);
           await page.waitForTimeout(180);
+          if (!await field.isVisible() || !await field.isEnabled()) continue;
           const label = await field.getAttribute("aria-label") || await field.getAttribute("id") || await field.getAttribute("placeholder") || "unlabelled field";
           const before = await snapshot(field);
           if (theme === "light") {
@@ -133,7 +141,10 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
         dialog = page.getByRole("dialog", { name: /^Configure orion-dev-02/ });
         for (const section of ["Details", "Client", "Logs", "History", "Ports"]) {
           await dialog.getByRole("button", { name: section, exact: true }).click();
-          if (section === "Client") await dialog.getByRole("button", { name: /^Advanced settings/ }).click();
+          if (section === "Client") {
+            const advanced = dialog.getByRole("button", { name: /^Advanced settings/ });
+            if (await advanced.getAttribute("aria-expanded") === "false") await advanced.click();
+          }
           await audit(`machine ${section}`, dialog);
         }
         await dialog.getByRole("button", { name: "Edit forwarding rule API", exact: true }).click();
