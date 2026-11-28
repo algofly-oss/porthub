@@ -517,3 +517,7 @@ mod public_id_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hosted_images/lossless_upload_test.rs"]
+mod lossless_upload_test;

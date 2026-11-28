@@ -2,7 +2,7 @@
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use std::{io::Cursor, time::Duration};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 const MAX_BYTES: usize = 50_000_000;
@@ -285,28 +285,70 @@ fn clipboard_upload_url(registration: &Tenant) -> Result<Option<String>> {
     Ok(matching_upload(&saved, &registration.id, registration.user, &text).then_some(text))
 }
 
-fn clipboard_png() -> Result<Vec<u8>> {
+fn clipboard_pixels() -> Result<image::RgbaImage> {
     let mut clipboard = arboard::Clipboard::new().context(
         "Cannot access the desktop clipboard. Run this command in your graphical session.",
     )?;
     let data = clipboard
         .get_image()
         .context("No image on the clipboard. Take a screenshot or copy an image first.")?;
+    let pixels = data
+        .width
+        .checked_mul(data.height)
+        .context("Invalid clipboard image")?;
     ensure!(
-        data.width.saturating_mul(data.height) <= 32 * 1024 * 1024,
-        "Clipboard image exceeds 32 megapixels"
+        pixels > 0 && pixels <= 32 * 1024 * 1024,
+        "Clipboard image exceeds 32 megapixels or is empty"
     );
-    let image = image::RgbaImage::from_raw(
+    ensure!(data.bytes.len() == pixels * 4, "Invalid clipboard image");
+    image::RgbaImage::from_raw(
         data.width.try_into()?,
         data.height.try_into()?,
         data.bytes.into_owned(),
     )
-    .context("Invalid clipboard image")?;
-    let mut png = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(image).write_to(&mut png, image::ImageFormat::Png)?;
-    let png = png.into_inner();
-    ensure!(png.len() <= MAX_BYTES, "Clipboard image exceeds 50 MB");
-    Ok(png)
+    .context("Invalid clipboard image")
+}
+
+struct UploadImage {
+    encoded: Vec<u8>,
+    // Retain common screenshot sizes for a direct byte comparison. Large captures
+    // can use their lossless wire payload to verify a subsequent clipboard read.
+    pixels: Option<image::RgbaImage>,
+}
+
+impl UploadImage {
+    fn from_pixels(image: image::RgbaImage) -> Result<Self> {
+        use image::{ExtendedColorType::Rgba8, ImageEncoder};
+        let (width, height) = image.dimensions();
+        let mut encoded = Vec::new();
+        let webp = image::codecs::webp::WebPEncoder::new_lossless(&mut encoded).write_image(
+            image.as_raw(),
+            width,
+            height,
+            Rgba8,
+        );
+        if webp.is_err() || encoded.len() > MAX_BYTES {
+            // PNG also handles dimensions beyond the WebP format's maximum.
+            encoded.clear();
+            image::codecs::png::PngEncoder::new(&mut encoded).write_image(
+                image.as_raw(),
+                width,
+                height,
+                Rgba8,
+            )?;
+        }
+        ensure!(encoded.len() <= MAX_BYTES, "Clipboard image exceeds 50 MB");
+        let pixels = (image.as_raw().len() <= 16 * 1024 * 1024).then_some(image);
+        Ok(Self { encoded, pixels })
+    }
+
+    fn matches(&self, current: &image::RgbaImage) -> bool {
+        match &self.pixels {
+            Some(original) => original == current,
+            None => image::load_from_memory(&self.encoded)
+                .is_ok_and(|original| original.into_rgba8() == *current),
+        }
+    }
 }
 
 pub async fn run(mut args: Args) -> Result<()> {
@@ -357,8 +399,8 @@ async fn upload_clipboard(args: Args) -> Result<()> {
     } else {
         crate::service::Layout::system()?
     };
-    let png = match tokio::task::spawn_blocking(clipboard_png).await? {
-        Ok(png) => png,
+    let mut original = match tokio::task::spawn_blocking(|| UploadImage::from_pixels(clipboard_pixels()?)).await? {
+        Ok(original) => original,
         Err(error) => {
             if let Some(url) = clipboard_upload_url(registration)? {
                 println!("{url}");
@@ -373,14 +415,17 @@ async fn upload_clipboard(args: Args) -> Result<()> {
             return Err(error);
         }
     };
-    let original = png.clone();
     let mut stream = crate::exposure_broker::connect_stream(&layout, &registration.id).await?;
-    let request = json!({"operation":"image_upload","size":png.len(),"request_id":uuid::Uuid::new_v4().simple().to_string()});
+    let request = json!({"operation":"image_upload","size":original.encoded.len(),"request_id":uuid::Uuid::new_v4().simple().to_string()});
     let mut header = serde_json::to_vec(&request)?;
     header.push(b'\n');
     let reply = tokio::time::timeout(Duration::from_secs(330), async {
         stream.write_all(&header).await?;
-        stream.write_all(&png).await?;
+        stream.write_all(&original.encoded).await?;
+        if original.pixels.is_some() {
+            // A raw comparison is available, release the wire payload during the upload.
+            original.encoded = Vec::new();
+        }
         let mut reader = BufReader::new(stream);
         let bytes = crate::exposure_protocol::line(&mut reader).await?;
         Ok::<Value, anyhow::Error>(serde_json::from_slice(&bytes)?)
@@ -408,7 +453,7 @@ async fn upload_clipboard(args: Args) -> Result<()> {
     let registration_id = registration.id.clone();
     let registration_user = registration.user;
     tokio::task::spawn_blocking(move || {
-        ensure!(clipboard_png().is_ok_and(|current| current == original),"Image uploaded. Clipboard changed during upload, so it was preserved. Copy the URL from Hosted images.");
+        ensure!(clipboard_pixels().is_ok_and(|current| original.matches(&current)),"Image uploaded. Clipboard changed during upload, so it was preserved. Copy the URL from Hosted images.");
         copy_url(&url)?;
         if let Err(error) = remember_upload(&registration_id, registration_user, &url) {
             eprintln!("Image link copied, but its repeat-paste record could not be saved: {error}");
@@ -529,6 +574,34 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_wire_image_preserves_all_rgba_bytes_and_dimensions() {
+        let image = image::RgbaImage::from_fn(29, 7, |x, y| {
+            image::Rgba([x as u8, y as u8, (x+y) as u8, [0, 19, 255][x as usize % 3]])
+        });
+        let mut upload = UploadImage::from_pixels(image.clone()).unwrap();
+        assert_eq!(image::guess_format(&upload.encoded).unwrap(), image::ImageFormat::WebP);
+        let decoded = image::load_from_memory(&upload.encoded).unwrap().into_rgba8();
+        assert_eq!(decoded.as_raw(), image.as_raw());
+        let mut changed = image.clone();
+        changed.get_pixel_mut(0,0).0[0] ^= 1; // Hidden RGB is still part of a transparent pixel.
+        let reshaped = image::RgbaImage::from_raw(7,29,image.as_raw().clone()).unwrap();
+        for _ in 0..2 {
+            assert!(upload.matches(&image));
+            assert!(!upload.matches(&changed));
+            assert!(!upload.matches(&reshaped));
+            upload.pixels = None;
+        }
+    }
+
+    #[test]
+    fn clipboard_wire_image_falls_back_to_png_beyond_webp_dimensions() {
+        let original = image::RgbaImage::new(16_385, 1);
+        let upload = UploadImage::from_pixels(original.clone()).unwrap();
+        assert_eq!(image::guess_format(&upload.encoded).unwrap(), image::ImageFormat::Png);
+        assert_eq!(image::load_from_memory(&upload.encoded).unwrap().into_rgba8(), original);
+    }
+
     #[test]
     fn existing_gateway_image_links_are_reused_without_an_upload_record() {
         assert!(gateway_image_url("https://porthub.example", "https://porthub.example/i/AbC23.png"));
