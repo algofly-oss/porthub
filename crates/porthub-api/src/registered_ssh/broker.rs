@@ -6,7 +6,10 @@ use axum::{
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
@@ -33,10 +36,28 @@ struct Session {
     request: Option<Uuid>,
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
+    revoked: AtomicBool,
     history: Mutex<(u64, VecDeque<u8>)>,
     changed: watch::Sender<u64>,
 }
 impl Session {
+    fn retire(&self) {
+        self.revoked.store(true, Ordering::Release);
+        self.cancel.cancel();
+    }
+    fn close_frame(&self) -> axum::extract::ws::CloseFrame {
+        if self.revoked.load(Ordering::Acquire) {
+            axum::extract::ws::CloseFrame {
+                code: 1008,
+                reason: "SSH access revoked".into(),
+            }
+        } else {
+            axum::extract::ws::CloseFrame {
+                code: 1000,
+                reason: "SSH session closed".into(),
+            }
+        }
+    }
     fn info(&self) -> Value {
         json!({"id":self.id,"hostId":self.profile.to_hex(),"machineId":self.machine.map(|i|i.to_hex()),"username":self.name,"name":self.machine_name,"machineName":self.machine_name,"kind":"ssh","createdAt":store::datetime(self.created)})
     }
@@ -79,7 +100,7 @@ impl Broker {
             .values()
             .filter(|s| s.owner == owner && s.scope.machines.contains(&id))
         {
-            s.cancel.cancel()
+            s.retire()
         }
     }
     pub fn revoke_owner(&self, owner: ObjectId) {
@@ -90,7 +111,7 @@ impl Broker {
             .values()
             .filter(|s| s.owner == owner)
         {
-            session.cancel.cancel()
+            session.retire()
         }
     }
     pub fn revoke_profile(&self, owner: ObjectId, id: ObjectId) {
@@ -101,7 +122,7 @@ impl Broker {
             .values()
             .filter(|s| s.owner == owner && s.scope.profiles.iter().any(|(pid, _)| *pid == id))
         {
-            session.cancel.cancel()
+            session.retire()
         }
     }
     fn find(&self, owner: ObjectId, id: Uuid) -> ApiResult<Arc<Session>> {
@@ -185,6 +206,7 @@ pub(super) async fn start(
         request,
         input: process.input,
         cancel: process.cancel,
+        revoked: AtomicBool::new(false),
         history: Mutex::new(Default::default()),
         changed,
     });
@@ -203,7 +225,7 @@ pub(super) async fn start(
                 _=s.cancel.cancelled()=>break,
                 _=recheck.tick()=>{
                     let Some(app)=app.upgrade() else{break};
-                    if !s.scope.current(&app,s.owner).await.unwrap_or(false) || !crate::auth::user_id(&app,&login_token).await.is_ok_and(|id|id.as_deref()==Some(s.owner.to_hex().as_str())){break}
+                    if !s.scope.current(&app,s.owner).await.unwrap_or(false) || !crate::auth::user_id(&app,&login_token).await.is_ok_and(|id|id.as_deref()==Some(s.owner.to_hex().as_str())){s.retire();break}
                 },
                 bytes=rx.recv()=>match bytes{Some(b)=>s.append(&b),None=>break}
             }
@@ -235,7 +257,9 @@ pub(super) async fn close(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let owner = owner(&app, &h).await?;
-    app.registered_shells.find(owner, id)?.cancel.cancel();
+    if let Ok(session) = app.registered_shells.find(owner, id) {
+        session.cancel.cancel();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 pub(super) async fn stream(
@@ -276,27 +300,35 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
     }
     loop {
         changes.borrow_and_update();
+        let revoked = s.revoked.load(Ordering::Acquire);
         let (end, output) = {
             let h = s.history.lock().unwrap();
             let floor = h.0 - h.1.len() as u64;
             let skip = cursor.saturating_sub(floor) as usize;
             (h.0, h.1.iter().skip(skip).copied().collect::<Vec<u8>>())
         };
-        if !output.is_empty() && ws.send(Message::Binary(output.into())).await.is_err() {
+        if !revoked && !output.is_empty() && ws.send(Message::Binary(output.into())).await.is_err()
+        {
             break;
         }
         cursor = end;
+        if s.cancel.is_cancelled() {
+            // Output may have arrived while the preceding frame was being sent.
+            if !revoked && *changes.borrow() != end {
+                continue;
+            }
+            let _ = ws.send(Message::Close(Some(s.close_frame()))).await;
+            break;
+        }
         tokio::select! {
-            _=s.cancel.cancelled()=>{
-                let frame=axum::extract::ws::CloseFrame{code:1000,reason:"SSH session closed".into()};
-                let _=ws.send(Message::Close(Some(frame))).await;break
-            },
+            biased;
+            _=s.cancel.cancelled()=>continue,
             _=auth.tick()=>{if owner(&app,&h).await.ok()!=Some(s.owner){
                 let _=ws.send(Message::Close(Some(axum::extract::ws::CloseFrame{code:1008,reason:"Login expired".into()}))).await;break
-            }if !s.scope.current(&app,s.owner).await.unwrap_or(false){s.cancel.cancel();break}},
+            }if !s.scope.current(&app,s.owner).await.unwrap_or(false){s.retire();continue}},
             r=changes.changed()=>{if r.is_err(){break}},
             frame=ws.recv()=>match frame {
-                Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){break},
+                Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break},
                 Some(Ok(Message::Text(t)))=>{#[derive(Deserialize)]struct Resize{r#type:String,cols:u16,rows:u16}
                     let Ok(r)=serde_json::from_str::<Resize>(&t)else{break};if r.r#type!="resize"||!size(r.cols,r.rows)||s.input.try_send(Input::Resize(r.cols,r.rows)).is_err(){break}},
                 Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},_=>break
@@ -327,6 +359,7 @@ mod tests {
             request: None,
             input,
             cancel: CancellationToken::new(),
+            revoked: AtomicBool::new(false),
             history: Default::default(),
             changed,
         };

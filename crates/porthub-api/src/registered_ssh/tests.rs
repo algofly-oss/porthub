@@ -99,8 +99,11 @@ impl server::Handler for Server {
         let mut stdout = child.stdout.take().unwrap();
         let (mut up, mut down) = tokio::io::split(ch.into_stream());
         s.channel_success(id)?;
+        let handle = s.handle();
         tokio::spawn(async move {
             tokio::select! {_=tokio::io::copy(&mut up,&mut stdin)=>{},_=tokio::io::copy(&mut stdout,&mut down)=>{},_=child.wait()=>{}}
+            let _ = handle.eof(id).await;
+            let _ = handle.close(id).await;
         });
         Ok(())
     }
@@ -357,7 +360,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 .send()
                 .await?
                 .status()
-                == StatusCode::NOT_FOUND
+                == StatusCode::NO_CONTENT
         );
         if method == "password" {
             let mut rotated = req.clone();
@@ -408,6 +411,47 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
             String::from_utf8_lossy(&buffer).contains("FIRST_READY")
                 && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
         );
+        if method != "key" {
+            let expected_code = if method == "password" {
+                next.send(Message::Binary(b"exit\n".to_vec().into()))
+                    .await?;
+                1000
+            } else {
+                http.delete(format!("{settings}/{profile}"))
+                    .header("cookie", &cookie)
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                1008
+            };
+            let close = tokio::time::timeout(Duration::from_secs(5), async {
+                while let Some(Ok(message)) = next.next().await {
+                    if let Message::Close(frame) = message {
+                        return frame;
+                    }
+                }
+                None
+            })
+            .await?
+            .context("remote exit did not send a close frame")?;
+            ensure!(
+                u16::from(close.code) == expected_code,
+                "unexpected exit code {:?}",
+                close.code
+            );
+            let listed = http
+                .get(&sessions)
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .json::<Value>()
+                .await?;
+            ensure!(!listed["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == session));
+        }
         http.delete(format!("{sessions}/{session}"))
             .header("cookie", &cookie)
             .send()
