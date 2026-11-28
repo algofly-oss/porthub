@@ -145,6 +145,7 @@ const { launchBrowser } = require("./browser.cjs");
           body: status === 204 ? "" : JSON.stringify(body),
         });
       });
+      const initialHosts = hosts.splice(0);
       await page.goto(base + "home?view=terminals");
       const surface = page.getByRole("region", {
         name: "Terminals",
@@ -159,6 +160,26 @@ const { launchBrowser } = require("./browser.cjs");
       }
       assert.equal(await catalog.getAttribute("aria-selected"), "true");
       assert.equal(await surface.locator("aside").count(), 0);
+      const capture = async (name) => {
+        const dir = process.env.PORTHUB_TEST_SCREENSHOT_DIR;
+        if (dir)
+          await page.screenshot({
+            path: dir + "/" + name + "-" + width + ".png",
+            animations: "disabled",
+          });
+      };
+      await surface
+        .getByRole("heading", { name: "Connect your first host" })
+        .waitFor();
+      await capture("empty");
+      await surface.getByRole("button", { name: "Add SSH host" }).click();
+      await page
+        .getByRole("dialog", { name: "Add host", exact: true })
+        .waitFor();
+      hosts.push(...initialHosts);
+      await page.reload();
+      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      await capture("catalog");
       const search = surface.getByRole("searchbox", { name: "Search hosts" });
       await search.fill("miro.example");
       await surface
@@ -180,6 +201,7 @@ const { launchBrowser } = require("./browser.cjs");
         exact: true,
       });
       await suggestion.waitFor();
+      await capture("chooser");
       assert.equal(
         await machineSearch.evaluate(
           (el) => getComputedStyle(el).borderTopWidth,

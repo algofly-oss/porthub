@@ -41,7 +41,7 @@ function newRequestId() {
 }
 function HostSearch({ name, value, onChange, autoFocus = false }) {
   return (
-    <label className="search-field flex max-w-md items-center gap-2 rounded-lg border border-transparent bg-control px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-primary">
+    <label className="search-field flex max-w-md items-center gap-2 rounded-lg border border-transparent bg-control px-2.5 text-muted-foreground">
       <IconSearch size={16} />
       <input
         type="search"
@@ -393,12 +393,12 @@ export default function Terminals({ owner }) {
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 items-center gap-1 border-b border-border px-2">
+        <div className="flex min-h-14 items-center gap-1 border-b border-border bg-surface px-2 sm:px-4">
           <div
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
+            className="flex min-w-0 items-center gap-1 overflow-x-auto py-1"
           >
             <button
               role="tab"
@@ -410,94 +410,117 @@ export default function Terminals({ owner }) {
                 if (e.key === "ArrowRight" && layout.groups.length) {
                   e.preventDefault();
                   setLayout((old) => ({ ...old, active: old.groups[0].id }));
-                  e.currentTarget.nextElementSibling?.focus();
+                  tabstrip.current
+                    ?.querySelectorAll('[role="tab"]')[1]
+                    ?.focus();
                 }
               }}
-              className={`sticky left-0 z-10 shrink-0 border-b-2 bg-background px-3 py-2 text-sm ${!group ? "border-primary font-medium" : "border-transparent text-muted-foreground"}`}
+              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:h-9 ${!group ? "border-border bg-control font-medium text-foreground" : "border-transparent bg-surface text-muted-foreground hover:bg-control"}`}
             >
-              My machines
+              <IconServer size={16} /> My machines
             </button>
             {layout.groups.map((g) => (
-              <button
+              <div
                 key={g.id}
-                data-ssh-group={g.id}
-                role="tab"
-                aria-selected={g === group}
-                draggable
-                onDoubleClick={() => startRename(g)}
-                aria-keyshortcuts="F2"
-                onKeyDown={(e) => {
-                  if (e.key === "F2") {
-                    e.preventDefault();
-                    startRename(g);
-                    return;
-                  }
-                  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-                  const delta = e.key === "ArrowLeft" ? -1 : 1,
-                    neighbor = layout.groups[layout.groups.indexOf(g) + delta];
-                  if (!neighbor) {
-                    if (delta === -1 && !e.altKey) {
-                      e.preventDefault();
-                      setLayout((old) => ({ ...old, active: "catalog" }));
-                      e.currentTarget.parentElement.firstElementChild?.focus();
-                    }
-                    return;
-                  }
-                  e.preventDefault();
-                  if (e.altKey)
-                    setLayout((old) =>
-                      moveGroup(
-                        old,
-                        g.id,
-                        neighbor.id,
-                        delta < 0 ? "before" : "after",
-                      ),
-                    );
-                  else {
-                    setLayout((old) => ({ ...old, active: neighbor.id }));
-                    e.currentTarget.parentElement.children[
-                      layout.groups.indexOf(neighbor) + 1
-                    ]?.focus();
-                  }
-                }}
-                title="Double-click or press F2 to rename. Alt + Left or Right moves this tab."
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("application/x-porthub-tab", g.id);
-                  e.dataTransfer.effectAllowed = "move";
-                }}
-                onDragEnd={() => setDrop(null)}
-                onDragOver={(e) => {
-                  if (
-                    e.dataTransfer.types.includes("application/x-porthub-tab")
-                  ) {
-                    e.preventDefault();
-                    setDrop({
-                      id: g.id,
-                      type: dropType(e.currentTarget, e.clientX),
-                    });
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const source = e.dataTransfer.getData(
-                    "application/x-porthub-tab",
-                  );
-                  const position = dropType(e.currentTarget, e.clientX);
-                  setLayout((old) => moveGroup(old, source, g.id, position));
-                  setDrop(null);
-                }}
-                onClick={() => setLayout((old) => ({ ...old, active: g.id }))}
-                className={`max-w-56 shrink-0 truncate rounded-t-md border-b-2 px-3 py-2 text-sm ${g === group ? "border-primary bg-control font-medium" : "border-transparent text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                className={`flex shrink-0 items-center rounded-lg border ${g === group ? "border-border bg-control" : "border-transparent hover:bg-control"}`}
               >
-                <span
-                  {...touchDrag(g.id)}
-                  aria-hidden="true"
-                  className="-my-2 -ml-2 mr-1 inline-flex h-8 w-8 touch-none items-center justify-center align-middle md:hidden"
+                <button
+                  data-ssh-group={g.id}
+                  role="tab"
+                  aria-selected={g === group}
+                  draggable
+                  onDoubleClick={() => startRename(g)}
+                  aria-keyshortcuts="F2"
+                  onKeyDown={(e) => {
+                    if (e.key === "F2") {
+                      e.preventDefault();
+                      startRename(g);
+                      return;
+                    }
+                    if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+                    const delta = e.key === "ArrowLeft" ? -1 : 1,
+                      neighbor =
+                        layout.groups[layout.groups.indexOf(g) + delta];
+                    if (!neighbor) {
+                      if (delta === -1 && !e.altKey) {
+                        e.preventDefault();
+                        setLayout((old) => ({ ...old, active: "catalog" }));
+                        tabstrip.current
+                          ?.querySelector('[role="tab"]')
+                          ?.focus();
+                      }
+                      return;
+                    }
+                    e.preventDefault();
+                    if (e.altKey)
+                      setLayout((old) =>
+                        moveGroup(
+                          old,
+                          g.id,
+                          neighbor.id,
+                          delta < 0 ? "before" : "after",
+                        ),
+                      );
+                    else {
+                      setLayout((old) => ({ ...old, active: neighbor.id }));
+                      tabstrip.current
+                        ?.querySelectorAll('[role="tab"]')
+                        [layout.groups.indexOf(neighbor) + 1]?.focus();
+                    }
+                  }}
+                  title={`${groupTitle(g)} · Double-click or press F2 to rename. Alt + Left or Right moves this tab.`}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-porthub-tab", g.id);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={() => setDrop(null)}
+                  onDragOver={(e) => {
+                    if (
+                      e.dataTransfer.types.includes("application/x-porthub-tab")
+                    ) {
+                      e.preventDefault();
+                      setDrop({
+                        id: g.id,
+                        type: dropType(e.currentTarget, e.clientX),
+                      });
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const source = e.dataTransfer.getData(
+                      "application/x-porthub-tab",
+                    );
+                    const position = dropType(e.currentTarget, e.clientX);
+                    setLayout((old) => moveGroup(old, source, g.id, position));
+                    setDrop(null);
+                  }}
+                  onClick={() => setLayout((old) => ({ ...old, active: g.id }))}
+                  className={`inline-flex h-11 min-w-0 max-w-[min(8rem,32vw)] items-center rounded-lg sm:max-w-48 px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
-                  <IconGripVertical size={17} />
-                </span>
-                {groupTitle(g)}
-              </button>
+                  <span
+                    {...touchDrag(g.id)}
+                    aria-hidden="true"
+                    className="-my-2 -ml-2 mr-1 inline-flex h-11 w-8 shrink-0 touch-none items-center justify-center align-middle md:hidden"
+                  >
+                    <IconGripVertical size={17} />
+                  </span>
+                  <IconTerminal2
+                    size={15}
+                    className="mr-1.5 hidden shrink-0 align-middle text-muted-foreground md:inline-block"
+                  />
+                  <span className="min-w-0 truncate">{groupTitle(g)}</span>
+                </button>
+                {g.ids.length === 1 && (
+                  <button
+                    type="button"
+                    aria-label={`End ${groupTitle(g)} tab`}
+                    onClick={() => setEnding(g.ids[0])}
+                    className="mr-1 inline-flex h-11 w-7 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <IconX size={14} />
+                  </button>
+                )}
+              </div>
             ))}
           </div>
           {group?.ids.length > 1 && (
@@ -531,11 +554,14 @@ export default function Terminals({ owner }) {
           )}
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
+            aria-label="Add host"
+            className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
             disabled={!ready}
             onClick={openChooser}
           >
-            <IconPlus size={15} /> Add host
+            <IconPlus size={18} />
+            <span className="hidden sm:inline">Add host</span>
           </Button>
           {group && (
             <IconButton
@@ -563,68 +589,83 @@ export default function Terminals({ owner }) {
           <div
             role="tabpanel"
             aria-label="My machines"
-            className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+            className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 sm:px-8 sm:pt-8"
           >
-            <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h1 className="text-xl font-semibold">Saved hosts</h1>
-              {!!hosts.length && (
-                <HostSearch
-                  name="Search hosts"
-                  value={query}
-                  onChange={setQuery}
-                />
+            <div className="mx-auto w-full max-w-5xl">
+              {(hosts.length > 0 || !ready) && (
+                <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                  <h1 className="text-xl font-semibold">Saved hosts</h1>
+                  {!!hosts.length && (
+                    <HostSearch
+                      name="Search hosts"
+                      value={query}
+                      onChange={setQuery}
+                    />
+                  )}
+                </header>
               )}
-            </header>
-            {filteredHosts.length ? (
-              <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {filteredHosts.map((host) => (
-                  <li
-                    key={host.id}
-                    className="flex min-w-0 items-center gap-1 rounded-lg border border-border bg-surface p-2"
-                  >
-                    <button
-                      type="button"
-                      aria-label={`Connect to ${host.name}`}
-                      disabled={!ready || connecting}
-                      onClick={() => connect(host)}
-                      className="flex min-w-0 flex-1 items-center gap-3 rounded px-2 py-2 text-left hover:bg-accent"
+              {filteredHosts.length ? (
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredHosts.map((host) => (
+                    <li
+                      key={host.id}
+                      className="flex min-w-0 items-center gap-1 rounded-xl border border-border bg-surface p-2 transition-colors hover:border-primary/40"
                     >
-                      <IconTerminal2
-                        size={19}
-                        className="shrink-0 text-muted-foreground"
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold">
-                          {host.name}
+                      <button
+                        type="button"
+                        aria-label={`Connect to ${host.name}`}
+                        disabled={!ready || connecting}
+                        onClick={() => connect(host)}
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded px-2 py-2 text-left hover:bg-accent"
+                      >
+                        <IconTerminal2
+                          size={19}
+                          className="box-content shrink-0 rounded-lg bg-control p-2.5 text-foreground"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">
+                            {host.name}
+                          </span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {host.username}@{host.host}
+                          </span>
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {host.username}@{host.host}
-                        </span>
-                      </span>
-                    </button>
-                    <IconButton
-                      label={`Edit ${host.name}`}
-                      onClick={() => setSettings(host)}
-                    >
-                      <IconSettings size={16} />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p
-                role="status"
-                className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground"
-              >
-                {!ready
-                  ? error
-                    ? "Host list unavailable."
-                    : "Loading hosts…"
-                  : query
-                    ? "No matching saved hosts."
-                    : "No saved hosts yet. Use Add host to set up an SSH connection."}
-              </p>
-            )}
+                      </button>
+                      <IconButton
+                        label={`Edit ${host.name}`}
+                        onClick={() => setSettings(host)}
+                      >
+                        <IconSettings size={16} />
+                      </IconButton>
+                    </li>
+                  ))}
+                </ul>
+              ) : ready && !error && !hosts.length ? (
+                <div className="mx-auto flex max-w-sm flex-col items-center px-3 py-10 text-center sm:py-16">
+                  <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+                    <IconTerminal2 size={24} stroke={1.6} />
+                  </span>
+                  <h1 className="text-xl font-semibold tracking-tight">
+                    Connect your first host
+                  </h1>
+                  <p className="mb-5 mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
+                    Choose a registered machine or enter an SSH address to open
+                    a terminal.
+                  </p>
+                  <Button onClick={openChooser}>
+                    <IconPlus size={16} /> Add SSH host
+                  </Button>
+                </div>
+              ) : (
+                <p role="status" className="py-4 text-sm text-muted-foreground">
+                  {!ready
+                    ? error
+                      ? "Host list unavailable."
+                      : "Loading hosts…"
+                    : "No matching saved hosts."}
+                </p>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -755,7 +796,7 @@ export default function Terminals({ owner }) {
                               e.dataTransfer.effectAllowed = "move";
                             }}
                             onDragEnd={() => setDrop(null)}
-                            className="flex h-8 w-8 shrink-0 cursor-grab touch-none items-center justify-center"
+                            className="flex h-11 w-8 shrink-0 cursor-grab sm:h-8 touch-none items-center justify-center"
                           >
                             <IconGripVertical size={16} />
                           </span>
@@ -813,7 +854,7 @@ export default function Terminals({ owner }) {
                     type="button"
                     aria-label={`Set up SSH for ${profile.name}`}
                     onClick={() => chooseHost(profile)}
-                    className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-primary"
+                    className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
                   >
                     <IconServer
                       size={16}
