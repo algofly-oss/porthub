@@ -5416,6 +5416,7 @@ dependencies = [
  "base64 0.22.1",
  "bcrypt",
  "chrono",
+ "data-encoding",
  "flate2",
  "futures-util",
  "hashbrown 0.17.1",

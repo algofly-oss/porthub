@@ -1,3 +1,5 @@
+#[path="two_factor.rs"]
+pub(crate) mod two_factor;
 use crate::{
     error::{ApiError, ApiResult},
     input::{ApiBody, Model},
@@ -185,15 +187,10 @@ pub async fn signin(
     if !valid {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "incorrect password"));
     }
-    let id = user
-        .get_object_id("_id")
-        .map_err(|_| ApiError::unauthenticated())?
-        .to_hex();
-    let session_cookie = start_session(&app, &headers, &id).await?;
-    Ok(with_cookie(json!({"msg":"success"}), session_cookie))
+    two_factor::after_primary(&app,&headers,&user,json!({"msg":"success"})).await
 }
 
-pub async fn start_session(app: &App, headers: &HeaderMap, id: &str) -> ApiResult<HeaderValue> {
+async fn issue_session(app: &App, headers: &HeaderMap, id: &str) -> ApiResult<HeaderValue> {
     let token = uuid::Uuid::new_v4().to_string();
     let now = DateTime::now();
     let mut record = metadata(headers);

@@ -130,8 +130,7 @@ async fn signup(
         output["workspace_id"] =
             json!(workspaces::accept_invitation(&app, &user, &invitation).await?);
     }
-    let session = auth::start_session(&app, &headers, &store::id(user.get("_id"))).await?;
-    Ok(auth::with_cookie(output, session))
+    auth::two_factor::after_primary(&app,&headers,&user,output).await
 }
 
 async fn preferences(
@@ -374,6 +373,7 @@ async fn delete_account(
     if accounts::password_hash(&current)!=accounts::password_hash(&user) {
         return Err(ApiError::bad_request("Password changed; confirm with your current password"));
     }
+    auth::two_factor::require_session_for_deletion(&app,&headers,id).await?;
     let _connections = app.connection_lock.lock().await;
     let _networks = app.private_network_lock.lock().await;
     crate::account_delete::delete_locked(&app,id).await?;

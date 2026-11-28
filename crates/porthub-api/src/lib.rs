@@ -260,6 +260,7 @@ pub fn router(app: Arc<App>) -> Router {
     let depot=native_build_depot::router(app.native_build_depot.clone());
     Router::new()
         .merge(routes::router())
+        .merge(auth::two_factor::router())
         .merge(docs::router())
         .route("/api/auth/settings", get(auth::settings))
         .route("/api/ping", get(ping))
