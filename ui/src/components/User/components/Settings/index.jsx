@@ -198,6 +198,10 @@ export default function Settings({ active = true }) {
   const [sessions, setSessions] = useWorkspaceState("settings.sessions", []);
   const [isLoadingSessions, setIsLoadingSessions] = useWorkspaceState("settings.sessionsLoading", true);
   const [activeSessionId, setActiveSessionId] = useState(null);
+  const [confirmOthers, setConfirmOthers] = useState(false);
+  const [othersBusy, setOthersBusy] = useState(false);
+  const [othersError, setOthersError] = useState("");
+  const sessionListRequest = useRef(0);
   const [sessionPendingSignOut, setSessionPendingSignOut] = useState(null);
 
   const [telegramSettings, setTelegramSettings] = useWorkspaceState("settings.telegram", null);
@@ -225,13 +229,15 @@ export default function Settings({ active = true }) {
   }, [user?.email, user?.name, user?.profile_picture?.data_url, user?.username]);
 
   const loadSessions = async () => {
+    const request = ++sessionListRequest.current;
+    setIsLoadingSessions(true);
     try {
       const response = await axios.get(apiRoutes.listSessions);
-      setSessions(response?.data?.data || []);
+      if (request === sessionListRequest.current) setSessions(response?.data?.data || []);
     } catch (requestError) {
       toast.error(requestError?.response?.data?.detail || "Failed to load active sessions.");
     } finally {
-      setIsLoadingSessions(false);
+      if (request === sessionListRequest.current) setIsLoadingSessions(false);
     }
   };
 
@@ -470,9 +476,28 @@ export default function Settings({ active = true }) {
     }
   };
 
+  const signOutOthers = async () => {
+    if (othersBusy || activeSessionId) return;
+    setOthersBusy(true);
+    setOthersError("");
+    try {
+      await axios.post(apiRoutes.listSessions + "/revoke-others", {}, { timeout: 15000 });
+      sessionListRequest.current++;
+      setSessions(current => current.filter(session => session.current));
+      setConfirmOthers(false);
+      toast.success("Other devices have been signed out.");
+      await loadSessions();
+    } catch (requestError) {
+      const detail = requestError.response?.data?.detail;
+      setOthersError(typeof detail === "string" ? detail : "Could not confirm sign-out. Try again.");
+    } finally {
+      setOthersBusy(false);
+    }
+  };
+
   const confirmSessionSignOut = async () => {
     const session = sessionPendingSignOut;
-    if (!session) return;
+    if (!session || othersBusy || activeSessionId) return;
 
     setActiveSessionId(session.id);
     try {
@@ -526,8 +551,19 @@ export default function Settings({ active = true }) {
             </form>
           </SettingsRow>
           <SettingsRow title="Signed-in Devices" description="Review active sessions. Signing out a device requires it to log in again.">
-            <div className="mb-3 flex items-center justify-between"><p className="text-xs text-muted-foreground">{sessions.length} active {sessions.length === 1 ? "session" : "sessions"}</p><Button type="button" variant="ghost" size="sm" onClick={loadSessions} disabled={isLoadingSessions}><FiRefreshCw size={14} />Refresh</Button></div>
-            <div className="space-y-2">{isLoadingSessions ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading devices…</p> : sessions.length ? sessions.map(session=><div key={session.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/60 p-4"><IconDeviceDesktop size={21} className="shrink-0 text-muted-foreground" /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-sm font-medium">{session.device_name}</p>{session.current && <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] text-blue-600 dark:text-blue-300">This device</span>}</div><p className="mt-1 text-xs leading-5 text-muted-foreground">{session.ip || "Unknown IP"} · Active {formatRelativeTime(session.last_accessed_at,Date.now())}</p></div><Button type="button" variant="ghost" size="sm" onClick={()=>setSessionPendingSignOut(session)} disabled={activeSessionId === session.id}>{activeSessionId === session.id ? "Signing out…" : "Sign Out"}</Button></div>) : <p className="text-sm text-muted-foreground">No active devices.</p>}</div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">{sessions.length} active {sessions.length === 1 ? "session" : "sessions"}</p>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button type="button" variant="secondary" size="sm"
+                  disabled={isLoadingSessions || othersBusy || !!activeSessionId || !sessions.some(session => !session.current)}
+                  onClick={() => { setOthersError(""); setConfirmOthers(true); }}>
+                  Sign out other devices
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={loadSessions}
+                  disabled={isLoadingSessions || othersBusy || !!activeSessionId}><FiRefreshCw size={14} />Refresh</Button>
+              </div>
+            </div>
+            <div className="space-y-2">{isLoadingSessions ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading devices…</p> : sessions.length ? sessions.map(session=><div key={session.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/60 p-4"><IconDeviceDesktop size={21} className="shrink-0 text-muted-foreground" /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-sm font-medium">{session.device_name}</p>{session.current && <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] text-blue-600 dark:text-blue-300">This device</span>}</div><p className="mt-1 text-xs leading-5 text-muted-foreground">{session.ip || "Unknown IP"} · Active {formatRelativeTime(session.last_accessed_at,Date.now())}</p></div><Button type="button" variant="ghost" size="sm" onClick={()=>setSessionPendingSignOut(session)} disabled={othersBusy || !!activeSessionId || isLoadingSessions}>{activeSessionId === session.id ? "Signing out…" : "Sign Out"}</Button></div>) : <p className="text-sm text-muted-foreground">No active devices.</p>}</div>
           </SettingsRow>
         </section>
 
@@ -558,6 +594,16 @@ export default function Settings({ active = true }) {
         </div>
       </div>
 
+      <Dialog opened={confirmOthers} title="Sign out other devices?" size="sm"
+        onClose={() => { if (!othersBusy) setConfirmOthers(false); }}
+        withCloseButton={!othersBusy} closeOnEscape={!othersBusy} closeOnClickOutside={!othersBusy}>
+        <p className="text-sm text-muted-foreground">This device stays signed in. All your other devices will need to sign in again.</p>
+        {othersError && <p role="alert" className="mt-3 text-sm text-destructive">{othersError}</p>}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" disabled={othersBusy} onClick={() => setConfirmOthers(false)}>Cancel</Button>
+          <Button type="button" variant="destructive" disabled={othersBusy} onClick={signOutOthers}>{othersBusy ? "Signing out…" : "Sign out other devices"}</Button>
+        </div>
+      </Dialog>
       <Dialog opened={!!sessionPendingSignOut} onClose={()=>setSessionPendingSignOut(null)} title={sessionPendingSignOut?.current ? "Sign Out This Device?" : "Sign Out Device?"} size="sm" closeOnEscape={!activeSessionId} closeOnClickOutside={!activeSessionId}>
         <p className="text-sm leading-6 text-muted-foreground">{sessionPendingSignOut?.current ? "You will be signed out of this browser." : "This device will need to sign in again."}</p>
         <div className="my-4 rounded-lg bg-control p-3"><p className="truncate text-sm font-medium">{sessionPendingSignOut?.device_name}</p><p className="mt-1 text-xs text-muted-foreground">{sessionPendingSignOut?.ip || "Unknown IP"}</p></div>
