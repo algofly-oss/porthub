@@ -389,6 +389,30 @@ export default function Terminals({ owner }) {
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
+  const errorNotice = error && (
+    <div
+      role="alert"
+      className="mb-3 flex max-w-2xl items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm"
+    >
+      <span className="min-w-0 flex-1 break-words">{error}</span>
+      {!ready && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setRetry((n) => n + 1)}
+        >
+          Retry
+        </Button>
+      )}
+      <IconButton
+        label="Dismiss error"
+        className="h-8 w-8 shrink-0"
+        onClick={() => setError("")}
+      >
+        <IconX size={15} />
+      </IconButton>
+    </div>
+  );
   return (
     <section
       aria-label="Terminals"
@@ -554,17 +578,19 @@ export default function Terminals({ owner }) {
               <IconArrowBarToRight size={17} />
             </button>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="Add host"
-            className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
-            disabled={!ready}
-            onClick={openChooser}
-          >
-            <IconPlus size={18} />
-            <span className="hidden sm:inline">Add host</span>
-          </Button>
+          {group && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Add host"
+              className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
+              disabled={!ready}
+              onClick={openChooser}
+            >
+              <IconPlus size={18} />
+              <span className="hidden sm:inline">Add host</span>
+            </Button>
+          )}
           {group && (
             <IconButton
               label={group.ids.length > 1 ? "Rename workspace" : "Rename tab"}
@@ -574,44 +600,50 @@ export default function Terminals({ owner }) {
             </IconButton>
           )}
         </div>
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 px-3 py-2 text-sm text-destructive"
-          >
-            {error}
-            {!ready && (
-              <Button size="sm" onClick={() => setRetry((n) => n + 1)}>
-                Retry
-              </Button>
-            )}
-          </div>
-        )}
+        {group && error && errorNotice}
         {!group ? (
           <div
             role="tabpanel"
             aria-label="My machines"
-            className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-6 sm:px-8 sm:pt-8"
+            className="min-h-0 flex-1 overflow-y-auto"
           >
-            <div className="mx-auto w-full max-w-5xl">
-              {(hosts.length > 0 || !ready) && (
-                <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                  <h1 className="text-xl font-semibold">Saved hosts</h1>
-                  {!!hosts.length && (
-                    <HostSearch
-                      name="Search hosts"
-                      value={query}
-                      onChange={setQuery}
-                    />
-                  )}
-                </header>
+            <header className="flex min-h-14 items-center gap-3 border-b border-border bg-surface/50 px-3 py-2 sm:px-5">
+              <Button
+                aria-label="Add host"
+                size="sm"
+                variant="outline"
+                className="h-10 shrink-0 gap-1.5 rounded-lg bg-control px-3 sm:h-9"
+                disabled={!ready}
+                onClick={openChooser}
+              >
+                <IconPlus size={16} /> New host
+              </Button>
+              {!!hosts.length && (
+                <div className="min-w-0 max-w-64 flex-1">
+                  <HostSearch
+                    name="Search hosts"
+                    value={query}
+                    onChange={setQuery}
+                  />
+                </div>
+              )}
+            </header>
+            <div className="px-3 pb-6 pt-4 sm:px-5">
+              {errorNotice}
+              {ready && hosts.length > 0 && (
+                <h1 className="mb-2.5 flex items-baseline gap-2 text-sm font-semibold">
+                  Hosts{" "}
+                  <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                    {hosts.length}
+                  </span>
+                </h1>
               )}
               {filteredHosts.length ? (
-                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]">
                   {filteredHosts.map((host) => (
                     <li
                       key={host.id}
-                      className="group flex min-w-0 items-center rounded-xl border border-border bg-surface pr-1.5 transition-colors hover:border-muted-foreground/40 hover:bg-control"
+                      className="group flex min-h-[4.5rem] min-w-0 items-center rounded-xl border border-transparent bg-control pr-1.5 transition-colors hover:border-muted-foreground/30 hover:bg-accent"
                     >
                       <button
                         type="button"
@@ -619,25 +651,24 @@ export default function Terminals({ owner }) {
                         disabled={!ready || Boolean(connectingHost)}
                         aria-busy={connectingHost === host.id}
                         onClick={() => connect(host)}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-4 py-4 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-3 py-3 text-left"
                       >
-                        {connectingHost === host.id ? (
-                          <IconLoader2
-                            aria-hidden
-                            size={19}
-                            className="shrink-0 motion-safe:animate-spin text-muted-foreground"
-                          />
-                        ) : (
-                          <IconTerminal2
-                            size={19}
-                            className="shrink-0 text-muted-foreground group-hover:text-foreground"
-                          />
-                        )}
+                        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                          {connectingHost === host.id ? (
+                            <IconLoader2
+                              aria-hidden
+                              size={19}
+                              className="shrink-0 motion-safe:animate-spin"
+                            />
+                          ) : (
+                            <IconTerminal2 size={19} className="shrink-0" />
+                          )}
+                        </span>
                         <span className="min-w-0">
-                          <span className="block truncate text-base font-semibold leading-6">
+                          <span className="block truncate text-sm font-semibold leading-5">
                             {host.name}
                           </span>
-                          <span className="block truncate font-mono text-xs leading-5 text-muted-foreground">
+                          <span className="block truncate text-xs leading-5 text-muted-foreground">
                             {connectingHost === host.id ? (
                               "Connecting…"
                             ) : (
@@ -657,7 +688,7 @@ export default function Terminals({ owner }) {
                         />
                       </button>
                       <IconButton
-                        className="h-11 w-11 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground sm:h-8 sm:w-8"
+                        className="h-11 w-11 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground sm:h-8 sm:w-8 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100"
                         label={`Edit ${host.name}`}
                         onClick={() => setSettings(host)}
                       >
