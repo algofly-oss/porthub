@@ -104,6 +104,7 @@ impl server::Handler for Server {
         tokio::spawn(async move {
             tokio::select! {_=tokio::io::copy(&mut up,&mut stdin)=>{},_=tokio::io::copy(&mut stdout,&mut down)=>{},_=child.wait()=>{}}
             let _ = handle.eof(id).await;
+            let _ = handle.exit_status_request(id, 0).await;
             let _ = handle.close(id).await;
         });
         Ok(())
@@ -217,6 +218,8 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
     let secret = agent.clone();
     let pw = password.clone();
     let temp = dir.to_owned();
+    let (disconnect, _) = tokio::sync::broadcast::channel::<()>(1);
+    let agent_disconnect = disconnect.clone();
     let _agent = AbortOnDropHandle::new(tokio::spawn(async move {
         loop {
             let mut h = HeaderMap::new();
@@ -238,6 +241,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                     dir: temp.clone(),
                 };
                 let cfg = cfg.clone();
+                let mut stopped = agent_disconnect.subscribe();
                 tokio::spawn(async move {
                     let (sock, _) = connect_async(req).await?;
                     let (mut tx, mut rx) = sock.split();
@@ -264,7 +268,8 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                         }
                         Ok::<_, anyhow::Error>(())
                     }));
-                    server::run_stream(cfg, s, handler).await?.await?;
+                    let server = server::run_stream(cfg, s, handler).await?;
+                    tokio::select! { outcome=server => outcome?, _=stopped.recv()=>{} }
                     Ok::<_, anyhow::Error>(())
                 });
             }
@@ -504,11 +509,14 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 && String::from_utf8_lossy(&buffer).contains("FIRST_READY")
                 && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
         );
-        if method != "key" {
+        {
             let expected_code = if method == "password" {
                 next.send(Message::Binary(b"exit\n".to_vec().into()))
                     .await?;
                 1000
+            } else if method == "key" {
+                disconnect.send(())?;
+                1011
             } else {
                 http.delete(format!("{settings}/{profile}"))
                     .header("cookie", &cookie)

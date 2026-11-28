@@ -23,6 +23,7 @@ pub struct Process {
     pub input: mpsc::Sender<Input>,
     pub output: mpsc::Receiver<Vec<u8>>,
     pub cancel: CancellationToken,
+    pub exited: Arc<AtomicBool>,
 }
 struct Session {
     id: Uuid,
@@ -37,6 +38,7 @@ struct Session {
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
     revoked: AtomicBool,
+    exited: Arc<AtomicBool>,
     history: Mutex<(u64, VecDeque<u8>)>,
     changed: watch::Sender<u64>,
 }
@@ -51,10 +53,15 @@ impl Session {
                 code: 1008,
                 reason: "SSH access revoked".into(),
             }
-        } else {
+        } else if self.exited.load(Ordering::Acquire) {
             axum::extract::ws::CloseFrame {
                 code: 1000,
                 reason: "SSH session closed".into(),
+            }
+        } else {
+            axum::extract::ws::CloseFrame {
+                code: 1011,
+                reason: "SSH transport disconnected".into(),
             }
         }
     }
@@ -206,6 +213,7 @@ pub(super) async fn start(
         request,
         input: process.input,
         cancel: process.cancel,
+        exited: process.exited,
         revoked: AtomicBool::new(false),
         history: Mutex::new(Default::default()),
         changed,
@@ -258,6 +266,7 @@ pub(super) async fn close(
 ) -> ApiResult<StatusCode> {
     let owner = owner(&app, &h).await?;
     if let Ok(session) = app.registered_shells.find(owner, id) {
+        session.exited.store(true, Ordering::Release);
         session.cancel.cancel();
     }
     Ok(StatusCode::NO_CONTENT)
@@ -359,6 +368,7 @@ mod tests {
             request: None,
             input,
             cancel: CancellationToken::new(),
+            exited: Arc::default(),
             revoked: AtomicBool::new(false),
             history: Default::default(),
             changed,

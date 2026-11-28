@@ -207,16 +207,43 @@ async fn shell(
     let (outputs, rx) = mpsc::channel(32);
     let cancel = CancellationToken::new();
     let stop = cancel.clone();
+    let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let exit_status = exited.clone();
     tokio::spawn(async move {
         let _connection = ssh;
         let _parents = parents;
         if !early_output.is_empty() && outputs.send(early_output).await.is_err() {
             return;
         }
+        // SSH EOF only closes the output stream; the exit-status can follow it.
+        let mut end_deadline = None;
         loop {
-            tokio::select! {biased;_=stop.cancelled()=>break,
-                b=ch.wait()=>match b{Some(ChannelMsg::Data{data}|ChannelMsg::ExtendedData{data,..})=>{if outputs.send(data.to_vec()).await.is_err(){break}},None|Some(ChannelMsg::Close|ChannelMsg::Eof)=>break,_=>{}},
-                i=inputs.recv()=>{let res=match i{Some(Input::Bytes(b))=>ch.data_bytes(b).await,Some(Input::Resize(c,r))=>ch.window_change(c.into(),r.into(),0,0).await,None=>break};if res.is_err(){break}}
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => break,
+                _ = async { if let Some(deadline) = end_deadline { tokio::time::sleep_until(deadline).await; } }, if end_deadline.is_some() => break,
+                msg = ch.wait() => match msg {
+                    Some(ChannelMsg::Data {data} | ChannelMsg::ExtendedData {data,..}) => {
+                        if outputs.send(data.to_vec()).await.is_err() { break; }
+                    }
+                    Some(ChannelMsg::ExitStatus {..} | ChannelMsg::ExitSignal {..}) => {
+                        exit_status.store(true, std::sync::atomic::Ordering::Release);
+                        end_deadline.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(3));
+                    }
+                    Some(ChannelMsg::Eof) => {
+                        end_deadline.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(3));
+                    }
+                    None | Some(ChannelMsg::Close) => break,
+                    _ => {}
+                },
+                input = inputs.recv(), if end_deadline.is_none() => {
+                    let result = match input {
+                        Some(Input::Bytes(bytes)) => ch.data_bytes(bytes).await,
+                        Some(Input::Resize(cols,rows)) => ch.window_change(cols.into(),rows.into(),0,0).await,
+                        None => break,
+                    };
+                    if result.is_err() { break; }
+                }
             }
         }
         let _ = tokio::time::timeout(Duration::from_secs(1), ch.close()).await;
@@ -225,6 +252,7 @@ async fn shell(
         input: tx,
         output: rx,
         cancel,
+        exited,
     })
 }
 
