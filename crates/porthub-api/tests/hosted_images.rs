@@ -248,3 +248,6 @@ async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Re
     case.db.drop().await?;
     result
 }
+
+#[path = "support/image_threshold.rs"]
+mod image_threshold;

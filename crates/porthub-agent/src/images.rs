@@ -503,20 +503,27 @@ fn copy_url(url: &str) -> Result<()> {
         Ok(())
     }
 }
+const IMAGE_PART_BYTES: usize = 1024 * 1024;
+
+fn use_parallel_upload(size: usize, is_webp: bool) -> bool {
+    // Start the second binary request only when a lossless WebP spans two
+    // parts. One-part WebPs avoid the extra round trip to finish multipart.
+    if is_webp { size > IMAGE_PART_BYTES } else { size >= 2 * IMAGE_PART_BYTES }
+}
+
 async fn upload_image(control: &crate::control::Control, request_id: &str, bytes: Vec<u8>)
     -> Result<crate::control::Reply, crate::control::Failure> {
     use crate::control::Failure;
     use futures_util::{stream, StreamExt, TryStreamExt};
     use sha2::{Digest, Sha256};
-    const PART: usize = 1024 * 1024;
     let bytes = bytes::Bytes::from(bytes);
     let size = bytes.len();
-    if size >= 2 * PART {
+    if use_parallel_upload(size, image::guess_format(&bytes).ok() == Some(image::ImageFormat::WebP)) {
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let prefix = format!("machines/client/images/{request_id}");
         let base = control.authorities().into_iter().next().ok_or(Failure::Unavailable)?;
-        let parts = stream::iter(0..size.div_ceil(PART)).map(|index| {
-            let data = bytes.slice(index * PART..size.min((index + 1) * PART));
+        let parts = stream::iter(0..size.div_ceil(IMAGE_PART_BYTES)).map(|index| {
+            let data = bytes.slice(index * IMAGE_PART_BYTES..size.min((index + 1) * IMAGE_PART_BYTES));
             let path = format!("{prefix}/parts/{index}");
             let digest = &digest;
             let base = &base;
@@ -574,6 +581,16 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multipart_threshold_keeps_small_uploads_on_one_request() {
+        assert!(!use_parallel_upload(IMAGE_PART_BYTES - 1, true));
+        assert!(!use_parallel_upload(IMAGE_PART_BYTES, true));
+        assert!(use_parallel_upload(IMAGE_PART_BYTES + 1, true));
+        assert!(!use_parallel_upload(IMAGE_PART_BYTES + 1, false));
+        assert!(!use_parallel_upload(2 * IMAGE_PART_BYTES - 1, false));
+        assert!(use_parallel_upload(2 * IMAGE_PART_BYTES, false));
+    }
+
     #[test]
     fn clipboard_wire_image_preserves_all_rgba_bytes_and_dimensions() {
         let image = image::RgbaImage::from_fn(29, 7, |x, y| {
