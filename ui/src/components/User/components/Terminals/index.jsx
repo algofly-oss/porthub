@@ -3,7 +3,6 @@ import axios from "axios";
 import {
   IconAlertCircle,
   IconArrowBarToRight,
-  IconArrowUpRight,
   IconColumns2,
   IconFocus2,
   IconGripVertical,
@@ -21,6 +20,7 @@ import { Button } from "@/components/ui/button";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
+import HostCatalog from "./HostCatalog";
 import { restoreLayout, moveGroup, detach, removeSession } from "./layout.mjs";
 
 const base = "/api/ssh-sessions";
@@ -73,6 +73,8 @@ function IconButton({ label, children, ...props }) {
 }
 export default function Terminals({ owner }) {
   const key = owner && "porthub:ssh-layout:" + owner;
+  const [folders, setFolders] = useState([]),
+    [folderId, setFolderId] = useState(null);
   const [query, setQuery] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [machineQuery, setMachineQuery] = useState("");
@@ -160,6 +162,7 @@ export default function Terminals({ owner }) {
       .then(([{ data }, { data: catalog }]) => {
         if (!active) return;
         setHosts(catalog.hosts);
+        setFolders(catalog.groups || []);
         setMachines(catalog.machines);
         let saved;
         try {
@@ -437,7 +440,7 @@ export default function Terminals({ owner }) {
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-14 items-center gap-1 border-b border-border bg-surface px-2 sm:px-4">
+        <div className="flex min-h-12 items-center gap-1 border-b border-border bg-surface px-2 dark:border-[#34364b] dark:bg-[#171927] sm:px-4">
           <div
             ref={tabstrip}
             role="tablist"
@@ -461,7 +464,10 @@ export default function Terminals({ owner }) {
               }}
               className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:h-9 ${!group ? "border-border bg-control font-medium text-foreground" : "border-transparent bg-surface text-muted-foreground hover:bg-control"}`}
             >
-              <IconServer size={16} /> My machines
+              <IconServer size={16} />{" "}
+              <span className={group ? "sr-only sm:not-sr-only" : ""}>
+                My machines
+              </span>
             </button>
             {layout.groups.map((g) => (
               <div
@@ -614,7 +620,7 @@ export default function Terminals({ owner }) {
             </Button>
           )}
           {group?.ids.length > 1 && (
-            <>
+            <div className="hidden sm:flex">
               <IconButton
                 label={group.split ? "Focus view" : "Split view"}
                 onClick={() => patchGroup((g) => ({ ...g, split: !g.split }))}
@@ -638,7 +644,7 @@ export default function Terminals({ owner }) {
                   <IconTerminal2 size={16} />
                 </IconButton>
               )}
-            </>
+            </div>
           )}
           {group && (
             <IconButton
@@ -651,130 +657,47 @@ export default function Terminals({ owner }) {
         </div>
         {group && error && errorNotice}
         {!group ? (
-          <div
-            role="tabpanel"
-            aria-label="My machines"
-            className="min-h-0 flex-1 overflow-y-auto"
-          >
-            <header className="flex min-h-14 items-center gap-3 border-b border-border bg-surface/50 px-3 py-2 sm:px-5">
-              <Button
-                aria-label="Add host"
-                size="sm"
-                variant="outline"
-                className="h-10 shrink-0 gap-1.5 rounded-lg bg-control px-3 sm:h-9"
-                disabled={!ready}
-                onClick={openChooser}
-              >
-                <IconPlus size={16} /> New host
-              </Button>
-              {!!hosts.length && (
-                <div className="min-w-0 max-w-64 flex-1">
-                  <HostSearch
-                    name="Search hosts"
-                    value={query}
-                    onChange={setQuery}
-                  />
-                </div>
-              )}
-            </header>
-            <div className="px-3 pb-6 pt-4 sm:px-5">
-              {errorNotice}
-              {ready && hosts.length > 0 && (
-                <h1 className="mb-2.5 flex items-baseline gap-2 text-sm font-semibold">
-                  Hosts{" "}
-                  <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                    {hosts.length}
-                  </span>
-                </h1>
-              )}
-              {filteredHosts.length ? (
-                <ul className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))]">
-                  {filteredHosts.map((host) => (
-                    <li
-                      key={host.id}
-                      className="group flex min-h-[4.5rem] min-w-0 items-center rounded-xl border border-transparent bg-control pr-1.5 transition-colors hover:bg-accent"
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Connect to ${host.name}`}
-                        disabled={!ready || Boolean(connectingHost)}
-                        aria-busy={connectingHost === host.id}
-                        onClick={() => connect(host)}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-3 py-3 text-left"
-                      >
-                        <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-                          {connectingHost === host.id ? (
-                            <IconLoader2
-                              aria-hidden
-                              size={19}
-                              className="shrink-0 motion-safe:animate-spin"
-                            />
-                          ) : (
-                            <IconTerminal2 size={19} className="shrink-0" />
-                          )}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-semibold leading-5">
-                            {host.name}
-                          </span>
-                          <span className="block truncate text-xs leading-5 text-muted-foreground">
-                            {connectingHost === host.id ? (
-                              "Connecting…"
-                            ) : (
-                              <>
-                                {host.username}@{host.host}
-                                {host.port && Number(host.port) !== 22
-                                  ? `:${host.port}`
-                                  : ""}
-                              </>
-                            )}
-                          </span>
-                        </span>
-                        <IconArrowUpRight
-                          size={15}
-                          aria-hidden
-                          className="ml-auto shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                        />
-                      </button>
-                      <IconButton
-                        className="h-11 w-11 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground sm:h-8 sm:w-8 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100"
-                        label={`Edit ${host.name}`}
-                        onClick={() => setSettings(host)}
-                      >
-                        <IconSettings size={16} />
-                      </IconButton>
-                    </li>
-                  ))}
-                </ul>
-              ) : ready && !error && !hosts.length ? (
-                <div className="mx-auto flex max-w-sm flex-col items-center px-3 py-10 text-center sm:py-16">
-                  <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
-                    <IconTerminal2 size={24} stroke={1.6} />
-                  </span>
-                  <h1 className="text-xl font-semibold tracking-tight">
-                    Connect your first host
-                  </h1>
-                  <p className="mb-5 mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
-                    Choose a registered machine or enter an SSH address to open
-                    a terminal.
-                  </p>
-                  <Button onClick={openChooser}>
-                    <IconPlus size={16} /> Add SSH host
-                  </Button>
-                </div>
-              ) : (
-                <p role="status" className="py-4 text-sm text-muted-foreground">
-                  {!ready
-                    ? error
-                      ? "Host list unavailable."
-                      : "Loading hosts…"
-                    : "No matching saved hosts."}
-                </p>
-              )}
-            </div>
-          </div>
+          <HostCatalog
+            hosts={hosts}
+            setHosts={setHosts}
+            machines={machineById}
+            folderId={folderId}
+            setFolderId={setFolderId}
+            folders={folders}
+            setFolders={setFolders}
+            filteredHosts={filteredHosts}
+            ready={ready}
+            connectingHost={connectingHost}
+            connect={connect}
+            edit={setSettings}
+            openChooser={openChooser}
+            query={query}
+            setQuery={setQuery}
+            error={error}
+            reportError={setError}
+            errorNotice={errorNotice}
+          />
         ) : (
           <>
+            {group.ids.length > 1 && (
+              <div
+                className="flex shrink-0 gap-1 overflow-x-auto bg-black px-2 py-1 sm:hidden"
+                aria-label="Workspace panes"
+              >
+                {group.ids.map((id) => (
+                  <button
+                    type="button"
+                    key={id}
+                    aria-pressed={group.focus === id}
+                    onClick={() => patchGroup((g) => ({ ...g, focus: id }))}
+                    className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs ${group.focus === id ? "bg-zinc-800 text-white" : "text-zinc-400"}`}
+                  >
+                    <IconTerminal2 size={14} />
+                    {title(id)}
+                  </button>
+                ))}
+              </div>
+            )}
             <div
               ref={area}
               className={`flex min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group.split && group.ids.length > 1 ? "p-1.5" : ""}`}
@@ -789,7 +712,7 @@ export default function Terminals({ owner }) {
                         aria-orientation="vertical"
                         aria-label={`Resize ${title(id)}`}
                         tabIndex={0}
-                        className="w-1.5 shrink-0 cursor-col-resize touch-none bg-black hover:bg-zinc-700"
+                        className="hidden w-1.5 sm:block shrink-0 cursor-col-resize touch-none bg-black hover:bg-zinc-700"
                         onPointerDown={(e) =>
                           startResize(e, group.ids[index - 1], id)
                         }
@@ -869,7 +792,7 @@ export default function Terminals({ owner }) {
                         );
                         setDrop(null);
                       }}
-                      className={`relative flex min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${group.split && group.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
+                      className={`relative ${group.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${group.split && group.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
                       style={{ flex: `${group.weights?.[id] || 1} 1 0%` }}
                     >
                       {group.ids.length > 1 && (
@@ -1003,7 +926,24 @@ export default function Terminals({ owner }) {
             profile={settings}
             hosts={hosts}
             machines={machines}
-            onSaved={(host) => {
+            onSaved={async (host) => {
+              if (!settings.id && folderId) {
+                try {
+                  await axios.patch(
+                    "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
+                    { groupId: folderId },
+                  );
+                  host = { ...host, groupId: folderId };
+                } catch (err) {
+                  setFolderId(null);
+                  setError(
+                    errorText(
+                      err,
+                      "The host was saved in All hosts. It could not be added to the group.",
+                    ),
+                  );
+                }
+              }
               setHosts((old) => [...old.filter((h) => h.id !== host.id), host]);
               setSettings(null);
             }}

@@ -26,10 +26,13 @@ const { launchBrowser } = require("./browser.cjs");
         {
           id: "machine1",
           name: "Luna",
+          os: "linux",
+          distro: "ubuntu",
           privateAddresses: ["luna.phub", "10.203.0.5"],
           publicAddresses: ["203.0.113.5"],
         },
       ];
+      const folders = [];
       const hosts = [
         {
           id: "miro",
@@ -110,7 +113,29 @@ const { launchBrowser } = require("./browser.cjs");
           );
           status = 204;
         } else if (path === "/api/ssh-hosts" && method === "GET") {
-          body = { hosts, machines };
+          body = { hosts, machines, groups: folders };
+        } else if (path.startsWith("/api/ssh-groups")) {
+          const id = path.split("/").pop();
+          if (method === "POST") {
+            body = { id: "lab", name: req.postDataJSON().name, hostCount: 0 };
+            folders.push(body);
+          } else if (method === "PATCH") {
+            body = folders.find((f) => f.id === id);
+            body.name = req.postDataJSON().name;
+          } else {
+            folders.splice(
+              folders.findIndex((f) => f.id === id),
+              1,
+            );
+            hosts.forEach((h) => {
+              if (h.groupId === id) h.groupId = null;
+            });
+            status = 204;
+          }
+        } else if (path.endsWith("/group") && method === "PATCH") {
+          hosts.find((h) => h.id === path.split("/").at(-2)).groupId =
+            req.postDataJSON().groupId;
+          status = 204;
         } else if (
           path.startsWith("/api/ssh-hosts") &&
           ["POST", "PUT"].includes(method)
@@ -194,6 +219,43 @@ const { launchBrowser } = require("./browser.cjs");
       await surface.getByRole("button", { name: "Connect to Miro" }).hover();
       await capture("catalog-hover");
       const search = surface.getByRole("searchbox", { name: "Search hosts" });
+      await surface.getByRole("button", { name: "New group" }).click();
+      await page.getByLabel("Group name").fill("Lab");
+      await page.getByRole("button", { name: "Save group" }).click();
+      const lab = surface.getByRole("button", { name: "Open group Lab" });
+      await lab.waitFor();
+      await capture("folders");
+      if (width === 1440)
+        await surface
+          .getByRole("button", { name: "Connect to Miro" })
+          .dragTo(lab);
+      else {
+        await surface
+          .getByRole("button", { name: "Move Miro to group" })
+          .click();
+        await page
+          .getByRole("dialog", { name: "Move Miro" })
+          .getByRole("button", { name: "Lab", exact: true })
+          .click();
+      }
+      await surface
+        .getByRole("button", { name: "Connect to Miro" })
+        .waitFor({ state: "hidden" });
+      await lab.click();
+      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      await capture("folder-breadcrumb");
+      await surface
+        .getByRole("button", { name: "All hosts", exact: true })
+        .click();
+      await page.reload();
+      await lab.waitFor();
+      await surface.getByRole("button", { name: "Edit group Lab" }).click();
+      await page.getByLabel("Group name").fill("Servers");
+      await page.getByRole("button", { name: "Save group" }).click();
+      await surface.getByRole("button", { name: "Edit group Servers" }).click();
+      await page.getByRole("button", { name: "Delete group" }).click();
+      await page.getByRole("button", { name: "Confirm deletion" }).click();
+      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
       await search.fill("miro.example");
       await surface
         .getByRole("button", { name: "Connect to Miro", exact: true })
@@ -262,6 +324,7 @@ const { launchBrowser } = require("./browser.cjs");
           exact: true,
         })
         .click();
+      await capture("host-editor");
       await target.getByLabel("Username", { exact: true }).fill("operator");
       await target.getByLabel("Password", { exact: true }).fill("test-only");
       await dialog.getByLabel("Connection route").click();
@@ -421,7 +484,8 @@ const { launchBrowser } = require("./browser.cjs");
       } else {
         await touchMergeIntoPane(renamedTab, tab1, "Luna terminal");
       }
-      await surface.getByRole("separator").waitFor();
+      if (width === 1440) await surface.getByRole("separator").waitFor();
+      else await surface.getByLabel("Workspace panes").waitFor();
       if (width === 1440)
         await surface.getByRole("tab", { name: /Luna \+1/ }).dblclick();
       else
@@ -442,16 +506,28 @@ const { launchBrowser } = require("./browser.cjs");
             width +
             ".png",
         });
-      await surface.getByRole("separator").focus();
-      await page.keyboard.press("ArrowLeft");
-      await surface.getByRole("button", { name: "Focus view" }).click();
-      assert.equal(await surface.locator(".xterm").count(), 1);
+      if (width === 1440) {
+        await surface.getByRole("separator").focus();
+        await page.keyboard.press("ArrowLeft");
+        await surface.getByRole("button", { name: "Focus view" }).click();
+        assert.equal(await surface.locator(".xterm").count(), 1);
+      } else {
+        const switcher = surface.getByLabel("Workspace panes");
+        await switcher
+          .getByRole("button", { name: "Luna", exact: true })
+          .click();
+        assert.equal(await surface.locator(".xterm:visible").count(), 1);
+        await switcher
+          .getByRole("button", { name: "Miro", exact: true })
+          .click();
+      }
       await page.reload();
       await surface
         .getByRole("tab", { name: "Production logs", exact: true })
         .waitFor();
       assert.equal(seq, 2);
-      await surface.getByRole("button", { name: "Split view" }).click();
+      if (width === 1440)
+        await surface.getByRole("button", { name: "Split view" }).click();
       if (width === 1440)
         await surface
           .getByLabel("Drag Miro pane")
@@ -545,7 +621,8 @@ const { launchBrowser } = require("./browser.cjs");
       if (width === 402)
         await touchMergeIntoPane(extra, existing, "Luna terminal");
       else await extra.dragTo(existing);
-      await surface.getByRole("separator").waitFor();
+      if (width === 1440) await surface.getByRole("separator").waitFor();
+      else await surface.getByLabel("Workspace panes").waitFor();
       const ending = sessions.pop().id;
       await streams
         .get(ending)
