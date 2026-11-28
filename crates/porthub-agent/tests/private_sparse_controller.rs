@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! No TUN, service, files, native device, or user input: real control HTTP rejection lifecycle.
 use anyhow::Result;
 use axum::{http::StatusCode, routing::post, Router};
