@@ -24,7 +24,7 @@ const { launchBrowser } = require("./browser.cjs");
         challenge = "opaque-test-challenge",
         otp = "123456",
         password = "fixture-only";
-      let stallConfirm = false;
+      let stallConfirm = false, loseConfirmationReply = false;
       let releaseConfirmation;
       let releaseVerification;
       const stalledVerification = new Promise((resolve) => {
@@ -76,6 +76,11 @@ const { launchBrowser } = require("./browser.cjs");
           if (stallConfirm && path.endsWith("/confirm")) {
             await new Promise(resolve => { releaseConfirmation = resolve; });
             return route.abort().catch(()=>{});
+          }
+          if (loseConfirmationReply && path.endsWith("/confirm")) {
+            enabled = true;
+            loseConfirmationReply = false;
+            return route.abort("connectionreset");
           }
           if (data.code !== otp) {
             status = 400;
@@ -236,6 +241,15 @@ const { launchBrowser } = require("./browser.cjs");
       await page
         .getByRole("button", { name: "Set up authenticator" })
         .waitFor();
+      await page.getByRole("button", { name: "Set up authenticator" }).click();
+      await dialog.getByLabel("Current password", { exact: true }).fill(password);
+      await dialog.getByRole("button", { name: "Continue" }).click();
+      await dialog.getByLabel("Authenticator code").fill(otp);
+      loseConfirmationReply = true;
+      await dialog.getByRole("button", { name: "Verify and enable" }).click();
+      await page.getByText(/Two-factor authentication is enabled\. Use Replace recovery codes/).waitFor();
+      await page.getByRole("button", { name: "Replace recovery codes" }).waitFor();
+      assert.equal(await page.getByRole("list", { name: "Recovery codes" }).count(), 0);
       authenticated = false;
       used = false;
       await page.goto(base + "join#fake-invite");
@@ -249,7 +263,7 @@ const { launchBrowser } = require("./browser.cjs");
       await page.getByLabel("Recovery code").fill(codes[0]);
       await page.getByRole("button", { name: "Verify and sign in" }).click();
       await page.waitForURL("**/home?view=access&workspace=fixture-workspace");
-      assert(!enabled);
+      assert(enabled);
       assert.deepEqual(errors, []);
       await context.close();
       console.log(
