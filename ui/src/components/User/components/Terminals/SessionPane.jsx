@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
+import { retryDelay } from "./retry.mjs";
+
 function focusTerminal(term) {
   if (document.querySelector('[role="dialog"]')) return;
   const active = document.activeElement;
@@ -13,10 +15,13 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
+export default function SessionPane({ id, autoFocus, onEnd, onStreamState, onMissing }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
+  const missingCallback = useRef(onMissing);
+  missingCallback.current = onMissing;
+  const retries = useRef(0);
   const selected = useRef(autoFocus);
   const readyTerminal = useRef(null);
   useEffect(() => {
@@ -25,8 +30,11 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
   }, [autoFocus]);
   const [message, setMessage] = useState("Connecting…");
   const [attempt, setAttempt] = useState(0);
-  const [ended, setEnded] = useState(false);
+  const [phase, setPhase] = useState("connecting");
+  const [paused, setPaused] = useState(false);
   useEffect(() => {
+    if (paused) return;
+    const controller = new AbortController();
     let disposed = false,
       term,
       fit,
@@ -34,13 +42,21 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
       resize,
       timer,
       frame;
+    function scheduleRetry() {
+      if (disposed) return;
+      const delay = retryDelay(retries.current++);
+      setPhase("waiting");
+      setMessage(`Connection interrupted. Retrying in ${Math.ceil(delay / 1000)}s…`);
+      timer = setTimeout(() => setAttempt(n => n + 1), delay);
+    }
     async function connect() {
+      setPhase("connecting");
+      setMessage("Connecting…");
       const [{ Terminal }, { FitAddon }] = await Promise.all([
         import("@xterm/xterm/lib/xterm.js"),
         import("@xterm/addon-fit/lib/addon-fit.js"),
       ]);
       if (disposed) return;
-      setMessage("Connecting…");
       term = new Terminal({
         cursorBlink: true,
         fontSize: 14,
@@ -104,6 +120,8 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
         try {
           const event = JSON.parse(data);
           if (event.type === "ready") {
+            retries.current = 0;
+            setPhase("ready");
             setMessage(event.truncated ? "Earlier output was truncated." : "");
             measure();
             readyTerminal.current = term;
@@ -122,37 +140,38 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
           return;
         }
         if (event.code === 1008) {
-          setEnded(true);
+          setPhase("ended");
           setMessage(event.reason || "Session closed.");
           return;
         }
         try {
           const response = await fetch("/api/ssh-sessions", {
             cache: "no-store",
+            signal: controller.signal,
           });
           const data = response.ok ? await response.json() : null;
           if (disposed) return;
           if (data && !data.sessions.some((s) => s.id === id)) {
-            endCallback.current(id);
+            setPhase("replacing");
+            setMessage("Reopening SSH session…");
+            missingCallback.current(id);
             return;
           }
           if (response.status === 401 || response.status === 403) {
-            setEnded(true);
+            setPhase("ended");
             setMessage("Session closed.");
             return;
           }
         } catch {
           if (disposed) return;
         }
-        setMessage("Connection interrupted. Reconnecting…");
-        timer = setTimeout(() => setAttempt((n) => n + 1), 3000);
+        scheduleRetry();
       };
     }
-    connect().catch(() => {
-      if (!disposed) setMessage("Could not open the terminal.");
-    });
+    connect().catch(scheduleRetry);
     return () => {
       disposed = true;
+      controller.abort();
       onStreamState(id, false);
       readyTerminal.current = null;
       clearTimeout(timer);
@@ -164,7 +183,7 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
       }
       term?.dispose();
     };
-  }, [id, attempt, onStreamState]);
+  }, [id, attempt, onStreamState, paused]);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#000000]">
       {message && (
@@ -173,14 +192,18 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
           role="status"
         >
           {message}
-          {!ended && message !== "Connecting…" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setAttempt((n) => n + 1)}
-            >
-              Reconnect
-            </Button>
+          {(phase === "waiting" || phase === "connecting") && (
+            <Button size="sm" variant="ghost" onClick={() => {
+              setPaused(true);
+              setPhase("paused");
+              setMessage("Connection paused.");
+            }}>Cancel</Button>
+          )}
+          {phase === "paused" && (
+            <Button size="sm" variant="ghost" onClick={() => {
+              retries.current = 0;
+              setPaused(false);
+            }}>Reconnect</Button>
           )}
         </div>
       )}
