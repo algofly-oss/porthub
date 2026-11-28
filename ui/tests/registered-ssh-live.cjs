@@ -82,7 +82,6 @@ const {launchBrowser} = require('./browser.cjs');
     await page.reload();
     await page.getByRole('button',{name:'Open group Fixture group'}).click();
     await page.getByRole('button',{name:'Connect to SSH fixture',exact:true}).click();
-    await page.getByRole('button',{name:'Trust and connect'}).click();
     const terminal=page.locator('.xterm-helper-textarea').first();
     await terminal.waitFor({state:'attached'});
     await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('$'));

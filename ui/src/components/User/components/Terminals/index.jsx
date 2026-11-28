@@ -477,6 +477,7 @@ export default function Terminals({ owner }) {
     setConnectingHost(target.id);
     setChallenge(null);
     setPendingLabel(missingId ? `Opening a new shell on ${target.name}…` : "");
+    const firstUseHops = new Set();
     const payload = {
       hostId: target.id,
       cols: 90,
@@ -530,7 +531,29 @@ export default function Terminals({ owner }) {
         } catch (err) {
           if (controller.signal.aborted) return;
           const detail = err.response?.data?.detail;
-          if (detail?.code === "host_key_confirmation_required") {
+          if (
+            err.response?.status === 409 &&
+            detail?.code === "host_key_confirmation_required"
+          ) {
+            const hop = JSON.stringify([
+              detail.hostId,
+              detail.hopIndex ?? null,
+            ]);
+            if (
+              detail.previousFingerprint === null &&
+              detail.hostId &&
+              detail.fingerprint &&
+              !firstUseHops.has(hop) &&
+              firstUseHops.size < 9
+            ) {
+              firstUseHops.add(hop);
+              Object.assign(payload, {
+                trustedHostId: detail.hostId,
+                trustedHopIndex: detail.hopIndex ?? null,
+                trustedFingerprint: detail.fingerprint,
+              });
+              continue;
+            }
             setChallenge({ ...detail, target, requestId, missingId });
             return;
           }

@@ -94,6 +94,7 @@ const { launchBrowser } = require("./browser.cjs");
                 host: "bastion.example",
                 port: 22,
                 machineId: null,
+                previousFingerprint: null,
                 fingerprint: "SHA256:probe",
                 algorithm: "ssh-ed25519",
               },
@@ -129,13 +130,30 @@ const { launchBrowser } = require("./browser.cjs");
                   host: "bastion.example",
                   hopIndex: 0,
                   algorithm: "ssh-ed25519",
+                  previousFingerprint: null,
                   fingerprint: "SHA256:example",
+                },
+              };
+            } else if (
+              !trusted &&
+              data.trustedFingerprint === "SHA256:example"
+            ) {
+              status = 409;
+              body = {
+                detail: {
+                  code: "host_key_confirmation_required",
+                  hostId: data.hostId,
+                  host: "luna.phub",
+                  hopIndex: null,
+                  algorithm: "ssh-ed25519",
+                  fingerprint: "SHA256:changed",
+                  previousFingerprint: "SHA256:old",
                 },
               };
             } else {
               if (!trusted) {
                 assert.equal(data.trustedHostId, data.hostId);
-                assert.equal(data.trustedHopIndex, 0);
+                assert.equal(data.trustedHopIndex, null);
               }
               trusted = true;
               const host = hosts.find((h) => h.id === data.hostId);
@@ -558,7 +576,7 @@ const { launchBrowser } = require("./browser.cjs");
         .getByText("Authentication failed.")
         .waitFor({ state: "hidden" });
       await probe.click();
-      await dialog.getByRole("button", { name: "Trust for this test" }).click();
+
       await dialog.getByText("Connection successful.").waitFor();
       assert.equal(draftProbes, 3);
       assert.equal(hosts.length, 1);
@@ -604,7 +622,9 @@ const { launchBrowser } = require("./browser.cjs");
       );
       releaseConnection();
       await surface.getByText(/Could not reach Luna. Retrying/).waitFor();
-      await page.getByRole("button", { name: "Trust and connect" }).waitFor();
+      await page
+        .getByText("The previously trusted host key has changed.")
+        .waitFor();
       assert.equal(requests[0], requests[1], "retry reuses the request ID");
       await page.getByRole("button", { name: "Trust and connect" }).click();
       await surface.getByRole("tab", { name: "Luna" }).waitFor();

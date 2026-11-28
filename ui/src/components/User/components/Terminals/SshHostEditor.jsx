@@ -369,29 +369,55 @@ export default function SshHostEditor({
     testRequest.current = controller;
     setTest({ state: "testing" });
     try {
-      await axios.post(
-        "/api/ssh-hosts/test",
-        {
-          profile: draftPayload(),
-          ...(existing ? { existingHostId: profile.id } : {}),
-          confirmations: trustedKeys,
-        },
-        { signal: controller.signal },
-      );
-      if (!controller.signal.aborted) setTest({ state: "success" });
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      const detail = err.response?.data?.detail;
-      if (
-        err.response?.status === 409 &&
-        detail?.code === "host_key_confirmation_required"
-      ) {
-        setTest({ state: "trust", detail, trustedKeys });
-      } else {
-        setTest({
-          state: "error",
-          message: errorText(err, "Could not connect with these settings."),
-        });
+      const profileData = draftPayload();
+      const confirmations = [...trustedKeys];
+      while (!controller.signal.aborted) {
+        try {
+          await axios.post(
+            "/api/ssh-hosts/test",
+            {
+              profile: profileData,
+              ...(existing ? { existingHostId: profile.id } : {}),
+              confirmations,
+            },
+            { signal: controller.signal },
+          );
+          if (!controller.signal.aborted) setTest({ state: "success" });
+          return;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          const detail = err.response?.data?.detail;
+          if (
+            err.response?.status !== 409 ||
+            detail?.code !== "host_key_confirmation_required"
+          ) {
+            setTest({
+              state: "error",
+              message: errorText(err, "Could not connect with these settings."),
+            });
+            return;
+          }
+          if (
+            detail.previousFingerprint === null &&
+            detail.fingerprint &&
+            detail.host &&
+            Number.isInteger(detail.position) &&
+            confirmations.length < 9 &&
+            !confirmations.some((c) => c.position === detail.position)
+          ) {
+            const { position, host, port, machineId, fingerprint } = detail;
+            confirmations.push({
+              position,
+              host,
+              port,
+              machineId,
+              fingerprint,
+            });
+            continue;
+          }
+          setTest({ state: "trust", detail, trustedKeys: confirmations });
+          return;
+        }
       }
     } finally {
       if (testRequest.current === controller) testRequest.current = null;
