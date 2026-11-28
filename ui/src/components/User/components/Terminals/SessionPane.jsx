@@ -23,8 +23,12 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
   missingCallback.current = onMissing;
   const retries = useRef(0);
   const selected = useRef(autoFocus);
+  const visiblePane = useRef(visible);
+  const mountedTerminal = useRef(null);
   const measureTerminal = useRef(null);
   useEffect(() => {
+    visiblePane.current = visible;
+    if (mountedTerminal.current) mountedTerminal.current.options.cursorBlink = visible;
     if (!visible) return;
     const frame = requestAnimationFrame(() => measureTerminal.current?.());
     return () => cancelAnimationFrame(frame);
@@ -64,7 +68,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
       ]);
       if (disposed) return;
       term = new Terminal({
-        cursorBlink: true,
+        cursorBlink: visiblePane.current,
         fontSize: 14,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 4000,
@@ -72,6 +76,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
         smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
         theme: { background: "#000000", foreground: "#e1e5eb" },
       });
+      mountedTerminal.current = term;
       fit = new FitAddon();
       term.loadAddon(fit);
       term.open(element.current);
@@ -184,6 +189,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
       onStreamState(id, false);
       readyTerminal.current = null;
       measureTerminal.current = null;
+      mountedTerminal.current = null;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       resize?.disconnect();
