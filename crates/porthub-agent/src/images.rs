@@ -657,6 +657,15 @@ mod tests {
             Ok(pixels)
         });
         assert!(raced.is_err());
+        // A valid RGBA8 IHDR declares 8192×8192 pixels even though the
+        // encoded buffer is tiny. Reject before decoding or sending anything.
+        let mut oversized = png.into_inner();
+        oversized[16..20].copy_from_slice(&8192_u32.to_be_bytes());
+        oversized[20..24].copy_from_slice(&8192_u32.to_be_bytes());
+        oversized[29..33].copy_from_slice(&0x72aaca59_u32.to_be_bytes());
+        assert!(board.setData_forType(Some(&NSData::with_bytes(&oversized)), unsafe { NSPasteboardTypePNG }));
+        let result = UploadImage::from_mac_board(&board, || panic!("oversized PNG fell back to TIFF"));
+        assert!(result.err().unwrap().to_string().contains("32 megapixels"));
         // AppKit owns the named pasteboard until explicitly released.
         unsafe { let _: () = objc2::msg_send![&*board, releaseGlobally]; }
     }
