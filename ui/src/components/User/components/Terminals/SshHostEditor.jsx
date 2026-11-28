@@ -1,5 +1,5 @@
 import axios from "axios";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Autocomplete } from "@mantine/core";
 import { Button } from "@/components/ui/button";
 import SearchDropdown from "@/components/ui/search-dropdown";
@@ -253,20 +253,65 @@ export default function SshHostEditor({
       return next;
     });
   }
+  const form = useRef(null);
+  const testRequest = useRef(null);
+  const [test, setTest] = useState(null);
+  useEffect(() => {
+    setTest(null);
+    return () => testRequest.current?.abort();
+  }, [name, target, mode, jump, hops]);
+
+  function draftPayload() {
+    return {
+      name: name.trim(),
+      ...endpointValue(target, options),
+      jumpHostId: mode === "direct" ? null : jump || null,
+      jumpHosts:
+        mode === "custom"
+          ? hops.map((h) => endpointValue(h.draft, options))
+          : [],
+    };
+  }
+  async function testConnection(trustedKeys = []) {
+    if (testRequest.current || !form.current?.reportValidity()) return;
+    const controller = new AbortController();
+    testRequest.current = controller;
+    setTest({ state: "testing" });
+    try {
+      await axios.post(
+        "/api/ssh-hosts/test",
+        {
+          profile: draftPayload(),
+          ...(existing ? { existingHostId: profile.id } : {}),
+          confirmations: trustedKeys,
+        },
+        { signal: controller.signal },
+      );
+      if (!controller.signal.aborted) setTest({ state: "success" });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const detail = err.response?.data?.detail;
+      if (
+        err.response?.status === 409 &&
+        detail?.code === "host_key_confirmation_required"
+      ) {
+        setTest({ state: "trust", detail, trustedKeys });
+      } else {
+        setTest({
+          state: "error",
+          message: errorText(err, "Could not connect with these settings."),
+        });
+      }
+    } finally {
+      if (testRequest.current === controller) testRequest.current = null;
+    }
+  }
   async function save(e) {
     e.preventDefault();
     setError("");
     setBusy(true);
     try {
-      const payload = {
-        name: name.trim(),
-        ...endpointValue(target, options),
-        jumpHostId: mode === "direct" ? null : jump || null,
-        jumpHosts:
-          mode === "custom"
-            ? hops.map((h) => endpointValue(h.draft, options))
-            : [],
-      };
+      const payload = draftPayload();
       const { data } = existing
         ? await axios.put("/api/ssh-hosts/" + profile.id, payload)
         : await axios.post("/api/ssh-hosts", payload);
@@ -290,7 +335,7 @@ export default function SshHostEditor({
     }
   }
   return (
-    <form onSubmit={save} className="space-y-4">
+    <form ref={form} onSubmit={save} className="space-y-4">
       <fieldset disabled={busy} className="space-y-3">
         <label className="block text-sm font-medium">
           Host name
@@ -427,6 +472,54 @@ export default function SshHostEditor({
             )}
           </div>
         )}
+        {test?.state === "trust" && (
+          <div className="space-y-2 rounded-md bg-control p-3 text-sm">
+            <p>
+              Verify the SSH host key for <strong>{test.detail.host}</strong>.
+            </p>
+            {test.detail.previousFingerprint && (
+              <p className="text-sm text-amber-700 dark:text-amber-400">
+                The host key has changed. Check its fingerprint before trusting
+                it.
+              </p>
+            )}
+            <p className="break-all font-mono text-xs">
+              {test.detail.algorithm} {test.detail.fingerprint}
+            </p>
+            <Button
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() =>
+                testConnection([
+                  ...test.trustedKeys,
+                  {
+                    position: test.detail.position,
+                    host: test.detail.host,
+                    port: test.detail.port,
+                    machineId: test.detail.machineId ?? null,
+                    fingerprint: test.detail.fingerprint,
+                  },
+                ])
+              }
+            >
+              Trust for this test
+            </Button>
+          </div>
+        )}
+        {test?.state === "success" && (
+          <p
+            role="status"
+            className="text-sm text-emerald-700 dark:text-emerald-400"
+          >
+            Connection successful.
+          </p>
+        )}
+        {test?.state === "error" && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {test.message}
+          </p>
+        )}
         {removing ? (
           <div className="space-y-2">
             <p className="text-sm">
@@ -447,9 +540,24 @@ export default function SshHostEditor({
             </div>
           </div>
         ) : (
-          <div className="flex justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
-              disabled={mode === "saved" && !jump}
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={
+                test?.state === "testing" || (mode === "saved" && !jump)
+              }
+              onClick={() => testConnection()}
+            >
+              {test?.state === "testing"
+                ? "Testing connection…"
+                : "Test connection"}
+            </Button>
+            <Button
+              disabled={
+                test?.state === "testing" || (mode === "saved" && !jump)
+              }
               type="submit"
               size="sm"
             >

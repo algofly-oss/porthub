@@ -1,5 +1,6 @@
 import { useState } from "react";
 import axios from "axios";
+import { IconSearch, IconCheck } from "@tabler/icons-react";
 import { useDispatch } from "react-redux";
 import { authActions } from "@/redux/features/authSlice";
 import apiRoutes from "@/shared/routes/apiRoutes";
@@ -13,8 +14,13 @@ export default function ThemeSettings({ preferences, onClose }) {
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const matching = Object.entries(themes).filter(([id, theme]) => {
+    const search = query.trim().toLowerCase();
+    return theme.name.toLowerCase().includes(search) || id.includes(search);
+  });
   const dispatch = useDispatch();
-  const { colors } = terminalTheme(choice);
+  const { name, colors } = terminalTheme(choice);
   async function save() {
     if (saving) return;
     setSaving(true);
@@ -41,9 +47,30 @@ export default function ThemeSettings({ preferences, onClose }) {
       onClose={() => !saving && onClose()}
     >
       <fieldset disabled={saving} className="space-y-2">
-        <legend className="mb-2 text-sm font-medium">Color theme</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {Object.entries(themes).map(([id, theme]) => (
+        <legend className="mb-2 w-full text-sm font-medium">
+          Color theme{" "}
+          <span className="float-right text-xs font-normal text-muted-foreground">
+            {name}
+          </span>
+        </legend>
+        <label className="search-field flex w-full items-center gap-2">
+          <IconSearch
+            size={16}
+            aria-hidden
+            className="shrink-0 text-muted-foreground"
+          />
+          <input
+            data-autofocus
+            type="search"
+            aria-label="Search themes"
+            placeholder="Search themes"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="h-10 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base !shadow-none sm:text-sm"
+          />
+        </label>
+        <div className="grid max-h-[min(36dvh,18rem)] grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain">
+          {matching.map(([id, theme]) => (
             <button
               type="button"
               key={id}
@@ -61,9 +88,17 @@ export default function ThemeSettings({ preferences, onClose }) {
               >
                 Aa
               </span>
-              {theme.name}
+              <span className="flex-1">{theme.name}</span>
+              {id === choice && (
+                <IconCheck size={14} className="shrink-0" aria-hidden />
+              )}
             </button>
           ))}
+          {!matching.length && (
+            <p className="col-span-2 py-3 text-sm text-muted-foreground">
+              No matching themes.
+            </p>
+          )}
         </div>
       </fieldset>
       <div

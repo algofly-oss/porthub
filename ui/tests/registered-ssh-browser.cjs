@@ -34,6 +34,7 @@ const { launchBrowser } = require("./browser.cjs");
       ];
       let inventoryResponse = "empty";
       let releaseInventory;
+      let draftProbes = 0;
       const standalone = {
         id: "condor",
         name: "Condor",
@@ -76,7 +77,32 @@ const { launchBrowser } = require("./browser.cjs");
           method = req.method();
         let body,
           status = 200;
-        if (path === "/api/auth/preferences" && method === "PATCH") {
+        if (path === "/api/ssh-hosts/test") {
+          const { profile, confirmations } = req.postDataJSON();
+          assert.equal(saved, null);
+          assert.equal(profile.host, "luna.phub");
+          draftProbes++;
+          if (draftProbes === 1) {
+            status = 403;
+            body = { detail: "Authentication failed." };
+          } else if (!confirmations?.length) {
+            status = 409;
+            body = {
+              detail: {
+                code: "host_key_confirmation_required",
+                position: 0,
+                host: "bastion.example",
+                port: 22,
+                machineId: null,
+                fingerprint: "SHA256:probe",
+                algorithm: "ssh-ed25519",
+              },
+            };
+          } else {
+            assert.equal(confirmations[0].fingerprint, "SHA256:probe");
+            body = { ok: true };
+          }
+        } else if (path === "/api/auth/preferences" && method === "PATCH") {
           assert.equal(req.postDataJSON().terminal_theme, "ubuntu");
           body = { nav_collapsed: false, terminal_theme: "ubuntu" };
         } else if (path === "/api/ssh-sessions") {
@@ -490,6 +516,18 @@ const { launchBrowser } = require("./browser.cjs");
       await hop.getByLabel("Address", { exact: true }).fill("bastion.example");
       await hop.getByLabel("Username", { exact: true }).fill("jump");
       await hop.getByLabel("Password", { exact: true }).fill("hop-test");
+      const probe = dialog.getByRole("button", { name: "Test connection" });
+      await probe.click();
+      await dialog.getByText("Authentication failed.").waitFor();
+      await hop.getByLabel("Password", { exact: true }).fill("hop-updated");
+      await dialog
+        .getByText("Authentication failed.")
+        .waitFor({ state: "hidden" });
+      await probe.click();
+      await dialog.getByRole("button", { name: "Trust for this test" }).click();
+      await dialog.getByText("Connection successful.").waitFor();
+      assert.equal(draftProbes, 3);
+      assert.equal(hosts.length, 1);
       await dialog
         .getByRole("button", { name: "Add host", exact: true })
         .click();
@@ -505,7 +543,7 @@ const { launchBrowser } = require("./browser.cjs");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");
       assert.equal(saved.jumpHosts[0].host, "bastion.example");
-      assert.equal(saved.jumpHosts[0].password, "hop-test");
+      assert.equal(saved.jumpHosts[0].password, "hop-updated");
       const lunaConnect = surface.getByRole("button", {
         name: "Connect to Luna",
         exact: true,
@@ -552,7 +590,19 @@ const { launchBrowser } = require("./browser.cjs");
       await show();
       await surface.getByLabel("Terminal settings").click();
       const themes = page.getByRole("dialog", { name: "Terminal settings" });
+      const themeSearch = themes.getByRole("searchbox", {
+        name: "Search themes",
+      });
+      await themeSearch.fill("kanagawa");
+      await themes
+        .getByRole("button", { name: /Kanagawa/ })
+        .first()
+        .waitFor();
+      await themeSearch.fill("nonexistent-theme");
+      await themes.getByText("No matching themes.").waitFor();
+      await themeSearch.fill("ubu");
       await themes.getByRole("button", { name: /Ubuntu Native/ }).click();
+      await themeSearch.fill("");
       await capture("theme-settings");
       await themes.getByRole("button", { name: "Save theme" }).click();
       await themes.waitFor({ state: "hidden" });
