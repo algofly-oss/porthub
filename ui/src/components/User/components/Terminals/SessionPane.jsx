@@ -97,11 +97,14 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
+      let lastSize;
       function measure() {
         if (!element.current?.clientWidth || !element.current?.clientHeight)
           return;
         fit.fit();
-        if (socket.readyState === WebSocket.OPEN)
+        const size = term.cols + "x" + term.rows;
+        if (socket.readyState === WebSocket.OPEN && size !== lastSize) {
+          lastSize = size;
           socket.send(
             JSON.stringify({
               type: "resize",
@@ -109,13 +112,24 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
               rows: Math.max(1, Math.min(1000, term.rows)),
             }),
           );
+        }
       }
       measureTerminal.current = measure;
-      resize = new ResizeObserver(() => {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(measure);
-      });
+      function scheduleMeasure() {
+        if (disposed || frame) return;
+        frame = requestAnimationFrame(() => { frame = 0; measure(); });
+      }
+      resize = new ResizeObserver(scheduleMeasure);
       resize.observe(element.current);
+      document.fonts?.ready.then(scheduleMeasure);
+      document.fonts?.addEventListener("loadingdone", scheduleMeasure, {signal: controller.signal});
+      measure();
+      let scrollGesture = 0;
+      for (const event of ["wheel", "pointerdown", "keydown"]) {
+        element.current.addEventListener(event, () => { scrollGesture++; }, {
+          signal: controller.signal, capture: true, passive: true,
+        });
+      }
       const encoder = new TextEncoder();
       function sendInput(bytes) {
         if (socket.readyState !== WebSocket.OPEN) return;
@@ -138,7 +152,13 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket.onmessage = ({ data }) => {
         if (disposed) return;
         if (data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(data));
+          const buffer = term.buffer.active;
+          const follow = buffer.viewportY === buffer.baseY;
+          const gesture = scrollGesture;
+          term.write(new Uint8Array(data), () => {
+            if (!disposed && follow && gesture === scrollGesture && buffer === term.buffer.active &&
+                buffer.viewportY < buffer.baseY) term.scrollToBottom();
+          });
           return;
         }
         try {
@@ -240,7 +260,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           )}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-hidden p-2" ref={element} />
+      <div className="m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
     </div>
   );
 }
