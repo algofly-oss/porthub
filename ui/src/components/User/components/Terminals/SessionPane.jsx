@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
+import { themes } from "./themes.mjs";
 import { retryDelay } from "./retry.mjs";
 
 function focusTerminal(term) {
@@ -15,7 +16,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, visible = true, autoFocus, onEnd, onStreamState, onMissing }) {
+export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -26,6 +27,11 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
   const visiblePane = useRef(visible);
   const mountedTerminal = useRef(null);
   const measureTerminal = useRef(null);
+  const palette = useRef(colors);
+  useEffect(() => {
+    palette.current = colors;
+    if (mountedTerminal.current) mountedTerminal.current.options.theme = colors;
+  }, [colors]);
   useEffect(() => {
     visiblePane.current = visible;
     if (mountedTerminal.current) mountedTerminal.current.options.cursorBlink = visible;
@@ -74,7 +80,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
         scrollback: 4000,
         scrollSensitivity: 1.4,
         smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
-        theme: { background: "#000000", foreground: "#e1e5eb" },
+        theme: palette.current,
       });
       mountedTerminal.current = term;
       fit = new FitAddon();
@@ -136,7 +142,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
           if (event.type === "ready") {
             retries.current = 0;
             setPhase("ready");
-            setMessage(event.truncated ? "Earlier output was truncated." : "");
+            setMessage("");
             measure();
             readyTerminal.current = term;
             onStreamState(id, true);
@@ -201,7 +207,7 @@ export default function SessionPane({ id, visible = true, autoFocus, onEnd, onSt
     };
   }, [id, attempt, onStreamState, paused]);
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#000000]">
+    <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {message && (
         <div
           className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"

@@ -1,5 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { useSelector } from "react-redux";
+import { authSelector } from "@/redux/features/authSlice";
+import ThemeSettings from "./ThemeSettings";
+import { terminalTheme } from "./themes.mjs";
 import {
   IconAlertCircle,
   IconArrowBarToRight,
@@ -82,6 +86,9 @@ function IconButton({ label, children, ...props }) {
   );
 }
 export default function Terminals({ owner }) {
+  const preferences = useSelector(authSelector)?.preferences;
+  const colors = terminalTheme(preferences?.terminal_theme).colors;
+  const [themeSettings, setThemeSettings] = useState(false);
   const key = owner && "porthub:ssh-layout:" + owner;
   const [machineGroups, setMachineGroups] = useState([]);
   const [folders, setFolders] = useState([]),
@@ -583,13 +590,23 @@ export default function Terminals({ owner }) {
     setSessions((old) => old.filter((s) => s.id !== id));
     setLayout((old) => removeSession(old, id));
   }
-  function paneTarget(element, x) {
+  function paneTarget(element, x, y) {
     const bounds = element.getBoundingClientRect();
+    const dx = (x - bounds.left) / bounds.width - 0.5;
+    const dy = (y - bounds.top) / bounds.height - 0.5;
+    const side =
+      Math.abs(dy) > Math.abs(dx)
+        ? dy < 0
+          ? "top"
+          : "bottom"
+        : dx < 0
+          ? "left"
+          : "right";
     return {
       type: "merge",
       id: group.id,
       paneId: element.dataset.sshPane,
-      side: x < bounds.left + bounds.width / 2 ? "left" : "right",
+      side,
     };
   }
   function dropType(target, clientX) {
@@ -618,7 +635,7 @@ export default function Terminals({ owner }) {
       if (pane) return headerTarget(element, event.clientX);
       const section = element?.closest("[data-ssh-pane]");
       if (section && group && group.id !== id)
-        return paneTarget(section, event.clientX);
+        return paneTarget(section, event.clientX, event.clientY);
       const tab = element?.closest("[data-ssh-group]");
       return tab && tab.dataset.sshGroup !== id
         ? { id: tab.dataset.sshGroup, type: dropType(tab, event.clientX) }
@@ -687,8 +704,15 @@ export default function Terminals({ owner }) {
       second,
       a: group.weights?.[first] || 1,
       b: group.weights?.[second] || 1,
-      start: e.clientX,
-      scale: total / Math.max(1, area.current.scrollWidth),
+      start: group.axis === "column" ? e.clientY : e.clientX,
+      scale:
+        total /
+        Math.max(
+          1,
+          group.axis === "column"
+            ? area.current.clientHeight
+            : area.current.clientWidth,
+        ),
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
@@ -1007,6 +1031,7 @@ export default function Terminals({ owner }) {
             connect={connect}
             edit={setSettings}
             openChooser={openChooser}
+            openSettings={() => setThemeSettings(true)}
             query={query}
             setQuery={setQuery}
             error={error}
@@ -1036,7 +1061,7 @@ export default function Terminals({ owner }) {
           )}
           <div
             ref={area}
-            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+            className={`${group ? "flex" : "hidden"} ${group?.axis === "column" ? "flex-col" : ""} min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
           >
             {layout.groups.flatMap((ownerGroup) =>
               ownerGroup.ids.map((id, index) => {
@@ -1048,10 +1073,14 @@ export default function Terminals({ owner }) {
                     {shown && ownerGroup.split && index > 0 && (
                       <div
                         role="separator"
-                        aria-orientation="vertical"
+                        aria-orientation={
+                          ownerGroup.axis === "column"
+                            ? "horizontal"
+                            : "vertical"
+                        }
                         aria-label={`Resize ${title(id)}`}
                         tabIndex={0}
-                        className="hidden w-1.5 sm:block shrink-0 cursor-col-resize touch-none bg-black hover:bg-zinc-700"
+                        className={`hidden sm:block shrink-0 touch-none bg-black hover:bg-zinc-700 ${ownerGroup.axis === "column" ? "h-1.5 cursor-row-resize" : "w-1.5 cursor-col-resize"}`}
                         onPointerDown={(e) =>
                           startResize(e, ownerGroup.ids[index - 1], id)
                         }
@@ -1066,14 +1095,24 @@ export default function Terminals({ owner }) {
                               r.second,
                               r.a,
                               r.b,
-                              (e.clientX - r.start) * r.scale,
+                              ((ownerGroup.axis === "column"
+                                ? e.clientY
+                                : e.clientX) -
+                                r.start) *
+                                r.scale,
                             );
                         }}
                         onLostPointerCapture={() => {
                           resize.current = null;
                         }}
                         onKeyDown={(e) => {
-                          if (!["ArrowLeft", "ArrowRight"].includes(e.key))
+                          if (
+                            !(
+                              ownerGroup.axis === "column"
+                                ? ["ArrowUp", "ArrowDown"]
+                                : ["ArrowLeft", "ArrowRight"]
+                            ).includes(e.key)
+                          )
                             return;
                           e.preventDefault();
                           const first = ownerGroup.ids[index - 1];
@@ -1082,7 +1121,9 @@ export default function Terminals({ owner }) {
                             id,
                             ownerGroup.weights?.[first] || 1,
                             ownerGroup.weights?.[id] || 1,
-                            e.key === "ArrowRight" ? 0.1 : -0.1,
+                            ["ArrowDown", "ArrowRight"].includes(e.key)
+                              ? 0.1
+                              : -0.1,
                           );
                         }}
                       />
@@ -1103,7 +1144,13 @@ export default function Terminals({ owner }) {
                         )
                           return;
                         event.preventDefault();
-                        setDrop(paneTarget(event.currentTarget, event.clientX));
+                        setDrop(
+                          paneTarget(
+                            event.currentTarget,
+                            event.clientX,
+                            event.clientY,
+                          ),
+                        );
                       }}
                       onDragLeave={(event) => {
                         if (!event.currentTarget.contains(event.relatedTarget))
@@ -1118,6 +1165,7 @@ export default function Terminals({ owner }) {
                         const target = paneTarget(
                           event.currentTarget,
                           event.clientX,
+                          event.clientY,
                         );
                         setLayout((old) =>
                           moveGroup(
@@ -1182,6 +1230,7 @@ export default function Terminals({ owner }) {
                       )}
                       <SessionPane
                         id={id}
+                        colors={colors}
                         visible={shown}
                         autoFocus={shown && id === ownerGroup.focus}
                         onEnd={sessionEnded}
@@ -1192,7 +1241,7 @@ export default function Terminals({ owner }) {
                         <div
                           aria-hidden
                           data-drop-side={drop.side}
-                          className={`pointer-events-none absolute inset-y-0 z-10 w-1/2 rounded-md bg-emerald-500/30 ${drop.side === "right" ? "right-0" : "left-0"}`}
+                          className={`pointer-events-none absolute z-10 rounded-md bg-emerald-500/30 ${{ top: "inset-x-0 top-0 h-1/2", bottom: "inset-x-0 bottom-0 h-1/2", left: "inset-y-0 left-0 w-1/2", right: "inset-y-0 right-0 w-1/2" }[drop.side]}`}
                         />
                       )}
                     </section>
@@ -1203,6 +1252,12 @@ export default function Terminals({ owner }) {
           </div>
         </>
       </div>
+      {themeSettings && (
+        <ThemeSettings
+          preferences={preferences}
+          onClose={() => setThemeSettings(false)}
+        />
+      )}
       {menu && menuGroup && (
         <TabActions
           menu={menu}
@@ -1474,7 +1529,7 @@ export default function Terminals({ owner }) {
             <Button
               data-autofocus
               size="sm"
-              variant="ghost"
+              variant="secondary"
               disabled={closing}
               onClick={() => setEnding(null)}
             >

@@ -35,7 +35,7 @@ export function moveGroup(layout, source, target, position, paneId, side) {
     const at = group.ids.indexOf(paneId);
     const ids = [...group.ids];
     ids.splice(
-      at < 0 ? ids.length : at + Number(side === "right"),
+      at < 0 ? ids.length : at + Number(side === "right" || side === "bottom"),
       0,
       ...moved.ids,
     );
@@ -44,6 +44,11 @@ export function moveGroup(layout, source, target, position, paneId, side) {
       sessionTitles: { ...group.sessionTitles, ...moved.sessionTitles },
       ids,
       weights: { ...group.weights, ...moved.weights },
+      axis: side
+        ? ["top", "bottom"].includes(side)
+          ? "column"
+          : "row"
+        : group.axis,
       split: true,
       focus: moved.focus,
     };

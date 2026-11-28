@@ -66,7 +66,7 @@ const { launchBrowser } = require("./browser.cjs");
         openedStreams++;
         streams.set(new URL(socket.url()).pathname.split("/").at(-2), socket);
         socket.onMessage((m) => frames.push(m));
-        socket.send(JSON.stringify({ type: "ready", truncated: false }));
+        socket.send(JSON.stringify({ type: "ready", truncated: true }));
         socket.send(Buffer.from("Restored prompt $ "));
       });
       await page.route("**/api/**", async (route) => {
@@ -76,7 +76,10 @@ const { launchBrowser } = require("./browser.cjs");
           method = req.method();
         let body,
           status = 200;
-        if (path === "/api/ssh-sessions") {
+        if (path === "/api/auth/preferences" && method === "PATCH") {
+          assert.equal(req.postDataJSON().terminal_theme, "ubuntu");
+          body = { nav_collapsed: false, terminal_theme: "ubuntu" };
+        } else if (path === "/api/ssh-sessions") {
           if (method === "GET") {
             if (slowSessions) await slowSessions;
             body = { sessions };
@@ -137,10 +140,20 @@ const { launchBrowser } = require("./browser.cjs");
           );
           status = 204;
         } else if (path === "/api/inventory/status") {
-          body = {data: [
-            {_id: "condor", connection_status: "online", is_active: true},
-            {_id: "machine1", connection_status: "offline", last_seen_at: new Date(Date.now()-125*60000).toISOString().slice(0,-1)},
-          ].filter((row) => url.searchParams.get("ids").split(",").includes(row._id))};
+          body = {
+            data: [
+              { _id: "condor", connection_status: "online", is_active: true },
+              {
+                _id: "machine1",
+                connection_status: "offline",
+                last_seen_at: new Date(Date.now() - 125 * 60000)
+                  .toISOString()
+                  .slice(0, -1),
+              },
+            ].filter((row) =>
+              url.searchParams.get("ids").split(",").includes(row._id),
+            ),
+          };
         } else if (path === "/api/groups/list") {
           body = {
             data: hosts.length ? [{ _id: "site", name: "Datacenter" }] : [],
@@ -317,7 +330,7 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("button", { name: "Open machine group Datacenter" })
         .click();
-      await surface.getByRole("img", {name:"Agent online"}).waitFor();
+      await surface.getByRole("img", { name: "Agent online" }).waitFor();
       await surface
         .getByRole("button", { name: "Set up SSH for Condor" })
         .click();
@@ -416,7 +429,9 @@ const { launchBrowser } = require("./browser.cjs");
       await chooser.getByText("No matching registered machines.").waitFor();
       await chooser.getByLabel("Close host picker").click();
       await surface.getByLabel("Host actions").click();
-      await page.getByRole("menuitem", {name: "Use a custom address"}).click();
+      await page
+        .getByRole("menuitem", { name: "Use a custom address" })
+        .click();
       await page
         .getByRole("dialog", { name: "Add SSH host" })
         .getByLabel("Close SSH settings")
@@ -499,10 +514,10 @@ const { launchBrowser } = require("./browser.cjs");
       failFirstConnection = new Promise((resolve) => {
         releaseConnection = resolve;
       });
-      await surface.getByLabel("New terminal", {exact:true}).click();
+      await surface.getByLabel("New terminal", { exact: true }).click();
       await machineSearch.fill("lun");
       await machineSearch.press("Enter");
-      await chooser.waitFor({state:"hidden"});
+      await chooser.waitFor({ state: "hidden" });
       await lunaConnect.getByText("Connecting…").waitFor();
       assert.equal(await lunaConnect.getAttribute("aria-busy"), "true");
       assert.equal(
@@ -533,6 +548,26 @@ const { launchBrowser } = require("./browser.cjs");
         .locator("[data-stream-ready]")
         .waitFor();
       await capture("single-terminal");
+      const streamCount = openedStreams;
+      await show();
+      await surface.getByLabel("Terminal settings").click();
+      const themes = page.getByRole("dialog", { name: "Terminal settings" });
+      await themes.getByRole("button", { name: /Ubuntu Native/ }).click();
+      await capture("theme-settings");
+      await themes.getByRole("button", { name: "Save theme" }).click();
+      await themes.waitFor({ state: "hidden" });
+      await surface.getByRole("tab", { name: "Luna", exact: true }).click();
+      assert.equal(
+        await surface
+          .locator("[data-terminal-surface]")
+          .evaluate((el) => getComputedStyle(el).backgroundColor),
+        "rgb(48, 10, 36)",
+      );
+      assert.equal(openedStreams, streamCount);
+      assert.equal(
+        await surface.getByText("Earlier output was truncated.").count(),
+        0,
+      );
       await page.keyboard.type("echo hello");
       assert(
         frames.some((m) => Buffer.isBuffer(m)),
@@ -595,7 +630,10 @@ const { launchBrowser } = require("./browser.cjs");
             "touchStart",
             { x: from.x + from.width / 2, y: from.y + from.height / 2 },
           ],
-          ["touchMove", { x: dest.x + dest.width * 0.75, y: dest.y + 100 }],
+          [
+            "touchMove",
+            { x: dest.x + dest.width * 0.5, y: dest.y + dest.height * 0.85 },
+          ],
           ["touchEnd", null],
         ]) {
           await cdp.send("Input.dispatchTouchEvent", {
@@ -605,9 +643,11 @@ const { launchBrowser } = require("./browser.cjs");
         }
         await cdp.detach();
       }
-      await surface.locator(".xterm").nth(1).waitFor({state: "attached"});
+      await surface.locator(".xterm").nth(1).waitFor({ state: "attached" });
       const beforeSwitch = openedStreams;
-      const originalInputs = await surface.locator(".xterm-helper-textarea").elementHandles();
+      const originalInputs = await surface
+        .locator(".xterm-helper-textarea")
+        .elementHandles();
       if (width === 1440) {
         await renamedTab.focus();
         await page.keyboard.press("Alt+ArrowLeft");
@@ -635,11 +675,21 @@ const { launchBrowser } = require("./browser.cjs");
           from = await renamedTab.boundingBox();
         await page.mouse.move(from.x + 12, from.y + 12);
         await page.mouse.down();
-        await page.mouse.move(box.x + box.width * 0.8, box.y + 60, {
-          steps: 16,
-        });
-        await page.mouse.move(box.x + box.width * 0.81, box.y + 62);
-        await pane.locator('[data-drop-side="right"]').waitFor();
+        for (const [side, x, y] of [
+          ["right", 0.85, 0.5],
+          ["left", 0.15, 0.5],
+          ["top", 0.5, 0.15],
+          ["bottom", 0.5, 0.85],
+        ]) {
+          await page.mouse.move(box.x + box.width * x, box.y + box.height * y, {
+            steps: 8,
+          });
+          await page.mouse.move(
+            box.x + box.width * x + 1,
+            box.y + box.height * y + 1,
+          );
+          await pane.locator(`[data-drop-side="${side}"]`).waitFor();
+        }
         await capture("pane-drop");
         await page.mouse.up();
       } else {
@@ -670,8 +720,15 @@ const { launchBrowser } = require("./browser.cjs");
             ".png",
         });
       if (width === 1440) {
-        await surface.getByRole("separator").focus();
-        await page.keyboard.press("ArrowLeft");
+        const separator = surface.getByRole("separator");
+        assert.equal(
+          await separator.getAttribute("aria-orientation"),
+          "horizontal",
+        );
+        const before = await separator.boundingBox();
+        await separator.focus();
+        await page.keyboard.press("ArrowUp");
+        assert((await separator.boundingBox()).y < before.y);
         await surface
           .getByRole("tab", { name: "Production logs", exact: true })
           .click({ button: "right" });
@@ -687,8 +744,16 @@ const { launchBrowser } = require("./browser.cjs");
           .getByRole("button", { name: "Miro", exact: true })
           .click();
       }
-      assert.equal(openedStreams, beforeSwitch, "Switching, merging and focusing panes reopened a socket");
-      for (const input of originalInputs) assert(await input.evaluate(el => el.isConnected), "xterm was remounted");
+      assert.equal(
+        openedStreams,
+        beforeSwitch,
+        "Switching, merging and focusing panes reopened a socket",
+      );
+      for (const input of originalInputs)
+        assert(
+          await input.evaluate((el) => el.isConnected),
+          "xterm was remounted",
+        );
       let finishLoad;
       slowSessions = new Promise((resolve) => {
         finishLoad = resolve;
@@ -710,10 +775,14 @@ const { launchBrowser } = require("./browser.cjs");
           .click({ button: "right" });
         await page.getByRole("menuitem", { name: "Split view" }).click();
       }
-      await surface.locator(".xterm").nth(1).waitFor({state: "attached"});
+      await surface.locator(".xterm").nth(1).waitFor({ state: "attached" });
       for (let i = 0; openedStreams < beforeSwitch + 2 && i < 100; i++)
-        await new Promise(resolve => setTimeout(resolve, 20));
-      assert.equal(openedStreams, beforeSwitch + 2, "Reload should attach one stream per session");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(
+        openedStreams,
+        beforeSwitch + 2,
+        "Reload should attach one stream per session",
+      );
       const beforeDetach = openedStreams;
       const header = surface.locator("[data-ssh-header]");
       const headerBox = await header.boundingBox();
@@ -764,7 +833,11 @@ const { launchBrowser } = require("./browser.cjs");
         await touch.detach();
       }
       await renamedTab.waitFor();
-      assert.equal(openedStreams, beforeDetach, "Detaching a pane reopened a socket");
+      assert.equal(
+        openedStreams,
+        beforeDetach,
+        "Detaching a pane reopened a socket",
+      );
       await surface.getByRole("button", { name: "Close Miro session" }).click();
       await capture("close-dialog");
       let releaseClose;

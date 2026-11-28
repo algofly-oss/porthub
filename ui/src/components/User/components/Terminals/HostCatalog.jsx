@@ -42,17 +42,17 @@ function HostBadge({ machine, busy }) {
         ? "linux"
         : null;
   const badgeColors = {
-    ubuntu: "bg-[#d65a2d]",
+    ubuntu: "bg-[#e35f30]",
     debian: "bg-[#b91850]",
-    rhel: "bg-[#bf2424]",
-    redhat: "bg-[#bf2424]",
+    rhel: "bg-[#c83c32]",
+    redhat: "bg-[#c83c32]",
   };
   const color =
     badgeColors[distro] ||
     (os === "windows"
-      ? "bg-[#1678b5]"
+      ? "bg-[#1976c9]"
       : os === "macos"
-        ? "bg-neutral-600"
+        ? "bg-[#57606c]"
         : "bg-control text-muted-foreground");
   return (
     <span
@@ -170,6 +170,7 @@ export default function HostCatalog({
   connect,
   edit,
   openChooser,
+  openSettings,
   query,
   setQuery,
   error,
@@ -310,45 +311,56 @@ export default function HostCatalog({
               className="h-10 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base text-foreground !shadow-none sm:text-sm"
             />
           </label>
-          <div className="inline-flex items-center rounded-md bg-surface">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center rounded-md bg-control text-foreground">
+              <Button
+                aria-label="Add host"
+                size="sm"
+                variant="ghost"
+                className="h-10 gap-1.5 rounded-r-none px-2.5 text-foreground sm:h-8"
+                disabled={!ready}
+                onClick={openChooser}
+              >
+                <IconPlus size={15} />
+                New host
+              </Button>
+              <Menu position="bottom-start" withinPortal>
+                <Menu.Target>
+                  <Button
+                    aria-label="Host actions"
+                    disabled={!ready}
+                    size="sm"
+                    variant="ghost"
+                    className="h-10 rounded-l-none px-2 sm:h-8"
+                  >
+                    <IconChevronDown size={14} />
+                  </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    icon={<IconPlus size={15} />}
+                    onClick={() => edit({})}
+                  >
+                    Use a custom address
+                  </Menu.Item>
+                  <Menu.Item
+                    icon={<IconFolderPlus size={15} />}
+                    onClick={() => editFolder({ id: null, name: "" })}
+                  >
+                    New group
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </div>
             <Button
-              aria-label="Add host"
-              size="sm"
+              size="icon"
               variant="ghost"
-              className="h-10 gap-1.5 rounded-r-none px-2.5 sm:h-8"
-              disabled={!ready}
-              onClick={openChooser}
+              title="Terminal settings"
+              aria-label="Terminal settings"
+              onClick={openSettings}
             >
-              <IconPlus size={15} />
-              New host
+              <IconSettings size={17} />
             </Button>
-            <Menu position="bottom-start" withinPortal>
-              <Menu.Target>
-                <Button
-                  aria-label="Host actions"
-                  disabled={!ready}
-                  size="sm"
-                  variant="ghost"
-                  className="h-10 rounded-l-none px-2 sm:h-8"
-                >
-                  <IconChevronDown size={14} />
-                </Button>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  icon={<IconPlus size={15} />}
-                  onClick={() => edit({})}
-                >
-                  Use a custom address
-                </Menu.Item>
-                <Menu.Item
-                  icon={<IconFolderPlus size={15} />}
-                  onClick={() => editFolder({ id: null, name: "" })}
-                >
-                  New group
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
           </div>
         </header>
         <div className="px-3 pb-6 pt-4 sm:px-5">
@@ -413,7 +425,7 @@ export default function HostCatalog({
                       }}
                       className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left"
                     >
-                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-control text-primary">
+                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/15 dark:text-blue-400">
                         <IconFolders size={21} />
                       </span>
                       <span className="min-w-0">
