@@ -77,6 +77,28 @@ export default function Terminals({ owner }) {
     [folderId, setFolderId] = useState(null);
   const [query, setQuery] = useState("");
   const [choosing, setChoosing] = useState(false);
+  const [pickerStatus, setPickerStatus] = useState("loading");
+  const [pickerRetry, retryPicker] = useState(0);
+  useEffect(() => {
+    if (!choosing) return;
+    const controller = new AbortController();
+    axios
+      .get("/api/ssh-hosts", {
+        signal: controller.signal,
+        headers: { "Cache-Control": "no-cache" },
+      })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data.machines))
+          throw new Error("Missing registered machines");
+        setMachines(data.machines);
+        setPickerStatus("ready");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPickerStatus("error");
+      });
+    return () => controller.abort();
+  }, [choosing, pickerRetry, owner]);
   const [machineQuery, setMachineQuery] = useState("");
   const [hosts, setHosts] = useState([]),
     [machines, setMachines] = useState([]);
@@ -114,6 +136,7 @@ export default function Terminals({ owner }) {
     ),
   );
   function openChooser() {
+    setPickerStatus("loading");
     setMachineQuery("");
     setChoosing(true);
   }
@@ -927,7 +950,30 @@ export default function Terminals({ owner }) {
               );
             })}
           </ul>
-          {!filteredMachines.length && (
+          {pickerStatus === "error" && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 py-2 text-sm text-muted-foreground"
+            >
+              <span>Could not refresh registered machines.</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setPickerStatus("loading");
+                  retryPicker((n) => n + 1);
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+          {pickerStatus === "loading" && !filteredMachines.length && (
+            <p role="status" className="py-2 text-sm text-muted-foreground">
+              Refreshing registered machines…
+            </p>
+          )}
+          {pickerStatus === "ready" && !filteredMachines.length && (
             <p role="status" className="py-2 text-sm text-muted-foreground">
               {machineQuery
                 ? "No matching registered machines."

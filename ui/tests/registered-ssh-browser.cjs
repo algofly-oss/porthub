@@ -32,6 +32,8 @@ const { launchBrowser } = require("./browser.cjs");
           publicAddresses: ["203.0.113.5"],
         },
       ];
+      let inventoryResponse = "empty";
+      let releaseInventory;
       const folders = [];
       const hosts = [
         {
@@ -113,7 +115,19 @@ const { launchBrowser } = require("./browser.cjs");
           );
           status = 204;
         } else if (path === "/api/ssh-hosts" && method === "GET") {
-          body = { hosts, machines, groups: folders };
+          if (inventoryResponse === "delay")
+            await new Promise((resolve) => {
+              releaseInventory = resolve;
+            });
+          if (inventoryResponse === "error") {
+            status = 503;
+            body = { detail: "offline" };
+          } else
+            body = {
+              hosts,
+              machines: inventoryResponse === "empty" ? [] : machines,
+              groups: folders,
+            };
         } else if (path.startsWith("/api/ssh-groups")) {
           const id = path.split("/").pop();
           if (method === "POST") {
@@ -261,6 +275,7 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Miro", exact: true })
         .waitFor();
       await search.fill("");
+      inventoryResponse = "delay";
       await surface
         .getByRole("button", { name: "Add host", exact: true })
         .click();
@@ -275,6 +290,15 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Set up SSH for Luna",
         exact: true,
       });
+      await chooser.getByText("Refreshing registered machines…").waitFor();
+      await machineSearch.fill("Luna");
+      assert.equal(
+        await chooser.getByText("No matching registered machines.").count(),
+        0,
+      );
+      while (!releaseInventory) await new Promise((r) => setTimeout(r, 10));
+      inventoryResponse = "fresh";
+      releaseInventory();
       await suggestion.waitFor();
       await capture("chooser");
       assert.equal(
@@ -296,7 +320,17 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("dialog", { name: "Add SSH host" })
         .getByLabel("Close SSH settings")
         .click();
+      inventoryResponse = "error";
       await surface.getByRole("button", { name: "Add host" }).click();
+      await chooser
+        .getByText("Could not refresh registered machines.")
+        .waitFor();
+      await suggestion.waitFor();
+      inventoryResponse = "fresh";
+      await chooser.getByRole("button", { name: "Retry" }).click();
+      await chooser
+        .getByText("Could not refresh registered machines.")
+        .waitFor({ state: "hidden" });
       await suggestion.click();
       const dialog = page.getByRole("dialog"),
         target = dialog.getByRole("group", { name: "Destination" });
