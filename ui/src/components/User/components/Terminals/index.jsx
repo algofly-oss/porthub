@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
+  IconAlertCircle,
   IconArrowBarToRight,
   IconArrowUpRight,
   IconColumns2,
@@ -392,8 +393,9 @@ export default function Terminals({ owner }) {
   const errorNotice = error && (
     <div
       role="alert"
-      className="mb-3 flex max-w-2xl items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm"
+      className="mb-3 flex max-w-2xl items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300"
     >
+      <IconAlertCircle size={16} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1 break-words">{error}</span>
       {!ready && (
         <Button
@@ -643,7 +645,7 @@ export default function Terminals({ owner }) {
                   {filteredHosts.map((host) => (
                     <li
                       key={host.id}
-                      className="group flex min-h-[4.5rem] min-w-0 items-center rounded-xl border border-transparent bg-control pr-1.5 transition-colors hover:border-muted-foreground/30 hover:bg-accent"
+                      className="group flex min-h-[4.5rem] min-w-0 items-center rounded-xl border border-transparent bg-control pr-1.5 transition-colors hover:bg-accent"
                     >
                       <button
                         type="button"
