@@ -69,18 +69,18 @@ export default function ThemeSettings({ preferences, onClose }) {
             className="h-10 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base !shadow-none sm:text-sm"
           />
         </label>
-        <div className="grid max-h-[min(36dvh,18rem)] grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain">
+        <div className="grid max-h-[min(36dvh,17rem)] auto-rows-[44px] grid-cols-1 gap-1.5 overflow-y-auto overscroll-contain sm:auto-rows-[38px] sm:grid-cols-2">
           {matching.map(([id, theme]) => (
             <button
               type="button"
               key={id}
               aria-pressed={id === choice}
               onClick={() => setChoice(id)}
-              className="flex min-h-11 items-center gap-2 rounded-md bg-control px-3 text-left text-sm hover:bg-accent aria-pressed:bg-accent aria-pressed:font-semibold"
+              className="flex h-full min-w-0 items-center gap-2.5 rounded-md bg-control px-3 text-left text-sm hover:bg-accent aria-pressed:bg-accent aria-pressed:font-semibold"
             >
               <span
                 aria-hidden
-                className="rounded px-1.5 font-mono text-xs"
+                className="inline-flex h-6 w-7 shrink-0 items-center justify-center rounded font-mono text-xs"
                 style={{
                   background: theme.colors.background,
                   color: theme.colors.foreground,
@@ -88,7 +88,9 @@ export default function ThemeSettings({ preferences, onClose }) {
               >
                 Aa
               </span>
-              <span className="flex-1">{theme.name}</span>
+              <span className="min-w-0 flex-1 truncate" title={theme.name}>
+                {theme.name}
+              </span>
               {id === choice && (
                 <IconCheck size={14} className="shrink-0" aria-hidden />
               )}

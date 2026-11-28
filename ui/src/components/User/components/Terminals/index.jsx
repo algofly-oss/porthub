@@ -120,6 +120,46 @@ export default function Terminals({ owner }) {
   const [machineQuery, setMachineQuery] = useState("");
   const [hosts, setHosts] = useState([]),
     [machines, setMachines] = useState([]);
+  const recencyKey = owner && "porthub:ssh-recent:" + owner;
+  const [recent, setRecent] = useState({});
+  const recentRef = useRef({});
+  useEffect(() => {
+    try {
+      const saved = recencyKey && JSON.parse(localStorage.getItem(recencyKey));
+      recentRef.current =
+        saved && typeof saved === "object" && !Array.isArray(saved)
+          ? saved
+          : {};
+    } catch {
+      recentRef.current = {};
+    }
+    setRecent(recentRef.current);
+  }, [recencyKey]);
+  function touchHost(host) {
+    if (!host || !recencyKey) return;
+    const known = new Set([
+      ...hosts.map((h) =>
+        h.machineId ? "machine:" + h.machineId : "host:" + h.id,
+      ),
+      ...machines.map((m) => "machine:" + m.id),
+    ]);
+    const id = host.machineId ? "machine:" + host.machineId : "host:" + host.id;
+    const entries = Object.entries(recentRef.current)
+      .filter(([k, time]) => k !== id && known.has(k) && Number.isFinite(time))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 511);
+    const next = Object.fromEntries([[id, Date.now()], ...entries]);
+    try {
+      localStorage.setItem(recencyKey, JSON.stringify(next));
+    } catch {}
+    recentRef.current = next;
+    setRecent(next);
+  }
+  function activateTab(tab) {
+    const session = byId.get(tab.focus);
+    touchHost(hosts.find((h) => h.id === session?.hostId));
+    setLayout((old) => ({ ...old, active: tab.id }));
+  }
   const search = query.trim().toLowerCase();
   const matches = (values) =>
     values.some((value) =>
@@ -461,6 +501,7 @@ export default function Terminals({ owner }) {
                 .catch(() => {});
             return;
           }
+          if (!missingId) touchHost(target);
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
             data,
@@ -741,6 +782,10 @@ export default function Terminals({ owner }) {
       </IconButton>
     </div>
   );
+  const tabSurface = (active) =>
+    active
+      ? "border-border bg-control font-medium text-foreground shadow-sm"
+      : "border-transparent bg-surface text-muted-foreground hover:bg-accent hover:text-foreground";
   if (!ready && !error) return <Loading />;
   return (
     <section
@@ -778,7 +823,7 @@ export default function Terminals({ owner }) {
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="flex min-w-0 items-center gap-1 overflow-x-auto py-1"
+            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1"
           >
             <button
               role="tab"
@@ -790,13 +835,13 @@ export default function Terminals({ owner }) {
               onKeyDown={(e) => {
                 if (e.key === "ArrowRight" && layout.groups.length) {
                   e.preventDefault();
-                  setLayout((old) => ({ ...old, active: old.groups[0].id }));
+                  activateTab(layout.groups[0]);
                   tabstrip.current
                     ?.querySelectorAll('[role="tab"]')[1]
                     ?.focus();
                 }
               }}
-              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 sm:w-40 ${!group ? "bg-control font-medium text-foreground" : "bg-surface text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 sm:w-40 ${tabSurface(!group)}`}
             >
               <IconServer size={16} /> <span>My machines</span>
             </button>
@@ -804,7 +849,7 @@ export default function Terminals({ owner }) {
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`flex w-40 shrink-0 items-center rounded-xl sm:w-52 lg:w-56 ${g === group ? "bg-control" : "bg-surface hover:bg-accent"}`}
+                className={`flex h-11 w-44 min-w-[7.5rem] max-w-[11rem] basis-44 shrink items-center rounded-lg border sm:h-9 sm:min-w-[8.5rem] sm:w-56 sm:max-w-[15rem] sm:basis-56 lg:w-60 lg:basis-60 ${tabSurface(g === group)}`}
               >
                 <button
                   data-ssh-group={g.id}
@@ -898,7 +943,7 @@ export default function Terminals({ owner }) {
                         ),
                       );
                     else {
-                      setLayout((old) => ({ ...old, active: neighbor.id }));
+                      activateTab(neighbor);
                       tabstrip.current
                         ?.querySelectorAll('[role="tab"]')
                         [layout.groups.indexOf(neighbor) + 1]?.focus();
@@ -939,9 +984,9 @@ export default function Terminals({ owner }) {
                     setDrop(null);
                   }}
                   onClick={() => {
-                    if (!menu) setLayout((old) => ({ ...old, active: g.id }));
+                    if (!menu) activateTab(g);
                   }}
-                  className={`inline-flex h-11 min-w-0 flex-1 items-center rounded-lg px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                  className={`inline-flex h-full min-w-0 flex-1 items-center rounded-md pl-1 pr-3 text-sm ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
                   <span
                     {...touchDrag(g.id)}
@@ -954,7 +999,7 @@ export default function Terminals({ owner }) {
                     {groupTitle(g)}
                   </span>
                   <span
-                    className="relative ml-2 inline-flex shrink-0 text-muted-foreground"
+                    className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-muted-foreground"
                     aria-hidden
                   >
                     {g.ids.length > 1 ? (
@@ -965,7 +1010,7 @@ export default function Terminals({ owner }) {
                     {liveStreams[g.focus] && (
                       <span
                         data-stream-ready
-                        className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500"
+                        className="h-1.5 w-1.5 rounded-full bg-emerald-500"
                       />
                     )}
                   </span>
@@ -1017,6 +1062,7 @@ export default function Terminals({ owner }) {
         {!group && (
           <HostCatalog
             hosts={hosts}
+            recent={recent}
             setHosts={setHosts}
             machines={machineById}
             folderId={folderId}

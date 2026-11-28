@@ -44,6 +44,102 @@ function endpointValue(draft, options) {
   }
   return result;
 }
+const privateKeyLimit = 96 * 1024;
+
+function PrivateKeyInput({ value, onChange, required }) {
+  const input = useRef(null);
+  const sequence = useRef(0);
+  const update = useRef(onChange);
+  update.current = onChange;
+  const [filename, setFilename] = useState("");
+  const [error, setError] = useState("");
+  useEffect(
+    () => () => {
+      sequence.current++;
+    },
+    [],
+  );
+
+  async function importKey(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const attempt = ++sequence.current;
+    setError("");
+    if (file.size > privateKeyLimit) {
+      setError("Choose a private key file of 96 KiB or less.");
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (attempt !== sequence.current) return;
+      const match = /^-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----\r?$/m.exec(
+        text,
+      );
+      if (!match || !text.includes("-----END " + match[1] + "-----")) {
+        setError("Choose a PEM or OpenSSH private key file.");
+        return;
+      }
+      update.current(text);
+      setFilename(file.name);
+    } catch {
+      if (attempt === sequence.current)
+        setError("Could not read this key file.");
+    }
+  }
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-sm font-medium">
+        Private key
+        <textarea
+          rows={3}
+          aria-label="Private key"
+          required={required}
+          spellCheck={false}
+          className={field + " font-mono"}
+          value={value}
+          onChange={(e) => {
+            sequence.current++;
+            setFilename("");
+            setError("");
+            onChange(e.target.value);
+          }}
+        />
+      </label>
+      <input
+        ref={input}
+        type="file"
+        aria-label="Private key file"
+        className="hidden"
+        accept=".pem,.key,.openssh,text/plain,application/x-pem-file"
+        onChange={importKey}
+      />
+      <div className="flex min-w-0 items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => input.current?.click()}
+        >
+          Import private key
+        </Button>
+        {filename && (
+          <span
+            className="min-w-0 truncate text-xs text-muted-foreground"
+            role="status"
+          >
+            {filename}
+          </span>
+        )}
+      </div>
+      {error && (
+        <p className="text-xs text-red-600 dark:text-red-400" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
 function EndpointFields({ draft, setDraft, original, options }) {
   function update(key, value) {
     setDraft({ ...draft, [key]: value });
@@ -130,8 +226,8 @@ function EndpointFields({ draft, setDraft, original, options }) {
           }
         >
           <option value="password">Password</option>
-          <option value="key">Private key</option>
-          <option value="certificate">SSH certificate</option>
+          <option value="key">Private key (.pem / OpenSSH)</option>
+          <option value="certificate">SSH certificate + private key</option>
         </SearchDropdown>
       </div>
       {canRetain && (
@@ -153,17 +249,12 @@ function EndpointFields({ draft, setDraft, original, options }) {
         </label>
       ) : (
         <>
-          <label className="block text-sm font-medium">
-            Private key
-            <textarea
-              rows={3}
-              required={required}
-              spellCheck={false}
-              className={field + " font-mono"}
-              value={draft.privateKey}
-              onChange={(e) => update("privateKey", e.target.value)}
-            />
-          </label>
+          <PrivateKeyInput
+            key={draft.method}
+            required={required}
+            value={draft.privateKey}
+            onChange={(key) => update("privateKey", key)}
+          />
           <label className="block text-sm font-medium">
             Key passphrase (optional)
             <input

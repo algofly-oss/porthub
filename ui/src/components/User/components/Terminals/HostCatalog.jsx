@@ -156,6 +156,7 @@ function AgentStatus({ row }) {
 }
 export default function HostCatalog({
   hosts,
+  recent,
   setHosts,
   machines,
   machineGroups,
@@ -221,6 +222,18 @@ export default function HostCatalog({
       (folder.members
         ? folder.members.has(h.machineId)
         : h.groupId === folder.id),
+  );
+  const accessed = (host) =>
+    recent[host.machineId ? "machine:" + host.machineId : "host:" + host.id] ||
+    0;
+  shown.sort(
+    (a, b) =>
+      accessed(b) - accessed(a) ||
+      a.name.localeCompare(b.name, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      }) ||
+      a.id.localeCompare(b.id),
   );
   const visibleFolders = catalogFolders.filter((f) =>
     f.name.toLowerCase().includes(query.trim().toLowerCase()),

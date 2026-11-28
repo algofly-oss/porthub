@@ -515,6 +515,40 @@ const { launchBrowser } = require("./browser.cjs");
       });
       await hop.getByLabel("Address", { exact: true }).fill("bastion.example");
       await hop.getByLabel("Username", { exact: true }).fill("jump");
+      await hop.getByLabel("Authentication").click();
+      await page
+        .getByRole("option", {
+          name: "Private key (.pem / OpenSSH)",
+          exact: true,
+        })
+        .click();
+      const keyFile = hop.getByLabel("Private key file");
+      const testKey =
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nZmFrZQ==\n-----END OPENSSH PRIVATE KEY-----\n";
+      await keyFile.setInputFiles({
+        name: "example.pem",
+        mimeType: "text/plain",
+        buffer: Buffer.from(testKey),
+      });
+      await hop.getByText("example.pem").waitFor();
+      assert.equal(
+        await hop.getByLabel("Private key", { exact: true }).inputValue(),
+        testKey,
+      );
+      await keyFile.setInputFiles({
+        name: "bad.pem",
+        mimeType: "text/plain",
+        buffer: Buffer.from("invalid"),
+      });
+      await hop
+        .getByText("Choose a PEM or OpenSSH private key file.")
+        .waitFor();
+      assert.equal(
+        await hop.getByLabel("Private key", { exact: true }).inputValue(),
+        testKey,
+      );
+      await hop.getByLabel("Authentication").click();
+      await page.getByRole("option", { name: "Password", exact: true }).click();
       await hop.getByLabel("Password", { exact: true }).fill("hop-test");
       const probe = dialog.getByRole("button", { name: "Test connection" });
       await probe.click();
@@ -588,6 +622,15 @@ const { launchBrowser } = require("./browser.cjs");
       await capture("single-terminal");
       const streamCount = openedStreams;
       await show();
+      const firstHost = surface
+        .locator(
+          "button[aria-label^='Connect to '],button[aria-label^='Set up SSH for ']",
+        )
+        .first();
+      assert.equal(
+        await firstHost.getAttribute("aria-label"),
+        "Connect to Luna",
+      );
       await surface.getByLabel("Terminal settings").click();
       const themes = page.getByRole("dialog", { name: "Terminal settings" });
       const themeSearch = themes.getByRole("searchbox", {
@@ -603,6 +646,10 @@ const { launchBrowser } = require("./browser.cjs");
       await themeSearch.fill("ubu");
       await themes.getByRole("button", { name: /Ubuntu Native/ }).click();
       await themeSearch.fill("");
+      const themeButton = await themes
+        .getByRole("button", { name: /Ubuntu Native/ })
+        .boundingBox();
+      assert(themeButton.height >= (width < 640 ? 44 : 36));
       await capture("theme-settings");
       await themes.getByRole("button", { name: "Save theme" }).click();
       await themes.waitFor({ state: "hidden" });
@@ -1063,6 +1110,32 @@ const { launchBrowser } = require("./browser.cjs");
       assert.equal(await connectMiro.isEnabled(), true);
       await new Promise((r) => setTimeout(r, 1100));
       assert.equal(requests.length, totalRequests);
+      for (let i = 0; i < 8; i++) {
+        await connectMiro.click();
+        await surface
+          .getByRole("tab", { name: `Miro (${i + 3})`, exact: true })
+          .waitFor();
+        if (i === 3 && width === 1440) {
+          const strip = surface.getByRole("tablist");
+          const dimensions = await strip.evaluate((el) => ({
+            overflow: el.scrollWidth > el.clientWidth,
+            tab: el.querySelector("[data-tab-slot]").clientWidth,
+          }));
+          assert.equal(dimensions.overflow, false);
+          assert(dimensions.tab >= 134 && dimensions.tab < 224);
+        }
+        if (i < 7) await show();
+      }
+      const overflow = await surface.getByRole("tablist").evaluate((el) => ({
+        scroll: el.scrollWidth > el.clientWidth,
+        bar: getComputedStyle(el).scrollbarWidth,
+        height: el.offsetHeight - el.clientHeight,
+      }));
+      assert.deepEqual(overflow, { scroll: true, bar: "none", height: 0 });
+      assert(
+        await surface.getByRole("button", { name: "New terminal" }).isVisible(),
+      );
+      await capture("ten-tabs");
       assert.deepEqual(errors, []);
       await context.close();
       console.log(
