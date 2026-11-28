@@ -16,9 +16,12 @@ export function restoreLayout(saved, sessions) {
     groups.push({ id, ids: [id], focus: id, split: false });
   return {
     groups,
-    active: groups.some((g) => g.id === saved?.active)
-      ? saved.active
-      : groups[0]?.id,
+    active:
+      saved?.active === "catalog" || groups.some((g) => g.id === saved?.active)
+        ? saved.active
+        : saved?.active && groups.length
+          ? groups[0].id
+          : "catalog",
   };
 }
 export function moveGroup(layout, source, target, position) {

@@ -58,6 +58,7 @@ const {launchBrowser} = require('./browser.cjs');
     await page.route('**/socket.io/**', route => route.abort());
     await page.goto(base+'/home?view=terminals');
     await page.getByRole('button',{name:'Add host',exact:true}).click();
+    await page.getByRole('button',{name:'Use a custom address',exact:true}).click();
     const dialog=page.getByRole('dialog');
     await dialog.getByLabel('Host name',{exact:true}).fill('SSH fixture');
     const destination=dialog.getByRole('group',{name:'Destination',exact:true});

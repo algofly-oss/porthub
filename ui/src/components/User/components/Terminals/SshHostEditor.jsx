@@ -207,7 +207,7 @@ export default function SshHostEditor({
   const options = machines.flatMap((machine) =>
     ["private", "public"].flatMap((route) =>
       [...new Set(machine[route + "Addresses"] || [])].map((address) => ({
-        value: `${machine.name} · ${route} · ${address}`,
+        value: `${machine.name?.trim() || machine.id} · ${route} · ${address}`,
         address,
         machineId: route === "private" ? machine.id : null,
       })),

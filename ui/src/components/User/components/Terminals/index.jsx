@@ -4,9 +4,11 @@ import {
   IconArrowBarToRight,
   IconColumns2,
   IconFocus2,
+  IconGripVertical,
   IconPlus,
   IconPencil,
   IconSearch,
+  IconServer,
   IconSettings,
   IconTerminal2,
   IconX,
@@ -20,7 +22,7 @@ import SessionPane from "./SessionPane";
 import { restoreLayout, moveGroup, detach } from "./layout.mjs";
 
 const base = "/api/ssh-sessions";
-const empty = { groups: [], active: null };
+const empty = { groups: [], active: "catalog" };
 function newRequestId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -36,6 +38,22 @@ function newRequestId() {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
+}
+function HostSearch({ name, value, onChange, autoFocus = false }) {
+  return (
+    <label className="search-field flex max-w-md items-center gap-2 rounded-lg border border-transparent bg-control px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-primary">
+      <IconSearch size={16} />
+      <input
+        type="search"
+        aria-label={name}
+        placeholder={name}
+        autoFocus={autoFocus}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 min-w-0 flex-1 !appearance-none !rounded-none !border-0 !bg-transparent !p-0 text-base text-foreground !shadow-none !outline-none !ring-0 md:text-sm"
+      />
+    </label>
+  );
 }
 function IconButton({ label, children, ...props }) {
   return (
@@ -53,17 +71,69 @@ function IconButton({ label, children, ...props }) {
 }
 export default function Terminals({ owner }) {
   const key = owner && "porthub:ssh-layout:" + owner;
-  const [query, setQuery] = useState(""),
-    [sidebar, setSidebar] = useState(false);
+  const [query, setQuery] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [machineQuery, setMachineQuery] = useState("");
   const [hosts, setHosts] = useState([]),
     [machines, setMachines] = useState([]);
-  const filteredHosts = hosts.filter((h) =>
-    [h.name, h.host, h.username].some((v) =>
+  const search = query.trim().toLowerCase();
+  const matches = (values) =>
+    values.some((value) =>
+      String(value ?? "")
+        .toLowerCase()
+        .includes(search),
+    );
+  const machineById = new Map(machines.map((machine) => [machine.id, machine]));
+  function machineFields(machine) {
+    return machine
+      ? [
+          machine.name,
+          ...(machine.privateAddresses || []),
+          ...(machine.publicAddresses || []),
+        ]
+      : [];
+  }
+  const filteredHosts = hosts.filter((host) =>
+    matches([
+      host.name,
+      host.host,
+      host.username,
+      host.port,
+      ...machineFields(machineById.get(host.machineId)),
+    ]),
+  );
+  const filteredMachines = machines.filter((machine) =>
+    machineFields(machine).some((v) =>
       String(v || "")
         .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+        .includes(machineQuery.trim().toLowerCase()),
     ),
   );
+  function openChooser() {
+    setMachineQuery("");
+    setChoosing(true);
+  }
+  function chooseHost(profile) {
+    setChoosing(false);
+    setSettings(profile);
+  }
+  function suggestedHost(machine) {
+    const privateAddresses = machine.privateAddresses || [];
+    const host =
+      privateAddresses.find(
+        (address) => /[a-z]/i.test(address) && !address.includes(":"),
+      ) || privateAddresses[0];
+    return {
+      name:
+        machine.name?.trim() ||
+        host ||
+        machine.publicAddresses?.[0] ||
+        machine.id,
+      host: host || machine.publicAddresses?.[0] || "",
+      machineId: host ? machine.id : null,
+      port: 22,
+    };
+  }
   const [sessions, setSessions] = useState([]),
     [layout, setLayout] = useState(empty),
     [ready, setReady] = useState(false),
@@ -198,7 +268,6 @@ export default function Terminals({ owner }) {
             ],
         active: old.groups.find((g) => g.ids.includes(data.id))?.id || data.id,
       }));
-      setSidebar(false);
     } catch (err) {
       const detail = err.response?.data?.detail;
       if (err.response) pendingRequests.current.delete(target.id);
@@ -242,10 +311,59 @@ export default function Terminals({ owner }) {
       );
     });
   }
-  function dropType(event) {
-    const r = event.currentTarget.getBoundingClientRect(),
-      x = (event.clientX - r.x) / r.width;
+  function dropType(target, clientX) {
+    const r = target.getBoundingClientRect(),
+      x = (clientX - r.x) / r.width;
     return x < 0.25 ? "before" : x > 0.75 ? "after" : "merge";
+  }
+  function touchDrag(id, pane = false) {
+    function hit(event) {
+      const element = document.elementFromPoint(event.clientX, event.clientY);
+      if (pane)
+        return element?.closest("[data-ssh-detach]")
+          ? { type: "detach" }
+          : null;
+      const tab = element?.closest("[data-ssh-group]");
+      return tab && tab.dataset.sshGroup !== id
+        ? { id: tab.dataset.sshGroup, type: dropType(tab, event.clientX) }
+        : null;
+    }
+    return {
+      onPointerDown(event) {
+        if (event.pointerType === "touch") {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          event.stopPropagation();
+        }
+      },
+      onPointerMove(event) {
+        if (
+          event.pointerType === "touch" &&
+          event.currentTarget.hasPointerCapture(event.pointerId)
+        )
+          setDrop(hit(event));
+      },
+      onPointerUp(event) {
+        if (
+          event.pointerType !== "touch" ||
+          !event.currentTarget.hasPointerCapture(event.pointerId)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = hit(event);
+        if (target)
+          setLayout((old) =>
+            pane ? detach(old, id) : moveGroup(old, id, target.id, target.type),
+          );
+        setDrop(null);
+      },
+      onPointerCancel() {
+        setDrop(null);
+      },
+      onClick(event) {
+        event.stopPropagation();
+      },
+    };
   }
   function changeWidths(first, second, a, b, diff) {
     const delta = Math.max(0.25 - a, Math.min(b - 0.25, diff));
@@ -274,89 +392,35 @@ export default function Terminals({ owner }) {
       aria-label="Terminals"
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
-      {sidebar && (
-        <button
-          className="absolute inset-0 z-10 bg-black/40 md:hidden"
-          aria-label="Close host list"
-          onClick={() => setSidebar(false)}
-        />
-      )}
-      <aside
-        className={`${sidebar ? "flex" : "hidden"} absolute inset-y-0 left-0 z-20 w-64 shrink-0 flex-col gap-3 border-r border-border bg-background p-3 md:static md:flex md:w-52 lg:w-60`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-semibold">Terminals</h1>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!ready}
-            onClick={() => setSettings({})}
-          >
-            <IconPlus size={15} /> Add host
-          </Button>
-        </div>
-        <label className="flex items-center gap-2 rounded-lg bg-control px-2.5 text-muted-foreground">
-          <IconSearch size={15} />
-          <input
-            type="search"
-            aria-label="Search hosts"
-            placeholder="Search hosts"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground"
-          />
-        </label>
-        <ul className="min-h-0 flex-1 overflow-y-auto">
-          {filteredHosts.map((host) => (
-            <li key={host.id} className="flex items-center">
-              <button
-                type="button"
-                aria-label={`Connect to ${host.name}`}
-                disabled={connecting || !ready}
-                onClick={() => connect(host)}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2 text-left hover:bg-accent"
-              >
-                <IconTerminal2 size={15} />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">
-                    {host.name}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {host.username}@{host.host}
-                  </span>
-                </span>
-              </button>
-              <IconButton
-                label={`Edit ${host.name}`}
-                onClick={() => setSettings(host)}
-              >
-                <IconSettings size={15} />
-              </IconButton>
-            </li>
-          ))}
-        </ul>
-        {!!query && !filteredHosts.length && (
-          <p className="text-xs text-muted-foreground">No matching hosts.</p>
-        )}
-      </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex min-h-11 items-center gap-1 border-b border-border px-2">
-          <IconButton
-            label="Show hosts"
-            className="md:hidden"
-            onClick={() => setSidebar(true)}
-          >
-            <IconPlus size={18} />
-          </IconButton>
           <div
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
             className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
           >
+            <button
+              role="tab"
+              aria-selected={!group}
+              onClick={() =>
+                setLayout((old) => ({ ...old, active: "catalog" }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight" && layout.groups.length) {
+                  e.preventDefault();
+                  setLayout((old) => ({ ...old, active: old.groups[0].id }));
+                  e.currentTarget.nextElementSibling?.focus();
+                }
+              }}
+              className={`sticky left-0 z-10 shrink-0 border-b-2 bg-background px-3 py-2 text-sm ${!group ? "border-primary font-medium" : "border-transparent text-muted-foreground"}`}
+            >
+              My machines
+            </button>
             {layout.groups.map((g) => (
               <button
                 key={g.id}
+                data-ssh-group={g.id}
                 role="tab"
                 aria-selected={g === group}
                 draggable
@@ -371,7 +435,14 @@ export default function Terminals({ owner }) {
                   if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
                   const delta = e.key === "ArrowLeft" ? -1 : 1,
                     neighbor = layout.groups[layout.groups.indexOf(g) + delta];
-                  if (!neighbor) return;
+                  if (!neighbor) {
+                    if (delta === -1 && !e.altKey) {
+                      e.preventDefault();
+                      setLayout((old) => ({ ...old, active: "catalog" }));
+                      e.currentTarget.parentElement.firstElementChild?.focus();
+                    }
+                    return;
+                  }
                   e.preventDefault();
                   if (e.altKey)
                     setLayout((old) =>
@@ -385,7 +456,7 @@ export default function Terminals({ owner }) {
                   else {
                     setLayout((old) => ({ ...old, active: neighbor.id }));
                     e.currentTarget.parentElement.children[
-                      layout.groups.indexOf(neighbor)
+                      layout.groups.indexOf(neighbor) + 1
                     ]?.focus();
                   }
                 }}
@@ -400,7 +471,10 @@ export default function Terminals({ owner }) {
                     e.dataTransfer.types.includes("application/x-porthub-tab")
                   ) {
                     e.preventDefault();
-                    setDrop({ id: g.id, type: dropType(e) });
+                    setDrop({
+                      id: g.id,
+                      type: dropType(e.currentTarget, e.clientX),
+                    });
                   }
                 }}
                 onDrop={(e) => {
@@ -408,17 +482,61 @@ export default function Terminals({ owner }) {
                   const source = e.dataTransfer.getData(
                     "application/x-porthub-tab",
                   );
-                  const position = dropType(e);
+                  const position = dropType(e.currentTarget, e.clientX);
                   setLayout((old) => moveGroup(old, source, g.id, position));
                   setDrop(null);
                 }}
                 onClick={() => setLayout((old) => ({ ...old, active: g.id }))}
                 className={`max-w-56 shrink-0 truncate rounded-t-md border-b-2 px-3 py-2 text-sm ${g === group ? "border-primary bg-control font-medium" : "border-transparent text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
               >
+                <span
+                  {...touchDrag(g.id)}
+                  aria-hidden="true"
+                  className="-my-2 -ml-2 mr-1 inline-flex h-8 w-8 touch-none items-center justify-center align-middle md:hidden"
+                >
+                  <IconGripVertical size={17} />
+                </span>
                 {groupTitle(g)}
               </button>
             ))}
           </div>
+          {group?.ids.length > 1 && (
+            <button
+              type="button"
+              data-ssh-detach
+              aria-label="New tab from pane"
+              title="Drop a pane here to open it in its own tab"
+              onClick={() => setLayout((old) => detach(old, group.focus))}
+              onDragOver={(e) => {
+                if (
+                  e.dataTransfer.types.includes("application/x-porthub-pane")
+                ) {
+                  e.preventDefault();
+                  setDrop({ type: "detach" });
+                }
+              }}
+              onDragLeave={() => setDrop(null)}
+              onDrop={(e) => {
+                const id = e.dataTransfer.getData("application/x-porthub-pane");
+                if (id) {
+                  e.preventDefault();
+                  setLayout((old) => detach(old, id));
+                }
+                setDrop(null);
+              }}
+              className={`shrink-0 rounded-md border border-dashed p-2 text-muted-foreground ${drop?.type === "detach" ? "border-primary bg-accent" : "border-border"}`}
+            >
+              <IconArrowBarToRight size={17} />
+            </button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!ready}
+            onClick={openChooser}
+          >
+            <IconPlus size={15} /> Add host
+          </Button>
           {group && (
             <IconButton
               label={group.ids.length > 1 ? "Rename workspace" : "Rename tab"}
@@ -442,17 +560,69 @@ export default function Terminals({ owner }) {
           </div>
         )}
         {!group ? (
-          <div className="m-auto space-y-2 px-4 text-center">
-            <IconTerminal2
-              size={30}
-              className="mx-auto text-muted-foreground"
-            />
-            <h2 className="font-semibold">
-              {ready ? "Open a terminal" : "Loading sessions…"}
-            </h2>
-            {ready && (
-              <p className="text-sm text-muted-foreground">
-                Choose a saved host to connect over SSH.
+          <div
+            role="tabpanel"
+            aria-label="My machines"
+            className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+          >
+            <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-xl font-semibold">Saved hosts</h1>
+              {!!hosts.length && (
+                <HostSearch
+                  name="Search hosts"
+                  value={query}
+                  onChange={setQuery}
+                />
+              )}
+            </header>
+            {filteredHosts.length ? (
+              <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {filteredHosts.map((host) => (
+                  <li
+                    key={host.id}
+                    className="flex min-w-0 items-center gap-1 rounded-lg border border-border bg-surface p-2"
+                  >
+                    <button
+                      type="button"
+                      aria-label={`Connect to ${host.name}`}
+                      disabled={!ready || connecting}
+                      onClick={() => connect(host)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded px-2 py-2 text-left hover:bg-accent"
+                    >
+                      <IconTerminal2
+                        size={19}
+                        className="shrink-0 text-muted-foreground"
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold">
+                          {host.name}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {host.username}@{host.host}
+                        </span>
+                      </span>
+                    </button>
+                    <IconButton
+                      label={`Edit ${host.name}`}
+                      onClick={() => setSettings(host)}
+                    >
+                      <IconSettings size={16} />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p
+                role="status"
+                className="rounded-lg border border-dashed border-border p-5 text-sm text-muted-foreground"
+              >
+                {!ready
+                  ? error
+                    ? "Host list unavailable."
+                    : "Loading hosts…"
+                  : query
+                    ? "No matching saved hosts."
+                    : "No saved hosts yet. Use Add host to set up an SSH connection."}
               </p>
             )}
           </div>
@@ -571,7 +741,27 @@ export default function Terminals({ owner }) {
                       style={{ flex: `${group.weights?.[id] || 1} 1 0%` }}
                     >
                       <div className="flex h-9 items-center gap-1 bg-zinc-900 px-2 text-xs text-zinc-200">
-                        <IconTerminal2 size={14} />
+                        {group.ids.length > 1 ? (
+                          <span
+                            draggable
+                            aria-label={`Drag ${title(id)} pane`}
+                            title="Drag this pane to a new tab"
+                            {...touchDrag(id, true)}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(
+                                "application/x-porthub-pane",
+                                id,
+                              );
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => setDrop(null)}
+                            className="flex h-8 w-8 shrink-0 cursor-grab touch-none items-center justify-center"
+                          >
+                            <IconGripVertical size={16} />
+                          </span>
+                        ) : (
+                          <IconTerminal2 size={14} />
+                        )}
                         <span className="min-w-0 flex-1 truncate">
                           {title(id)}
                         </span>
@@ -598,6 +788,64 @@ export default function Terminals({ owner }) {
           </>
         )}
       </div>
+      {choosing && (
+        <Dialog
+          opened
+          title="Add host"
+          onClose={() => setChoosing(false)}
+          closeButtonProps={{ "aria-label": "Close host picker" }}
+        >
+          <HostSearch
+            name="Search registered machines"
+            value={machineQuery}
+            onChange={setMachineQuery}
+            autoFocus
+          />
+          <h2 className="mb-1 mt-4 text-xs font-medium text-muted-foreground">
+            Registered machines
+          </h2>
+          <ul className="max-h-64 overflow-y-auto">
+            {filteredMachines.map((machine) => {
+              const profile = suggestedHost(machine);
+              return (
+                <li key={machine.id}>
+                  <button
+                    type="button"
+                    aria-label={`Set up SSH for ${profile.name}`}
+                    onClick={() => chooseHost(profile)}
+                    className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:outline-primary"
+                  >
+                    <IconServer
+                      size={16}
+                      className="shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">
+                        {profile.name}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {profile.host || "Configure address"}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!filteredMachines.length && (
+            <p role="status" className="py-2 text-sm text-muted-foreground">
+              {machineQuery
+                ? "No matching registered machines."
+                : "No registered machines."}
+            </p>
+          )}
+          <div className="mt-3 border-t border-border pt-3">
+            <Button variant="outline" size="sm" onClick={() => chooseHost({})}>
+              <IconPlus size={15} /> Use a custom address
+            </Button>
+          </div>
+        </Dialog>
+      )}
       {settings && (
         <Dialog
           opened

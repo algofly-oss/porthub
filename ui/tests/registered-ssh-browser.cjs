@@ -10,6 +10,7 @@ const { launchBrowser } = require("./browser.cjs");
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         serviceWorkers: "block",
+        hasTouch: width === 402,
       });
       await context.addInitScript(() => {
         delete Object.getPrototypeOf(navigator).serviceWorker;
@@ -149,14 +150,76 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Terminals",
         exact: true,
       });
+      const catalog = surface.getByRole("tab", {
+        name: "My machines",
+        exact: true,
+      });
       async function show() {
-        if (width === 402) await surface.getByLabel("Show hosts").click();
+        await catalog.click();
       }
-      await show();
+      assert.equal(await catalog.getAttribute("aria-selected"), "true");
+      assert.equal(await surface.locator("aside").count(), 0);
+      const search = surface.getByRole("searchbox", { name: "Search hosts" });
+      await search.fill("miro.example");
+      await surface
+        .getByRole("button", { name: "Connect to Miro", exact: true })
+        .waitFor();
+      await search.fill("");
+      await surface
+        .getByRole("button", { name: "Add host", exact: true })
+        .click();
+      const chooser = page.getByRole("dialog", {
+        name: "Add host",
+        exact: true,
+      });
+      const machineSearch = chooser.getByRole("searchbox", {
+        name: "Search registered machines",
+      });
+      const suggestion = chooser.getByRole("button", {
+        name: "Set up SSH for Luna",
+        exact: true,
+      });
+      await suggestion.waitFor();
+      assert.equal(
+        await machineSearch.evaluate(
+          (el) => getComputedStyle(el).borderTopWidth,
+        ),
+        "0px",
+      );
+      for (const term of ["LuNa", "10.203.0.5", "203.0.113.5"]) {
+        await machineSearch.fill(term);
+        await suggestion.waitFor();
+      }
+      await machineSearch.fill("unmatched");
+      await chooser.getByText("No matching registered machines.").waitFor();
+      await chooser
+        .getByRole("button", { name: "Use a custom address" })
+        .click();
+      await page
+        .getByRole("dialog", { name: "Add SSH host" })
+        .getByLabel("Close SSH settings")
+        .click();
       await surface.getByRole("button", { name: "Add host" }).click();
+      await suggestion.click();
       const dialog = page.getByRole("dialog"),
         target = dialog.getByRole("group", { name: "Destination" });
-      await dialog.getByLabel("Host name", { exact: true }).fill("Luna");
+      assert.equal(
+        await dialog.getByLabel("Host name", { exact: true }).inputValue(),
+        "Luna",
+      );
+      assert.equal(
+        await target.getByLabel("Address", { exact: true }).inputValue(),
+        "Luna · private · luna.phub",
+      );
+      assert.equal(
+        await target.getByLabel("Port", { exact: true }).inputValue(),
+        "22",
+      );
+      assert.equal(
+        await target.getByLabel("Username", { exact: true }).inputValue(),
+        "",
+      );
+      await target.getByLabel("Address", { exact: true }).click();
       await target.getByLabel("Address", { exact: true }).fill("Luna");
       await page
         .getByRole("option", {
@@ -181,6 +244,12 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Add host", exact: true })
         .click();
       await dialog.waitFor({ state: "hidden" });
+      assert.equal(await suggestion.count(), 0);
+      await search.fill("203.0.113.5");
+      await surface
+        .getByRole("button", { name: "Connect to Luna", exact: true })
+        .waitFor();
+      await search.fill("");
       assert.equal(saved.host, "luna.phub");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");
@@ -224,8 +293,19 @@ const { launchBrowser } = require("./browser.cjs");
         await renamedTab.focus();
         await page.keyboard.press("Alt+ArrowLeft");
         assert.equal(
-          await surface.getByRole("tab").first().textContent(),
+          await surface.getByRole("tab").nth(1).textContent(),
           "Build watch",
+        );
+        await renamedTab.dragTo(catalog);
+        assert.equal(await catalog.getAttribute("draggable"), null);
+        assert.equal(await surface.getByRole("tab").count(), 3);
+        const bounds = await tab1.boundingBox();
+        await renamedTab.dragTo(tab1, {
+          targetPosition: { x: bounds.width - 3, y: bounds.height / 2 },
+        });
+        assert.equal(
+          await surface.getByRole("tab").nth(1).textContent(),
+          "Luna",
         );
         await renamedTab.dragTo(tab1);
       } else {
@@ -263,9 +343,33 @@ const { launchBrowser } = require("./browser.cjs");
         .waitFor();
       assert.equal(seq, 2);
       await surface.getByRole("button", { name: "Split view" }).click();
-      await surface
-        .getByRole("button", { name: "Move Miro to separate tab" })
-        .click();
+      if (width === 1440)
+        await surface
+          .getByLabel("Drag Miro pane")
+          .dragTo(surface.getByRole("button", { name: "New tab from pane" }));
+      else {
+        await surface
+          .getByRole("button", { name: "Move Miro to separate tab" })
+          .waitFor();
+        const handle = await surface.getByLabel("Drag Miro pane").boundingBox();
+        const zone = surface.getByRole("button", { name: "New tab from pane" });
+        await zone.scrollIntoViewIfNeeded();
+        const target = await zone.boundingBox();
+        const touch = await context.newCDPSession(page);
+        for (const [type, box] of [
+          ["touchStart", handle],
+          ["touchMove", target],
+          ["touchEnd", null],
+        ]) {
+          await touch.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: box
+              ? [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }]
+              : [],
+          });
+        }
+        await touch.detach();
+      }
       await renamedTab.waitFor();
       await surface.getByRole("button", { name: "Close Miro session" }).click();
       await page
@@ -281,6 +385,13 @@ const { launchBrowser } = require("./browser.cjs");
         ),
       );
       await show();
+      await page.reload();
+      await surface
+        .getByRole("button", { name: "Connect to Luna", exact: true })
+        .waitFor();
+      assert.equal(await catalog.getAttribute("aria-selected"), "true");
+      assert.equal(seq, 2);
+      assert.equal(sessions.length, 1);
       await surface.getByLabel("Edit Luna").click();
       assert.equal(
         await target.getByLabel("Password", { exact: true }).inputValue(),
