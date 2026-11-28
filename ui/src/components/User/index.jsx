@@ -8,7 +8,11 @@ import HostedImages from "./components/HostedImages";
 import Boards from "./components/Boards";
 import Transfers from "./components/Transfers";
 import dynamic from "next/dynamic";
-const Terminals = dynamic(() => import("./components/Terminals"), { ssr: false });
+import TerminalWorkspaceLoading from "./components/Terminals/Loading";
+const Terminals = dynamic(() => import("./components/Terminals"), {
+  ssr: false,
+  loading: TerminalWorkspaceLoading,
+});
 const VKeyboard = dynamic(() => import("./components/VKeyboard"), { ssr: false });
 import Proxy from "./components/Proxy";
 import Settings from "./components/Settings";
