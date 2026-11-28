@@ -4,6 +4,7 @@ import {
   IconPlus,
   IconSearch,
   IconChevronRight,
+  IconChevronDown,
   IconDots,
   IconFolderPlus,
   IconFolderSymlink,
@@ -13,6 +14,7 @@ import {
   IconSettings,
   IconLoader2,
 } from "@tabler/icons-react";
+import { Menu } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import MachineOsIcon from "@/components/ui/machine-os-icon";
@@ -68,6 +70,8 @@ export default function HostCatalog({
   hosts,
   setHosts,
   machines,
+  machineGroups,
+  setupMachine,
   folders,
   setFolders,
   folderId,
@@ -91,16 +95,60 @@ export default function HostCatalog({
     [folderSearch, setFolderSearch] = useState(""),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
-  const folder = folders.find((f) => f.id === folderId);
-  const shown = filteredHosts.filter((h) =>
-    folder ? h.groupId === folder.id : query.trim() || !h.groupId,
+  const catalogFolders = [...machineGroups, ...folders];
+  const folder = catalogFolders.find((f) => f.id === folderId);
+  const configured = new Set(hosts.map((h) => h.machineId).filter(Boolean));
+  const unconfigured = [...machines.values()]
+    .filter((m) => !configured.has(m.id))
+    .map((machine) => ({
+      id: "registered:" + machine.id,
+      name:
+        machine.name ||
+        machine.privateAddresses?.[0] ||
+        machine.publicAddresses?.[0] ||
+        machine.id,
+      machineId: machine.id,
+      machine,
+      host:
+        machine.privateAddresses?.[0] ||
+        machine.publicAddresses?.[0] ||
+        "Set up SSH",
+    }));
+  const shown = [
+    ...filteredHosts,
+    ...unconfigured.filter((h) =>
+      [
+        h.name,
+        ...(h.machine.privateAddresses || []),
+        ...(h.machine.publicAddresses || []),
+      ].some((v) =>
+        String(v).toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    ),
+  ].filter(
+    (h) =>
+      !folder ||
+      (folder.members
+        ? folder.members.has(h.machineId)
+        : h.groupId === folder.id),
   );
-  const visibleFolders = folders.filter((f) =>
+  const visibleFolders = catalogFolders.filter((f) =>
     f.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const moveChoices = [{ id: null, name: "All hosts" }, ...folders].filter(
     (f) => f.name.toLowerCase().includes(folderSearch.trim().toLowerCase()),
   );
+  function countLabel(group) {
+    const count = group.members
+      ? [...group.members].filter((id) => machines.has(id)).length
+      : hosts.filter((h) => h.groupId === group.id).length;
+    return (
+      count +
+      " " +
+      (group.members ? "machine" : "host") +
+      (count === 1 ? "" : "s")
+    );
+  }
   async function run(fn) {
     if (busy) return;
     setBusy(true);
@@ -161,40 +209,55 @@ export default function HostCatalog({
         aria-label="My machines"
         className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground"
       >
-        <header className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 sm:px-5">
-          <Button
-            aria-label="Add host"
-            size="sm"
-            variant="ghost"
-            className="h-10 shrink-0 gap-1.5 px-2 text-sm font-medium sm:h-8"
-            disabled={!ready}
-            onClick={openChooser}
-          >
-            <IconPlus size={16} /> New host
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-10 shrink-0 gap-1.5 px-2 text-sm font-medium sm:h-8"
-            disabled={!ready}
-            onClick={() => editFolder({ id: null, name: "" })}
-          >
-            <IconFolderPlus size={16} />
-            New group
-          </Button>
-          {(hosts.length > 0 || folders.length > 0) && (
-            <label className="flex min-w-0 basis-full items-center sm:flex-1 sm:basis-auto gap-2 rounded-lg bg-control px-2 sm:max-w-xs">
-              <IconSearch size={15} />
-              <input
-                type="search"
-                aria-label="Search hosts"
-                placeholder="Find a host or group"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="h-9 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base !shadow-none sm:text-sm"
-              />
-            </label>
-          )}
+        <header className="space-y-2 px-3 pt-3 sm:px-5">
+          <label className="search-field w-full text-muted-foreground">
+            <IconSearch size={16} />
+            <input
+              type="search"
+              aria-label="Search hosts"
+              placeholder="Find a host or group"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="h-10 w-full min-w-0 !border-0 !bg-transparent !p-0 text-base text-foreground !shadow-none sm:text-sm"
+            />
+          </label>
+          <div className="inline-flex items-center rounded-md bg-surface">
+            <Button
+              aria-label="Add host"
+              size="sm"
+              variant="ghost"
+              className="h-10 gap-1.5 rounded-r-none px-2.5 sm:h-8"
+              disabled={!ready}
+              onClick={openChooser}
+            >
+              <IconPlus size={15} />
+              New host
+            </Button>
+            <Menu position="bottom-start" withinPortal>
+              <Menu.Target>
+                <Button
+                  aria-label="Host actions"
+                  disabled={!ready}
+                  size="sm"
+                  variant="ghost"
+                  className="h-10 rounded-l-none px-2 sm:h-8"
+                >
+                  <IconChevronDown size={14} />
+                </Button>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item icon={<IconPlus size={15} />} onClick={openChooser}>
+                  New SSH host
+                </Menu.Item>
+                <Menu.Item
+                  icon={<IconFolderPlus size={15} />}
+                  onClick={() => editFolder({ id: null, name: "" })}
+                >
+                  New group
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </div>
         </header>
         <div className="px-3 pb-6 pt-4 sm:px-5">
           {errorNotice}
@@ -232,7 +295,10 @@ export default function HostCatalog({
                         setDropFolder(null);
                     }}
                     onDragOver={(e) => {
-                      if (e.dataTransfer.types.includes(dragType)) {
+                      if (
+                        !f.members &&
+                        e.dataTransfer.types.includes(dragType)
+                      ) {
                         e.preventDefault();
                         setDropFolder(f.id);
                       }
@@ -240,7 +306,7 @@ export default function HostCatalog({
                     onDrop={(e) => {
                       setDropFolder(null);
                       const id = e.dataTransfer.getData(dragType);
-                      if (id) {
+                      if (id && !f.members) {
                         e.preventDefault();
                         run(() => move(id, f.id));
                       }
@@ -248,7 +314,7 @@ export default function HostCatalog({
                   >
                     <button
                       type="button"
-                      aria-label={`Open group ${f.name}`}
+                      aria-label={`Open ${f.members ? "machine group" : "group"} ${f.name}`}
                       onClick={() => {
                         setFolderId(f.id);
                         setQuery("");
@@ -263,18 +329,20 @@ export default function HostCatalog({
                           {f.name}
                         </strong>
                         <small className="text-xs text-muted-foreground">
-                          {hosts.filter((h) => h.groupId === f.id).length} hosts
+                          {countLabel(f)}
                         </small>
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      aria-label={`Edit group ${f.name}`}
-                      className={action}
-                      onClick={() => editFolder(f)}
-                    >
-                      <IconDots size={16} />
-                    </button>
+                    {!f.members && (
+                      <button
+                        type="button"
+                        aria-label={`Edit group ${f.name}`}
+                        className={action}
+                        onClick={() => editFolder(f)}
+                      >
+                        <IconDots size={16} />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -289,7 +357,7 @@ export default function HostCatalog({
                 <li
                   key={host.id}
                   className={tile}
-                  draggable
+                  draggable={!host.machine}
                   onDragStart={(e) => {
                     e.dataTransfer.setData(dragType, host.id);
                     e.dataTransfer.effectAllowed = "move";
@@ -297,10 +365,16 @@ export default function HostCatalog({
                 >
                   <button
                     type="button"
-                    aria-label={`Connect to ${host.name}`}
+                    aria-label={
+                      host.machine
+                        ? `Set up SSH for ${host.name}`
+                        : `Connect to ${host.name}`
+                    }
                     disabled={!ready || Boolean(connectingHost)}
                     aria-busy={connectingHost === host.id}
-                    onClick={() => connect(host)}
+                    onClick={() =>
+                      host.machine ? setupMachine(host.machine) : connect(host)
+                    }
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-3 py-3 text-left"
                   >
                     <HostBadge
@@ -316,7 +390,8 @@ export default function HostCatalog({
                           "Connecting…"
                         ) : (
                           <>
-                            {host.username}@{host.host}
+                            {host.username ? host.username + "@" : ""}
+                            {host.host}
                             {host.port && Number(host.port) !== 22
                               ? `:${host.port}`
                               : ""}
@@ -325,15 +400,17 @@ export default function HostCatalog({
                       </span>
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className={action}
-                    aria-label={`Edit ${host.name}`}
-                    onClick={() => edit(host)}
-                  >
-                    <IconSettings size={16} />
-                  </button>
-                  {folders.length > 0 && (
+                  {!host.machine && (
+                    <button
+                      type="button"
+                      className={action}
+                      aria-label={`Edit ${host.name}`}
+                      onClick={() => edit(host)}
+                    >
+                      <IconSettings size={16} />
+                    </button>
+                  )}
+                  {!host.machine && folders.length > 0 && (
                     <button
                       type="button"
                       className={action}
@@ -349,7 +426,12 @@ export default function HostCatalog({
                 </li>
               ))}
             </ul>
-          ) : ready && !error && !hosts.length && !folder && !folders.length ? (
+          ) : ready &&
+            !error &&
+            !hosts.length &&
+            !machines.size &&
+            !folder &&
+            !catalogFolders.length ? (
             <div className="mx-auto flex max-w-sm flex-col items-center px-3 py-10 text-center sm:py-16">
               <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
                 <IconTerminal2 size={24} stroke={1.6} />
@@ -376,7 +458,7 @@ export default function HostCatalog({
                   : "Loading hosts…"
                 : folder && !query
                   ? "No hosts in this group."
-                  : "No matching saved hosts."}
+                  : "No matching hosts."}
             </p>
           )}
         </div>

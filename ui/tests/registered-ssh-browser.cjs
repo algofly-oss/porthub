@@ -34,6 +34,12 @@ const { launchBrowser } = require("./browser.cjs");
       ];
       let inventoryResponse = "empty";
       let releaseInventory;
+      const standalone = {
+        id: "condor",
+        name: "Condor",
+        privateAddresses: ["condor.phub"],
+        publicAddresses: [],
+      };
       const folders = [];
       const hosts = [
         {
@@ -47,7 +53,9 @@ const { launchBrowser } = require("./browser.cjs");
         },
       ];
       let failFirstClose;
+      let slowSessions;
       let failFirstConnection;
+      const requests = [];
       let trusted = false,
         saved = null,
         seq = 0;
@@ -67,9 +75,12 @@ const { launchBrowser } = require("./browser.cjs");
         let body,
           status = 200;
         if (path === "/api/ssh-sessions") {
-          if (method === "GET") body = { sessions };
-          else {
+          if (method === "GET") {
+            if (slowSessions) await slowSessions;
+            body = { sessions };
+          } else {
             const data = req.postDataJSON();
+            requests.push(data.requestId);
             if (failFirstConnection) {
               await failFirstConnection;
               failFirstConnection = null;
@@ -123,6 +134,21 @@ const { launchBrowser } = require("./browser.cjs");
             1,
           );
           status = 204;
+        } else if (path === "/api/groups/list") {
+          body = {
+            data: hosts.length ? [{ _id: "site", name: "Datacenter" }] : [],
+          };
+        } else if (
+          path === "/api/inventory/machines" &&
+          url.searchParams.get("options") === "true"
+        ) {
+          body = {
+            data: [
+              { _id: "condor", group_ids: ["site"] },
+              { _id: "machine1", group_ids: ["site"] },
+            ],
+            pagination: { pages: 1 },
+          };
         } else if (path === "/api/ssh-hosts" && method === "GET") {
           if (inventoryResponse === "delay")
             await new Promise((resolve) => {
@@ -134,7 +160,12 @@ const { launchBrowser } = require("./browser.cjs");
           } else
             body = {
               hosts,
-              machines: inventoryResponse === "empty" ? [] : machines,
+              machines:
+                inventoryResponse === "empty"
+                  ? hosts.length
+                    ? [standalone]
+                    : []
+                  : [standalone, ...machines],
               groups: folders,
             };
         } else if (path.startsWith("/api/ssh-groups")) {
@@ -242,7 +273,55 @@ const { launchBrowser } = require("./browser.cjs");
       await surface.getByRole("button", { name: "Connect to Miro" }).hover();
       await capture("catalog-hover");
       const search = surface.getByRole("searchbox", { name: "Search hosts" });
-      await surface.getByRole("button", { name: "New group" }).click();
+      for (const focused of [false, true]) {
+        if (focused) await search.focus();
+        else await search.blur();
+        const paint = await search.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return {
+            borders: [
+              s.borderTopWidth,
+              s.borderRightWidth,
+              s.borderBottomWidth,
+              s.borderLeftWidth,
+            ],
+            outline: s.outlineStyle,
+            outlineColor: s.outlineColor,
+            outlineWidth: s.outlineWidth,
+            shadow: s.boxShadow,
+          };
+        });
+        assert.deepEqual(paint.borders, ["0px", "0px", "0px", "0px"]);
+        assert(
+          paint.outline === "none" ||
+            paint.outlineWidth === "0px" ||
+            paint.outlineColor === "rgba(0, 0, 0, 0)",
+          JSON.stringify(paint),
+        );
+        assert(
+          paint.shadow === "none" ||
+            !paint.shadow
+              .replaceAll("rgba(0, 0, 0, 0)", "")
+              .replaceAll("0px", "")
+              .replaceAll(",", "")
+              .trim(),
+        );
+      }
+      await surface
+        .getByRole("button", { name: "Open machine group Datacenter" })
+        .click();
+      await surface
+        .getByRole("button", { name: "Set up SSH for Condor" })
+        .click();
+      await page
+        .getByRole("dialog", { name: "Add SSH host" })
+        .getByLabel("Close SSH settings")
+        .click();
+      await surface
+        .getByRole("button", { name: "All hosts", exact: true })
+        .click();
+      await surface.getByRole("button", { name: "Host actions" }).click();
+      await page.getByRole("menuitem", { name: "New group" }).click();
       await page.getByLabel("Group name").fill("Lab");
       await page.getByRole("button", { name: "Save group" }).click();
       const lab = surface.getByRole("button", { name: "Open group Lab" });
@@ -261,9 +340,8 @@ const { launchBrowser } = require("./browser.cjs");
           .getByRole("button", { name: "Lab", exact: true })
           .click();
       }
-      await surface
-        .getByRole("button", { name: "Connect to Miro" })
-        .waitFor({ state: "hidden" });
+      await lab.getByText("1 host").waitFor();
+      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
       await lab.click();
       await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
       await capture("folder-breadcrumb");
@@ -299,13 +377,13 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Set up SSH for Luna",
         exact: true,
       });
-      await chooser.getByText("Refreshing registered machines…").waitFor();
       await page.waitForFunction(
         () =>
           document.activeElement?.getAttribute("aria-label") ===
           "Search registered machines",
       );
       await page.keyboard.type("Luna");
+      await chooser.getByText("Refreshing registered machines…").waitFor();
       assert.equal(await machineSearch.inputValue(), "Luna");
       assert.equal(
         await chooser.getByText("No matching registered machines.").count(),
@@ -424,15 +502,9 @@ const { launchBrowser } = require("./browser.cjs");
         0,
       );
       releaseConnection();
-      await surface
-        .getByRole("alert")
-        .getByText("SSH connection refused")
-        .waitFor();
-      assert.equal(await lunaConnect.isEnabled(), true);
-      assert.equal(await lunaConnect.getAttribute("aria-busy"), "false");
-      await surface
-        .getByRole("button", { name: "Connect to Luna", exact: true })
-        .click();
+      await surface.getByText(/Could not reach Luna. Retrying/).waitFor();
+      await page.getByRole("button", { name: "Trust and connect" }).waitFor();
+      assert.equal(requests[0], requests[1], "retry reuses the request ID");
       await page.getByRole("button", { name: "Trust and connect" }).click();
       await surface.getByRole("tab", { name: "Luna" }).waitFor();
       if (width === 1440) {
@@ -583,7 +655,10 @@ const { launchBrowser } = require("./browser.cjs");
       if (width === 1440) {
         await surface.getByRole("separator").focus();
         await page.keyboard.press("ArrowLeft");
-        await surface.getByRole("button", { name: "Focus view" }).click();
+        await surface
+          .getByRole("tab", { name: "Production logs", exact: true })
+          .click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Focus view" }).click();
         assert.equal(await surface.locator(".xterm").count(), 1);
       } else {
         const switcher = surface.getByLabel("Workspace panes");
@@ -595,25 +670,60 @@ const { launchBrowser } = require("./browser.cjs");
           .getByRole("button", { name: "Miro", exact: true })
           .click();
       }
+      let finishLoad;
+      slowSessions = new Promise((resolve) => {
+        finishLoad = resolve;
+      });
       await page.reload();
+      const skeleton = page.getByRole("region", { name: "Loading terminals" });
+      await skeleton.waitFor();
+      assert((await skeleton.boundingBox()).height > width * 0.2);
+      await capture("terminal-loading");
+      slowSessions = null;
+      finishLoad();
       await surface
         .getByRole("tab", { name: "Production logs", exact: true })
         .waitFor();
       assert.equal(seq, 2);
-      if (width === 1440)
-        await surface.getByRole("button", { name: "Split view" }).click();
-      if (width === 1440)
+      if (width === 1440) {
         await surface
-          .getByLabel("Drag Miro pane")
-          .dragTo(surface.getByRole("button", { name: "New tab from pane" }));
-      else {
+          .getByRole("tab", { name: "Production logs", exact: true })
+          .click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Split view" }).click();
+      }
+      const header = surface.locator("[data-ssh-header]");
+      const headerBox = await header.boundingBox();
+      assert.equal(
         await surface
-          .getByRole("button", { name: "Move Miro to separate tab" })
-          .waitFor();
+          .getByRole("button", { name: "New tab from pane" })
+          .count(),
+        0,
+      );
+      if (width === 1440) {
+        const handle = surface.getByLabel("Drag Miro pane");
+        const workspace = surface.getByRole("tab", {
+          name: "Production logs",
+          exact: true,
+        });
+        const slot = workspace.locator("..");
+        await handle.dragTo(slot, { targetPosition: { x: 2, y: 12 } });
+        assert.equal(
+          await surface.getByRole("tab").nth(1).textContent(),
+          "Build watch",
+        );
+        await renamedTab.dragTo(workspace);
+        await surface.getByRole("separator").waitFor();
+        await surface.getByLabel("Drag Miro pane").dragTo(header, {
+          targetPosition: { x: headerBox.width - 3, y: headerBox.height / 2 },
+        });
+      } else {
         const handle = await surface.getByLabel("Drag Miro pane").boundingBox();
-        const zone = surface.getByRole("button", { name: "New tab from pane" });
-        await zone.scrollIntoViewIfNeeded();
-        const target = await zone.boundingBox();
+        const target = {
+          x: headerBox.x + headerBox.width - 3,
+          y: headerBox.y + 2,
+          width: 1,
+          height: 1,
+        };
         const touch = await context.newCDPSession(page);
         for (const [type, box] of [
           ["touchStart", handle],
@@ -695,11 +805,9 @@ const { launchBrowser } = require("./browser.cjs");
       await streams
         .get(live)
         .close({ code: 1011, reason: "temporary network interruption" });
+      await surface.getByText(/Connection interrupted. Retrying in/).waitFor();
       await surface
-        .getByText("Connection interrupted. Reconnecting…")
-        .waitFor();
-      await surface
-        .getByText("Connection interrupted. Reconnecting…")
+        .getByText(/Connection interrupted. Retrying in/)
         .waitFor({ state: "hidden" });
       await show();
       await surface
@@ -758,6 +866,42 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("tab", { name: "Miro (1)", exact: true })
         .waitFor();
       await capture("duplicate-sessions");
+      const lost = sessions.pop(); // simulate broker restart while the selected tab is open
+      const replacement = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/ssh-sessions") &&
+          r.request().method() === "POST",
+      );
+      await streams
+        .get(lost.id)
+        .close({ code: 1011, reason: "broker restarted" });
+      await replacement;
+      await page.waitForFunction(() =>
+        document.querySelector(
+          '[role="tab"][aria-selected="true"] [data-stream-ready]',
+        ),
+      );
+      await surface
+        .getByRole("tab", { name: "Miro (2)", exact: true })
+        .waitFor();
+      assert.equal(sessions.length, 2);
+      assert(sessions.every((s) => s.id !== lost.id));
+      await show();
+      failFirstConnection = new Promise((resolve) => {
+        releaseConnection = resolve;
+      });
+      await connectMiro.click();
+      await surface
+        .getByRole("button", { name: "Cancel connection" })
+        .waitFor();
+      releaseConnection();
+      await surface.getByText(/Could not reach Miro. Retrying/).waitFor();
+      const totalRequests = requests.length;
+      await surface.getByRole("button", { name: "Cancel connection" }).click();
+      await connectMiro.waitFor();
+      assert.equal(await connectMiro.isEnabled(), true);
+      await new Promise((r) => setTimeout(r, 1100));
+      assert.equal(requests.length, totalRequests);
       assert.deepEqual(errors, []);
       await context.close();
       console.log(

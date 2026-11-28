@@ -15,6 +15,7 @@ export default function TabActions({
   onRename,
   onDuplicate,
   onSplit,
+  onNext,
   onClose,
 }) {
   const element = useRef(null);
@@ -31,7 +32,10 @@ export default function TabActions({
   }, [menu]);
   useEffect(() => {
     const outside = (event) => {
-      if (!element.current?.contains(event.target)) onDismiss();
+      if (!element.current?.contains(event.target)) {
+        menu.trigger?.focus({ preventScroll: true });
+        onDismiss();
+      }
     };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("resize", onDismiss);
@@ -39,7 +43,7 @@ export default function TabActions({
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("resize", onDismiss);
     };
-  }, [onDismiss]);
+  }, [onDismiss, menu.trigger]);
   const items = [
     [IconCopy, "Duplicate", onDuplicate, !canDuplicate],
     [IconPencil, "Rename", onRename],
@@ -50,6 +54,8 @@ export default function TabActions({
       group.split ? "Focus view" : "Split view",
       onSplit,
     ]);
+  if (group.ids.length > 1 && !group.split)
+    items.push([IconColumns2, "Next pane", onNext]);
   items.push([
     IconX,
     group.ids.length > 1 ? "Close focused session" : "Close",
@@ -92,6 +98,7 @@ export default function TabActions({
           disabled={disabled}
           className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
           onClick={() => {
+            menu.trigger?.focus({ preventScroll: true });
             onDismiss();
             action();
           }}

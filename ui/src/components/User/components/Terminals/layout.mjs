@@ -107,3 +107,52 @@ export function removeSession(layout, id) {
         : nextId || groups[Math.min(index, groups.length - 1)]?.id || "catalog",
   };
 }
+
+export function dropPane(layout, id, target) {
+  const source = layout.groups.find((g) => g.ids.includes(id));
+  if (
+    !source ||
+    source.ids.length < 2 ||
+    (target.id === source.id && target.type === "merge")
+  )
+    return layout;
+  const detached = detach(layout, id);
+  if (!target.id) {
+    const tab = detached.groups.find((g) => g.id === id);
+    return {
+      ...detached,
+      groups: [...detached.groups.filter((g) => g !== tab), tab],
+    };
+  }
+  const destination =
+    source.id === target.id
+      ? source.ids.find((member) => member !== id)
+      : target.id;
+  return moveGroup(detached, id, destination, target.type);
+}
+
+export function replaceSession(layout, oldId, newId) {
+  if (oldId === newId) return layout;
+  const replaceKey = (values) => {
+    if (!values || !(oldId in values)) return values;
+    const copy = { ...values, [newId]: values[oldId] };
+    delete copy[oldId];
+    return copy;
+  };
+  return {
+    ...layout,
+    active: layout.active === oldId ? newId : layout.active,
+    groups: layout.groups.map((g) =>
+      !g.ids.includes(oldId)
+        ? g
+        : {
+            ...g,
+            id: g.id === oldId ? newId : g.id,
+            focus: g.focus === oldId ? newId : g.focus,
+            ids: g.ids.map((id) => (id === oldId ? newId : id)),
+            weights: replaceKey(g.weights),
+            sessionTitles: replaceKey(g.sessionTitles),
+          },
+    ),
+  };
+}

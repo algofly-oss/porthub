@@ -4,7 +4,6 @@ import {
   IconAlertCircle,
   IconArrowBarToRight,
   IconColumns2,
-  IconFocus2,
   IconGripVertical,
   IconLoader2,
   IconPlus,
@@ -20,8 +19,17 @@ import { Button } from "@/components/ui/button";
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
 import TabActions from "./TabActions";
+import Loading from "./Loading";
+import { retryDelay, shouldRetryConnection } from "./retry.mjs";
 import HostCatalog from "./HostCatalog";
-import { restoreLayout, moveGroup, detach, removeSession } from "./layout.mjs";
+import {
+  restoreLayout,
+  moveGroup,
+  detach,
+  dropPane,
+  removeSession,
+  replaceSession,
+} from "./layout.mjs";
 
 const base = "/api/ssh-sessions";
 const empty = { groups: [], active: "catalog" };
@@ -74,6 +82,7 @@ function IconButton({ label, children, ...props }) {
 }
 export default function Terminals({ owner }) {
   const key = owner && "porthub:ssh-layout:" + owner;
+  const [machineGroups, setMachineGroups] = useState([]);
   const [folders, setFolders] = useState([]),
     [folderId, setFolderId] = useState(null);
   const [query, setQuery] = useState("");
@@ -178,8 +187,59 @@ export default function Terminals({ owner }) {
     [layout, setLayout] = useState(empty),
     [ready, setReady] = useState(false),
     [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const ctl = new AbortController();
+    async function getMemberships() {
+      const params = { options: true, agents_only: true, page_size: 100 };
+      const page = (n) =>
+        axios.get("/api/inventory/machines", {
+          signal: ctl.signal,
+          params: { ...params, page: n },
+        });
+      const [groups, first] = await Promise.all([
+        axios.get("/api/groups/list", { signal: ctl.signal }),
+        page(1),
+      ]);
+      const records = [...(first.data.data || [])];
+      for (let n = 2; n <= (first.data.pagination?.pages || 1); n++)
+        records.push(...(await page(n)).data.data);
+      const members = new Map();
+      for (const m of records)
+        for (const gid of m.group_ids || []) {
+          if (!members.has(gid)) members.set(gid, new Set());
+          members.get(gid).add(m._id);
+        }
+      if (!ctl.signal.aborted)
+        setMachineGroups(
+          (groups.data.data || []).map((g) => ({
+            ...g,
+            id: "machine-group:" + g._id,
+            members: members.get(g._id) || new Set(),
+          })),
+        );
+    }
+    getMemberships().catch(() => {
+      if (!ctl.signal.aborted) setMachineGroups([]);
+    });
+    return () => ctl.abort();
+  }, [owner, retry]);
   const [error, setError] = useState(""),
     [connectingHost, setConnectingHost] = useState(null);
+  const activeConnection = useRef(null),
+    mounted = useRef(true);
+  const [pendingLabel, setPendingLabel] = useState("");
+  const [missing, setMissing] = useState([]);
+  const onMissing = useCallback(
+    (id) => setMissing((old) => (old.includes(id) ? old : [...old, id])),
+    [],
+  );
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      activeConnection.current?.abort();
+    };
+  }, []);
   const [settings, setSettings] = useState(null),
     [challenge, setChallenge] = useState(null),
     [ending, setEnding] = useState(null);
@@ -201,7 +261,6 @@ export default function Terminals({ owner }) {
       (h) => h.id === sessions.find((s) => s.id === menuGroup.focus)?.hostId,
     );
   const [drop, setDrop] = useState(null),
-    pendingRequests = useRef(new Map()),
     tabstrip = useRef(null),
     draggedGroup = useRef(null),
     resize = useRef(null),
@@ -309,68 +368,154 @@ export default function Terminals({ owner }) {
   }
   async function connect(
     target,
-    requestId = pendingRequests.current.get(target.id) || newRequestId(),
+    requestId = newRequestId(),
     trust,
+    missingId = null,
   ) {
-    if (connectingHost || !ready) return;
+    if (activeConnection.current || !ready) return;
+    const controller = new AbortController();
+    controller.missingId = missingId;
+    activeConnection.current = controller;
     setError("");
     setConnectingHost(target.id);
-    pendingRequests.current.set(target.id, requestId);
     setChallenge(null);
+    setPendingLabel(missingId ? `Opening a new shell on ${target.name}…` : "");
+    const payload = {
+      hostId: target.id,
+      cols: 90,
+      rows: 24,
+      requestId,
+      ...(trust
+        ? {
+            trustedFingerprint: trust.fingerprint,
+            trustedHostId: trust.hostId,
+            trustedHopIndex: trust.hopIndex ?? null,
+          }
+        : {}),
+    };
     try {
-      const payload = {
-        hostId: target.id,
-        cols: 90,
-        rows: 24,
-        requestId,
-        ...(trust
-          ? {
-              trustedFingerprint: trust.fingerprint,
-              trustedHostId: trust.hostId,
-              trustedHopIndex: trust.hopIndex ?? null,
-            }
-          : {}),
-      };
-      const { data } = await axios.post(base, payload);
-      pendingRequests.current.delete(target.id);
-      setSessions((old) =>
-        old.some((s) => s.id === data.id) ? old : [...old, data],
-      );
-      setLayout((old) => ({
-        groups: old.groups.some((g) => g.ids.includes(data.id))
-          ? old.groups
-          : [
-              ...old.groups,
-              { id: data.id, ids: [data.id], focus: data.id, split: false },
-            ],
-        active: old.groups.find((g) => g.ids.includes(data.id))?.id || data.id,
-      }));
-    } catch (err) {
-      const detail = err.response?.data?.detail;
-      if (err.response) pendingRequests.current.delete(target.id);
-      if (detail?.code === "host_key_confirmation_required")
-        setChallenge({ ...detail, target, requestId });
-      else if (
-        typeof detail === "string" &&
-        /save ssh credentials/i.test(detail)
-      )
-        setSettings(target);
-      else
-        setError(
-          errorText(
-            err,
-            "Could not open the terminal. Check SSH credentials and machine connectivity.",
-          ),
-        );
+      for (let attempt = 0; !controller.signal.aborted; attempt++) {
+        try {
+          const { data } = await axios.post(base, payload);
+          if (controller.signal.aborted) {
+            if (mounted.current)
+              await axios
+                .delete(base + "/" + encodeURIComponent(data.id))
+                .catch(() => {});
+            return;
+          }
+          setSessions((old) => [
+            ...old.filter((s) => s.id !== missingId && s.id !== data.id),
+            data,
+          ]);
+          setLayout((old) =>
+            missingId
+              ? replaceSession(old, missingId, data.id)
+              : {
+                  groups: old.groups.some((g) => g.ids.includes(data.id))
+                    ? old.groups
+                    : [
+                        ...old.groups,
+                        {
+                          id: data.id,
+                          ids: [data.id],
+                          focus: data.id,
+                          split: false,
+                        },
+                      ],
+                  active:
+                    old.groups.find((g) => g.ids.includes(data.id))?.id ||
+                    data.id,
+                },
+          );
+          return;
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          const detail = err.response?.data?.detail;
+          if (detail?.code === "host_key_confirmation_required") {
+            setChallenge({ ...detail, target, requestId, missingId });
+            return;
+          }
+          if (
+            typeof detail === "string" &&
+            /save ssh credentials/i.test(detail)
+          ) {
+            if (missingId) sessionEnded(missingId);
+            setSettings(target);
+            return;
+          }
+          if (!shouldRetryConnection(err)) {
+            if (missingId) sessionEnded(missingId);
+            setError(errorText(err, "Could not open the terminal."));
+            return;
+          }
+          const delay = retryDelay(attempt);
+          setPendingLabel(
+            `Could not reach ${target.name}. Retrying in ${Math.max(1, Math.ceil(delay / 1000))}s…`,
+          );
+          await new Promise((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              controller.signal.removeEventListener("abort", finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, delay);
+            controller.signal.addEventListener("abort", finish, { once: true });
+          });
+          if (!controller.signal.aborted)
+            setPendingLabel(`Connecting to ${target.name}…`);
+        }
+      }
     } finally {
-      setConnectingHost(null);
+      if (activeConnection.current === controller) {
+        activeConnection.current = null;
+        if (mounted.current) {
+          setConnectingHost(null);
+          setPendingLabel("");
+        }
+      }
     }
+  }
+  useEffect(() => {
+    if (
+      !missing.length ||
+      activeConnection.current ||
+      connectingHost ||
+      challenge ||
+      !ready
+    )
+      return;
+    const id = missing[0],
+      session = byId.get(id);
+    setMissing((old) => old.filter((other) => other !== id));
+    const profile = hosts.find((h) => h.id === session?.hostId);
+    if (profile) connect(profile, newRequestId(), null, id);
+    else if (session) {
+      sessionEnded(id);
+      setError(
+        "The previous shell ended. Its SSH host profile is no longer available.",
+      );
+    }
+  }, [missing, connectingHost, challenge, ready, hosts]);
+  function cancelConnection() {
+    const active = activeConnection.current;
+    if (!active) return;
+    active.abort();
+    activeConnection.current = null;
+    setConnectingHost(null);
+    setPendingLabel("");
+    if (active.missingId) sessionEnded(active.missingId);
+  }
+  function cancelTrust() {
+    if (challenge?.missingId) sessionEnded(challenge.missingId);
+    setChallenge(null);
   }
   async function closeSession() {
     if (closing || !ending) return;
     const id = ending;
     setClosing(true);
     setCloseError("");
+    if (activeConnection.current?.missingId === id) cancelConnection();
     try {
       await axios.delete(base + "/" + encodeURIComponent(id));
     } catch (err) {
@@ -402,13 +547,25 @@ export default function Terminals({ owner }) {
       x = (clientX - r.x) / r.width;
     return x < 0.25 ? "before" : x > 0.75 ? "after" : "merge";
   }
+  function headerTarget(element, x) {
+    const header = element?.closest("[data-ssh-header]");
+    if (!header || element.closest("[data-catalog-tab]")) return null;
+    const tab = element.closest("[data-tab-slot]");
+    if (tab) return { id: tab.dataset.tabSlot, type: dropType(tab, x) };
+    if (element.closest("button")) return null;
+    const tabs = [...header.querySelectorAll("[data-tab-slot]")];
+    const afterGap = tabs.find((t) => {
+      const r = t.getBoundingClientRect();
+      return x <= r.left && r.left - x <= 6;
+    });
+    return afterGap
+      ? { id: afterGap.dataset.tabSlot, type: "before" }
+      : { type: "detach" };
+  }
   function touchDrag(id, pane = false) {
     function hit(event) {
       const element = document.elementFromPoint(event.clientX, event.clientY);
-      if (pane)
-        return element?.closest("[data-ssh-detach]")
-          ? { type: "detach" }
-          : null;
+      if (pane) return headerTarget(element, event.clientX);
       const section = element?.closest("[data-ssh-pane]");
       if (section && group && group.id !== id)
         return paneTarget(section, event.clientX);
@@ -443,7 +600,7 @@ export default function Terminals({ owner }) {
         if (target)
           setLayout((old) =>
             pane
-              ? detach(old, id)
+              ? dropPane(old, id, target)
               : moveGroup(
                   old,
                   id,
@@ -510,13 +667,39 @@ export default function Terminals({ owner }) {
       </IconButton>
     </div>
   );
+  if (!ready && !error) return <Loading />;
   return (
     <section
       aria-label="Terminals"
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4">
+        <div
+          data-ssh-header
+          className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("application/x-porthub-pane"))
+              return;
+            const target = headerTarget(e.target, e.clientX);
+            if (target) {
+              e.preventDefault();
+              setDrop(target);
+            }
+          }}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData("application/x-porthub-pane");
+            if (!id) return;
+            const target = headerTarget(e.target, e.clientX);
+            if (target) {
+              e.preventDefault();
+              setLayout((old) => dropPane(old, id, target));
+            }
+            setDrop(null);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setDrop(null);
+          }}
+        >
           <div
             ref={tabstrip}
             role="tablist"
@@ -525,6 +708,7 @@ export default function Terminals({ owner }) {
           >
             <button
               role="tab"
+              data-catalog-tab
               aria-selected={!group}
               onClick={() =>
                 setLayout((old) => ({ ...old, active: "catalog" }))
@@ -538,16 +722,14 @@ export default function Terminals({ owner }) {
                     ?.focus();
                 }
               }}
-              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 rounded-lg bg-background px-2 text-sm sm:h-9 ${!group ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-xl px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 sm:w-40 ${!group ? "bg-control font-medium text-foreground" : "bg-surface text-muted-foreground hover:bg-accent hover:text-foreground"}`}
             >
-              <IconServer size={16} />{" "}
-              <span className={group ? "sr-only sm:not-sr-only" : ""}>
-                My machines
-              </span>
+              <IconServer size={16} /> <span>My machines</span>
             </button>
             {layout.groups.map((g) => (
               <div
                 key={g.id}
+                data-tab-slot={g.id}
                 className={`flex w-40 shrink-0 items-center rounded-xl sm:w-52 lg:w-56 ${g === group ? "bg-control" : "bg-surface hover:bg-accent"}`}
               >
                 <button
@@ -676,6 +858,8 @@ export default function Terminals({ owner }) {
                     const source = e.dataTransfer.getData(
                       "application/x-porthub-tab",
                     );
+                    if (!source) return;
+                    e.stopPropagation();
                     const position = dropType(e.currentTarget, e.clientX);
                     setLayout((old) => moveGroup(old, source, g.id, position));
                     setDrop(null);
@@ -728,35 +912,6 @@ export default function Terminals({ owner }) {
               </div>
             ))}
           </div>
-          {group?.ids.length > 1 && (
-            <button
-              type="button"
-              data-ssh-detach
-              aria-label="New tab from pane"
-              title="Drop a pane here to open it in its own tab"
-              onClick={() => setLayout((old) => detach(old, group.focus))}
-              onDragOver={(e) => {
-                if (
-                  e.dataTransfer.types.includes("application/x-porthub-pane")
-                ) {
-                  e.preventDefault();
-                  setDrop({ type: "detach" });
-                }
-              }}
-              onDragLeave={() => setDrop(null)}
-              onDrop={(e) => {
-                const id = e.dataTransfer.getData("application/x-porthub-pane");
-                if (id) {
-                  e.preventDefault();
-                  setLayout((old) => detach(old, id));
-                }
-                setDrop(null);
-              }}
-              className={`shrink-0 rounded-md border border-dashed p-2 text-muted-foreground ${drop?.type === "detach" ? "border-primary bg-accent" : "border-border"}`}
-            >
-              <IconArrowBarToRight size={17} />
-            </button>
-          )}
           {group && (
             <Button
               size="sm"
@@ -769,34 +924,23 @@ export default function Terminals({ owner }) {
               <IconPlus size={18} />
             </Button>
           )}
-          {group?.ids.length > 1 && (
-            <div className="hidden sm:flex">
-              <IconButton
-                label={group.split ? "Focus view" : "Split view"}
-                onClick={() => patchGroup((g) => ({ ...g, split: !g.split }))}
-              >
-                {group.split ? (
-                  <IconFocus2 size={16} />
-                ) : (
-                  <IconColumns2 size={16} />
-                )}
-              </IconButton>
-              {!group.split && (
-                <IconButton
-                  label="Next session"
-                  onClick={() =>
-                    patchGroup((g) => ({
-                      ...g,
-                      focus: g.ids[(g.ids.indexOf(g.focus) + 1) % g.ids.length],
-                    }))
-                  }
-                >
-                  <IconTerminal2 size={16} />
-                </IconButton>
-              )}
-            </div>
-          )}
         </div>
+        {connectingHost && (
+          <div
+            role="status"
+            className="flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground"
+          >
+            <span>{pendingLabel || "Connecting…"}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7"
+              onClick={cancelConnection}
+            >
+              Cancel connection
+            </Button>
+          </div>
+        )}
         {group && error && errorNotice}
         {!group ? (
           <HostCatalog
@@ -805,6 +949,8 @@ export default function Terminals({ owner }) {
             machines={machineById}
             folderId={folderId}
             setFolderId={setFolderId}
+            machineGroups={machineGroups}
+            setupMachine={(machine) => chooseHost(suggestedHost(machine))}
             folders={folders}
             setFolders={setFolders}
             filteredHosts={filteredHosts}
@@ -952,15 +1098,15 @@ export default function Terminals({ owner }) {
                               e.dataTransfer.effectAllowed = "move";
                             }}
                             onDragEnd={() => setDrop(null)}
-                            className="flex h-11 w-8 shrink-0 cursor-grab sm:h-8 touch-none items-center justify-center"
+                            className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-2"
                           >
-                            <IconGripVertical size={16} />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">
-                            {title(id)}{" "}
-                            <small className="text-zinc-500">
-                              ssh {byId.get(id)?.username}
-                            </small>
+                            <IconGripVertical size={16} className="shrink-0" />
+                            <span className="min-w-0 flex-1 truncate">
+                              {title(id)}{" "}
+                              <small className="text-zinc-500">
+                                ssh {byId.get(id)?.username}
+                              </small>
+                            </span>
                           </span>
                           {group.ids.length > 1 && (
                             <IconButton
@@ -987,6 +1133,7 @@ export default function Terminals({ owner }) {
                         id={id}
                         autoFocus={id === group.focus}
                         onEnd={sessionEnded}
+                        onMissing={onMissing}
                         onStreamState={streamState}
                       />
                       {drop?.paneId === id && (
@@ -1011,6 +1158,20 @@ export default function Terminals({ owner }) {
           onDismiss={dismissMenu}
           onRename={() => startRename(menuGroup)}
           onDuplicate={() => connect(duplicateHost)}
+          onNext={() =>
+            setLayout((old) => ({
+              ...old,
+              active: menuGroup.id,
+              groups: old.groups.map((g) =>
+                g.id === menuGroup.id
+                  ? {
+                      ...g,
+                      focus: g.ids[(g.ids.indexOf(g.focus) + 1) % g.ids.length],
+                    }
+                  : g,
+              ),
+            }))
+          }
           onSplit={() =>
             setLayout((old) => ({
               ...old,
@@ -1119,7 +1280,7 @@ export default function Terminals({ owner }) {
             hosts={hosts}
             machines={machines}
             onSaved={async (host) => {
-              if (!settings.id && folderId) {
+              if (!settings.id && folders.some((f) => f.id === folderId)) {
                 try {
                   await axios.patch(
                     "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
@@ -1182,11 +1343,7 @@ export default function Terminals({ owner }) {
         </Dialog>
       )}
       {challenge && (
-        <Dialog
-          opened
-          title="Verify SSH host key"
-          onClose={() => setChallenge(null)}
-        >
+        <Dialog opened title="Verify SSH host key" onClose={cancelTrust}>
           <p className="mb-2 text-sm">
             Verify this fingerprint with the administrator of{" "}
             {challenge.host || challenge.target?.host} before connecting.
@@ -1202,12 +1359,17 @@ export default function Terminals({ owner }) {
           <div className="mt-4 flex gap-2">
             <Button
               onClick={() =>
-                connect(challenge.target, challenge.requestId, challenge)
+                connect(
+                  challenge.target,
+                  challenge.requestId,
+                  challenge,
+                  challenge.missingId,
+                )
               }
             >
               Trust and connect
             </Button>
-            <Button variant="ghost" onClick={() => setChallenge(null)}>
+            <Button variant="ghost" onClick={cancelTrust}>
               Cancel
             </Button>
           </div>
