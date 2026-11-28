@@ -35,10 +35,10 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
           const read = node => {
             const style = getComputedStyle(node);
             const result = Object.fromEntries(["backgroundColor", "color", "borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor", "borderTopWidth", "borderRadius", "boxShadow"].map(key => [key, style[key]]));
-            // Tailwind composes rings with elevation. Discard only fully transparent
+            // Tailwind composes rings with elevation. Discard transparent and zero-size
             // layers when comparing painted shadows, retaining every visible layer.
             result.boxShadow = result.boxShadow.split(/, (?![^()]*\))/)
-              .filter(layer => !layer.includes("rgba(0, 0, 0, 0)")).join(", ") || "none";
+              .filter(layer => !layer.includes("rgba(0, 0, 0, 0)") && !/ 0px 0px 0px 0px(?: inset)?$/.test(layer)).join(", ") || "none";
             // A border with zero width cannot produce a visible colour change.
             for (const side of ["Top", "Right", "Bottom", "Left"]) if (style[`border${side}Width`] === "0px") result[`border${side}Color`] = "not painted";
             return result;
@@ -78,7 +78,16 @@ const fields = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="rad
         stage = "keyboard navigation";
         await field.click();
         const before = await snapshot(field);
-        await page.keyboard.press("Shift+Tab");
+        // Touch layouts can change the preceding tab stop when the soft keyboard
+        // closes. Enter the field with Tab from a known adjacent focus point.
+        await field.evaluate(element => {
+          const previous = document.createElement("button");
+          previous.type = "button";
+          previous.style.cssText = "position:absolute;width:1px;height:1px;opacity:0";
+          element.before(previous);
+          previous.focus({ preventScroll: true });
+          previous.addEventListener("blur", () => setTimeout(() => previous.remove(), 0), { once: true });
+        });
         await page.keyboard.press("Tab");
         assert(await field.evaluate(element => document.activeElement === element), "Tab returns to the audited input");
         assert.equal(await field.evaluate(element => getComputedStyle(element).outlineStyle), "none", "Keyboard navigation keeps the default field neutral");
