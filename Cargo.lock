@@ -5441,6 +5441,7 @@ dependencies = [
  "regex",
  "reqwest",
  "ring",
+ "russh",
  "rustls",
  "serde",
  "serde_json",
@@ -5464,6 +5465,7 @@ dependencies = [
  "url",
  "uuid",
  "webrtc-util",
+ "zeroize",
 ]
 
 [[package]]

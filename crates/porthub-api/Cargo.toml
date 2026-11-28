@@ -12,6 +12,8 @@ speech-cuda = ["transcribe-cpp/cuda"]
 speech-vulkan = ["transcribe-cpp/vulkan"]
 
 [dependencies]
+russh = { version = "=0.65.0", default-features = false, features = ["ring"] }
+zeroize = { version="1", features=["derive"] }
 porthub-forward-ssh = { path = "../porthub-forward-ssh" }
 hashbrown = { version = "0.17", default-features = false, features = ["equivalent"] }
 transcribe-cpp = { version = "=0.4.2", default-features = false }

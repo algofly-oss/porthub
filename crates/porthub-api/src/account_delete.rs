@@ -215,6 +215,8 @@ async fn resume(app: &App, user: &Document) -> ApiResult<()> {
     app.collection("traffic_routes")
         .delete_many(doc! {"user_id":{"$in":&owner}})
         .await?;
+    app.collection("registered_ssh_credentials").delete_many(doc!{"user_id":id}).await?;
+    app.registered_shells.revoke_owner(id);
     app.collection("machine_status_events")
         .delete_many(doc! {"machine_id":{"$in":&mids}})
         .await?;

@@ -60,6 +60,7 @@ pub mod static_ui;
 pub mod native_build_depot;
 pub mod status_monitor;
 pub mod store;
+pub mod registered_ssh;
 pub mod terminal;
 pub mod terminal_traffic;
 pub mod private_traffic;
@@ -86,6 +87,7 @@ pub struct App {
     pub native_media: native_media::Hub,
     pub machine_metrics_initialized: tokio::sync::OnceCell<()>,
     pub boards: boards::Hub,
+    pub registered_shells: registered_ssh::Broker,
     pub forward_registry: porthub_forward_ssh::Registry,
     pub(crate) forward_bridge: port_forward_bridge::Bridge,
     forward_keys: tokio::sync::OnceCell<porthub_forward_ssh::Master>,
@@ -168,6 +170,7 @@ impl App {
             native_media: Default::default(),
             machine_metrics_initialized: Default::default(),
             boards: Default::default(),
+            registered_shells: Default::default(),
             forward_registry: Default::default(),
             forward_keys: Default::default(),
             forward_bridge: Default::default(),

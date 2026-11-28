@@ -76,6 +76,10 @@ impl Master {
             &[owner, entry],
         )?)
     }
+    pub fn terminal_vault_key(&self, owner: &str, machine: &str) -> Result<Zeroizing<[u8; 32]>> {
+        ensure!(super::valid_id(owner) && super::valid_id(machine), "invalid terminal vault scope");
+        derive(&self.seed, b"porthub-registered-ssh/vault/v1", &[owner, machine])
+    }
     pub fn launcher_key(&self, owner: &str, entry: &str) -> Result<Zeroizing<[u8; 32]>> {
         ensure!(
             super::valid_id(owner) && super::valid_id(entry),

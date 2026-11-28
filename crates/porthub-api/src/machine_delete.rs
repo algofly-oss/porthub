@@ -164,6 +164,9 @@ pub(crate) async fn resume(app: &App, machine: &Document) -> ApiResult<()> {
             .delete_many(doc! {"machine_id":id})
             .await?;
         if let Ok(owner)=machine.get_object_id("user_id"){crate::routes::virtual_hosts::delete_children(app,owner,id).await?;}
+        if let Ok(owner) = machine.get_object_id("user_id") {
+            app.registered_shells.revoke(owner, id);
+        }
         app.collection("usb_inventory").delete_one(doc! {"_id":id}).await?;
         app.collection("native_media_inventory").delete_many(doc!{"_id":id}).await?;
         app.collection("native_media_discovery").delete_many(doc!{"_id":id}).await?;

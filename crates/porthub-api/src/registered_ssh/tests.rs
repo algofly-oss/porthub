@@ -1,0 +1,421 @@
+use super::*;
+use anyhow::{anyhow, ensure, Context, Result};
+use futures_util::{SinkExt, StreamExt};
+use russh::{
+    keys::{Certificate, PrivateKey, PublicKey},
+    server::{self, Auth, Msg, Session},
+    Channel, ChannelId, Pty,
+};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path as FsPath, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, Message},
+};
+use tokio_util::task::AbortOnDropHandle;
+
+struct Server {
+    password: String,
+    key: PublicKey,
+    cert: Certificate,
+    channel: Option<Channel<Msg>>,
+    dir: PathBuf,
+}
+impl server::Handler for Server {
+    type Error = anyhow::Error;
+    async fn auth_password(&mut self, user: &str, pw: &str) -> Result<Auth> {
+        Ok(if user == "fixture" && pw == self.password {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth> {
+        Ok(
+            if user == "fixture" && key.public_key.key_data() == self.key.key_data() {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            },
+        )
+    }
+    async fn auth_openssh_certificate(&mut self, user: &str, cert: &Certificate) -> Result<Auth> {
+        Ok(
+            if user == "fixture" && cert.to_bytes()? == self.cert.to_bytes()? {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            },
+        )
+    }
+    async fn channel_open_session(
+        &mut self,
+        ch: Channel<Msg>,
+        reply: server::ChannelOpenHandle,
+        _: &mut Session,
+    ) -> Result<()> {
+        self.channel = Some(ch);
+        reply.accept().await;
+        Ok(())
+    }
+    async fn pty_request(
+        &mut self,
+        ch: ChannelId,
+        _: &str,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &[(Pty, u32)],
+        s: &mut Session,
+    ) -> Result<()> {
+        s.channel_success(ch)?;
+        Ok(())
+    }
+    async fn shell_request(&mut self, id: ChannelId, s: &mut Session) -> Result<()> {
+        let ch = self.channel.take().context("missing channel")?;
+        let mut child = tokio::process::Command::new("/usr/bin/script")
+            .args(["-qefc", "/bin/sh", "/dev/null"])
+            .current_dir(&self.dir)
+            .env_clear()
+            .env("HOME", &self.dir)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TERM", "xterm-256color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (mut up, mut down) = tokio::io::split(ch.into_stream());
+        s.channel_success(id)?;
+        tokio::spawn(async move {
+            tokio::select! {_=tokio::io::copy(&mut up,&mut stdin)=>{},_=tokio::io::copy(&mut stdout,&mut down)=>{},_=child.wait()=>{}}
+        });
+        Ok(())
+    }
+}
+fn keypair(dir: &FsPath, name: &str) -> Result<String> {
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-N", "", "-t", "ed25519", "-f"])
+        .arg(dir.join(name))
+        .status()?;
+    ensure!(status.success());
+    Ok(std::fs::read_to_string(dir.join(name))?)
+}
+fn api_error(e: ApiError) -> anyhow::Error {
+    anyhow!("{} {}", e.status, e.detail)
+}
+#[test]
+fn scoped_vault_rejects_tampering_and_metadata_never_returns_credentials() -> Result<()> {
+    let c = vault::Credential {
+        username: "u".into(),
+        method: "password".into(),
+        port: 22,
+        password: "unique-secret".into(),
+        private_key: String::new(),
+        passphrase: String::new(),
+        certificate: String::new(),
+    };
+    let k = vault::key(&[7; 32]).map_err(api_error)?;
+    let bytes = vault::seal(&k, "scope-a", &c).map_err(api_error)?;
+    ensure!(!bytes
+        .windows(c.password.len())
+        .any(|w| w == c.password.as_bytes()));
+    assert_eq!(
+        vault::unseal(&k, "scope-a", &bytes)
+            .map_err(api_error)?
+            .password,
+        "unique-secret"
+    );
+    assert!(vault::unseal(&k, "scope-b", &bytes).is_err());
+    let mut corrupt = bytes;
+    corrupt[0] ^= 1;
+    assert!(vault::unseal(&k, "scope-a", &corrupt).is_err());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires isolated Mongo, ssh-keygen and util-linux script"]
+async fn registered_shell_browser_fixture() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = mongodb::Client::with_uri_str(std::env::var("PORTHUB_TEST_MONGO_URI")?)
+        .await?
+        .database(&format!("ph_ssh_term_{}", Uuid::new_v4().simple()));
+    let app = Arc::new(App::new(
+        crate::config::Config {
+            machine_online_ttl_millis: 600_000,
+            ..Default::default()
+        },
+        db.clone(),
+    ));
+    app.forward_keys
+        .set(porthub_forward_ssh::Master::open(
+            &dir.path().join("master"),
+        )?)
+        .map_err(|_| anyhow!("keys initialized"))?;
+    let result = fixture(app, dir.path()).await;
+    db.drop().await?;
+    result
+}
+
+async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
+    let (owner, id) = (ObjectId::new(), ObjectId::new());
+    let token = Uuid::new_v4().to_string();
+    let agent = Uuid::new_v4().to_string();
+    let password = Uuid::new_v4().to_string();
+    app.collection("users")
+        .insert_one(doc! {"_id":owner})
+        .await?;
+    app.collection("user_sessions")
+        .insert_one(doc! {"_id":&token,"user_id":owner.to_hex()})
+        .await?;
+    app.collection("machines").insert_one(doc!{"_id":id,"user_id":owner,"name":"SSH fixture","local_ip":"192.168.50.10","token":&agent,"last_seen_at":mongodb::bson::DateTime::now(),"ssh_terminal_state":"ready"}).await?;
+    let pem = keypair(dir, "user")?;
+    let host = keypair(dir, "host")?;
+    keypair(dir, "ca")?;
+    ensure!(std::process::Command::new("ssh-keygen")
+        .current_dir(dir)
+        .args(["-q", "-s", "ca", "-I", "fixture", "-n", "fixture", "user.pub"])
+        .status()?
+        .success());
+    let cert_text = std::fs::read_to_string(dir.join("user-cert.pub"))?;
+    let cert = Certificate::from_openssh(cert_text.trim())?;
+    let key = PrivateKey::from_openssh(&pem)?.public_key().clone();
+    let host = PrivateKey::from_openssh(host)?;
+    let cfg = Arc::new(server::Config {
+        keys: vec![host],
+        auth_rejection_time: Duration::from_millis(10),
+        ..Default::default()
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let base = format!("http://{addr}");
+    let routes = router()
+        .merge(crate::registered_ssh_transport::router())
+        .with_state(app.clone());
+    let _api = AbortOnDropHandle::new(tokio::spawn(
+        async move { axum::serve(listener, routes).await },
+    ));
+    let machine = id.to_hex();
+    let work = app.clone();
+    let secret = agent.clone();
+    let pw = password.clone();
+    let temp = dir.to_owned();
+    let _agent = AbortOnDropHandle::new(tokio::spawn(async move {
+        loop {
+            let mut h = HeaderMap::new();
+            work.ssh_transport.deliver(&machine, &mut h);
+            if let Some(v) = h.get(crate::registered_ssh_transport::HEADER) {
+                let (ticket, _) = v.to_str().unwrap().split_once('/').unwrap();
+                let mut req = format!("ws://{addr}/api/machines/client/ssh/{ticket}")
+                    .into_client_request()
+                    .unwrap();
+                req.headers_mut()
+                    .insert("authorization", format!("Bearer {secret}").parse().unwrap());
+                req.headers_mut()
+                    .insert("x-porthub-machine-id", machine.parse().unwrap());
+                let handler = Server {
+                    password: pw.clone(),
+                    key: key.clone(),
+                    cert: cert.clone(),
+                    channel: None,
+                    dir: temp.clone(),
+                };
+                let cfg = cfg.clone();
+                tokio::spawn(async move {
+                    let (sock, _) = connect_async(req).await?;
+                    let (mut tx, mut rx) = sock.split();
+                    let (s, wire) = tokio::io::duplex(65536);
+                    let (mut rd, mut wr) = tokio::io::split(wire);
+                    let _up = AbortOnDropHandle::new(tokio::spawn(async move {
+                        while let Some(Ok(m)) = rx.next().await {
+                            match m {
+                                Message::Binary(b) => wr.write_all(&b).await?,
+                                Message::Ping(_) | Message::Pong(_) => {}
+                                _ => break,
+                            }
+                        }
+                        Ok::<_, std::io::Error>(())
+                    }));
+                    let _down = AbortOnDropHandle::new(tokio::spawn(async move {
+                        let mut b = [0; 8192];
+                        loop {
+                            let n = rd.read(&mut b).await?;
+                            if n == 0 {
+                                break;
+                            }
+                            tx.send(Message::Binary(b[..n].to_vec().into())).await?;
+                        }
+                        Ok::<_, anyhow::Error>(())
+                    }));
+                    server::run_stream(cfg, s, handler).await?.await?;
+                    Ok::<_, anyhow::Error>(())
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    }));
+    let cookie_name = &app.config.session_cookie;
+    let cookie = format!("{cookie_name}={token}");
+    let http = reqwest::Client::new();
+    let settings = format!("{base}/api/ssh-hosts");
+    if let Ok(export) = std::env::var("PORTHUB_SSH_BROWSER_FIXTURE_DIR") {
+        let dir = FsPath::new(&export);
+        std::fs::create_dir_all(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        let path = dir.join("fixture.json.tmp");
+        std::fs::write(&path,json!({"baseUrl":base,"cookieName":cookie_name,"token":token,"machineId":id.to_hex(),"username":"fixture","password":password,"address":"192.168.50.10","sshPort":22}).to_string())?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(path, dir.join("fixture.json"))?;
+        tokio::time::timeout(Duration::from_secs(300), async {
+            while !dir.join("done").exists() {
+                tokio::time::sleep(Duration::from_millis(200)).await
+            }
+        })
+        .await?;
+        std::fs::remove_file(dir.join("fixture.json"))?;
+    }
+    let foreign = ObjectId::new();
+    let foreign_token = Uuid::new_v4().to_string();
+    app.collection("users")
+        .insert_one(doc! {"_id":foreign})
+        .await?;
+    app.collection("user_sessions")
+        .insert_one(doc! {"_id":&foreign_token,"user_id":foreign.to_hex()})
+        .await?;
+    let foreign_cookie = format!("{cookie_name}={foreign_token}");
+    let mut saved: Option<String> = None;
+    for method in ["password", "key", "certificate"] {
+        let mut c = json!({"name":"Fixture SSH","host":"192.168.50.10","machineId":id.to_hex(),"username":"fixture","method":method,"port":22});
+        if method == "password" {
+            c["password"] = json!(password)
+        } else {
+            c["privateKey"] = json!(pem);
+            if method == "certificate" {
+                c["certificate"] = json!(cert_text)
+            }
+        }
+        let request = if let Some(id) = &saved {
+            http.put(format!("{settings}/{id}"))
+        } else {
+            http.post(&settings)
+        };
+        let result = request.header("cookie", &cookie).json(&c).send().await?;
+        let code = result.status();
+        let meta = result.json::<Value>().await?;
+        ensure!(code.is_success(), "{code} {meta}");
+        let profile = meta["id"]
+            .as_str()
+            .context("missing profile ID")?
+            .to_owned();
+        saved = Some(profile.clone());
+        ensure!(
+            http.get(format!("{settings}/{profile}"))
+                .header("cookie", &foreign_cookie)
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+        let sessions = format!("{base}/api/ssh-sessions");
+        let mut req = json!({"hostId":profile,"cols":100,"rows":30,"requestId":Uuid::new_v4()});
+        let create = |r: &Value| {
+            http.post(&sessions)
+                .header("cookie", &cookie)
+                .json(r)
+                .send()
+        };
+        let original = create(&req).await?;
+        let opened = if original.status() == StatusCode::CONFLICT {
+            let reason = original.json::<Value>().await?;
+            ensure!(reason["detail"]["code"] == "host_key_confirmation_required");
+            req["trustedHostId"] = reason["detail"]["hostId"].clone();
+            req["trustedFingerprint"] = reason["detail"]["fingerprint"].clone();
+            create(&req).await?
+        } else {
+            original
+        };
+        let code = opened.status();
+        let response = opened.json::<Value>().await?;
+        ensure!(code.is_success(), "SSH {method}: {code} {response}");
+        let session = response["id"].as_str().context("missing session")?;
+        ensure!(create(&req).await?.json::<Value>().await?["id"] == session);
+        ensure!(
+            http.delete(format!("{sessions}/{session}"))
+                .header("cookie", &foreign_cookie)
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+        if method == "password" {
+            let mut rotated = req.clone();
+            rotated["requestId"] = json!(Uuid::new_v4());
+            rotated["trustedFingerprint"] = json!("SHA256:incorrect");
+            let mismatch = create(&rotated).await?;
+            ensure!(mismatch.status() == StatusCode::CONFLICT);
+            let info = mismatch.json::<Value>().await?;
+            ensure!(info["detail"]["previousFingerprint"] == info["detail"]["fingerprint"]);
+        }
+        let socket = || {
+            let mut r = format!("ws://{addr}/api/ssh-sessions/{session}/stream")
+                .into_client_request()
+                .unwrap();
+            r.headers_mut().insert("cookie", cookie.parse().unwrap());
+            connect_async(r)
+        };
+        let (mut viewer, _) = socket().await?;
+        ensure!(matches!(viewer.next().await, Some(Ok(Message::Text(_)))));
+        viewer
+            .send(Message::Binary(
+                b"export PH_TERM_PROOF=survived; echo FIRST_READY\n"
+                    .to_vec()
+                    .into(),
+            ))
+            .await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        viewer.close(None).await?;
+        let (mut next, _) = socket().await?;
+        next.send(Message::Binary(
+            b"printf 'SHELL:%s\\n' \"$PH_TERM_PROOF\"\n".to_vec().into(),
+        ))
+        .await?;
+        let buffer = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut data = Vec::new();
+            while let Some(Ok(msg)) = next.next().await {
+                if let Message::Binary(bytes) = msg {
+                    data.extend(bytes);
+                    if String::from_utf8_lossy(&data).contains("SHELL:survived") {
+                        break;
+                    }
+                }
+            }
+            data
+        })
+        .await?;
+        ensure!(
+            String::from_utf8_lossy(&buffer).contains("FIRST_READY")
+                && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
+        );
+        http.delete(format!("{sessions}/{session}"))
+            .header("cookie", &cookie)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    Ok(())
+}
+
+#[path = "route_tests.rs"]
+mod route_tests;

@@ -52,6 +52,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/terminal/{*path}", axum::routing::any(retired_shell))
         .route("/api/machines/{id}/terminal-sessions", axum::routing::any(retired_shell))
         .route("/api/machines/{id}/terminal-sessions/{*path}", axum::routing::any(retired_shell))
+        .merge(crate::registered_ssh::router())
         .merge(crate::terminal_traffic::router())
         .merge(crate::private_traffic::router())
         .merge(connections::router())

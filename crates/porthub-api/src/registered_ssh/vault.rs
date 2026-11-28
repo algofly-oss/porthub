@@ -1,0 +1,556 @@
+use super::*;
+use mongodb::bson::{spec::BinarySubtype, Binary};
+use rand::{rngs::OsRng, RngCore};
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+pub(super) const COLLECTION: &str = "registered_ssh_credentials";
+#[derive(Serialize, Deserialize, Default, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Credential {
+    pub username: String,
+    pub port: u16,
+    pub method: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub private_key: String,
+    #[serde(default)]
+    pub passphrase: String,
+    #[serde(default)]
+    pub certificate: String,
+}
+impl Credential {
+    fn validate(&self) -> ApiResult<()> {
+        let invalid = || {
+            ApiError::bad_request("Invalid SSH credentials for the selected authentication method.")
+        };
+        if self.port == 0
+            || self.username.is_empty()
+            || self.username.len() > 255
+            || self.username.chars().any(char::is_control)
+            || self.password.len() > 16 * 1024
+            || self.private_key.len() > 96 * 1024
+            || self.passphrase.len() > 16 * 1024
+            || self.certificate.len() > 64 * 1024
+        {
+            return Err(invalid());
+        }
+        match self.method.as_str() {
+            "password"
+                if !self.password.is_empty()
+                    && self.private_key.is_empty()
+                    && self.passphrase.is_empty()
+                    && self.certificate.is_empty() =>
+            {
+                Ok(())
+            }
+            "key" | "certificate" if self.password.is_empty() && !self.private_key.is_empty() => {
+                let key = russh::keys::decode_secret_key(
+                    &self.private_key,
+                    (!self.passphrase.is_empty()).then_some(self.passphrase.as_str()),
+                )
+                .map_err(|_| invalid())?;
+                if self.method == "certificate" {
+                    let cert = russh::keys::Certificate::from_openssh(self.certificate.trim())
+                        .map_err(|_| invalid())?;
+                    if cert.public_key() != key.public_key().key_data()
+                        || cert.cert_type() != russh::keys::ssh_key::certificate::CertType::User
+                    {
+                        return Err(invalid());
+                    }
+                } else if !self.certificate.is_empty() {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+pub(super) fn key(raw: &[u8]) -> ApiResult<LessSafeKey> {
+    UnboundKey::new(&AES_256_GCM, raw)
+        .map(LessSafeKey::new)
+        .map_err(|_| unavailable())
+}
+fn aad(owner: ObjectId, id: ObjectId) -> String {
+    format!("porthub:registered-ssh:v1:{owner}:{id}")
+}
+async fn encryption_key(app: &App, owner: ObjectId, id: ObjectId) -> ApiResult<LessSafeKey> {
+    let k = app
+        .forward_keys()
+        .await
+        .map_err(|_| unavailable())?
+        .terminal_vault_key(&owner.to_hex(), &id.to_hex())
+        .map_err(|_| unavailable())?;
+    key(k.as_ref())
+}
+pub(super) fn seal(key: &LessSafeKey, context: &str, c: &Credential) -> ApiResult<Vec<u8>> {
+    let mut nonce = [0; 12];
+    OsRng
+        .try_fill_bytes(&mut nonce)
+        .map_err(|_| unavailable())?;
+    let mut data = Zeroizing::new(serde_json::to_vec(c).map_err(|_| unavailable())?);
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(context),
+        &mut *data,
+    )
+    .map_err(|_| unavailable())?;
+    let mut bytes = nonce.to_vec();
+    bytes.extend_from_slice(&data);
+    Ok(bytes)
+}
+pub(super) fn unseal(key: &LessSafeKey, context: &str, bytes: &[u8]) -> ApiResult<Credential> {
+    if bytes.len() < 28 {
+        return Err(unavailable());
+    }
+    let mut data = Zeroizing::new(bytes[12..].to_vec());
+    let plain = key
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(&bytes[..12]).map_err(|_| unavailable())?,
+            Aad::from(context),
+            &mut data,
+        )
+        .map_err(|_| unavailable())?;
+    serde_json::from_slice(plain).map_err(|_| unavailable())
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Endpoint {
+    host: String,
+    port: u16,
+    username: String,
+    method: String,
+    machine_id: Option<String>,
+    password: Option<String>,
+    private_key: Option<String>,
+    certificate: Option<String>,
+    passphrase: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Profile {
+    name: String,
+    jump_host_id: Option<String>,
+    #[serde(default)]
+    jump_hosts: Vec<Endpoint>,
+    #[serde(flatten)]
+    endpoint: Endpoint,
+}
+pub(super) struct Hop {
+    pub profile_id: ObjectId,
+    pub index: Option<usize>,
+    pub host: String,
+    pub port: u16,
+    pub machine_id: Option<ObjectId>,
+    pub revision: String,
+    pub fingerprint: Option<String>,
+    pub credential: Credential,
+}
+pub(super) struct Scope {
+    pub profiles: Vec<(ObjectId, String)>,
+    pub machines: Vec<ObjectId>,
+}
+impl Scope {
+    pub async fn current(&self, app: &App, owner: ObjectId) -> ApiResult<bool> {
+        let clauses: Vec<Document> = self
+            .profiles
+            .iter()
+            .map(|(id, rev)| doc! {"_id":id,"revision":rev})
+            .collect();
+        let profiles = app
+            .collection(COLLECTION)
+            .count_documents(doc! {"user_id":owner,"$or":clauses})
+            .await?;
+        if profiles != self.profiles.len() as u64 {
+            return Ok(false);
+        }
+        if self.machines.is_empty() {
+            return Ok(true);
+        }
+        Ok(app.collection("machines").count_documents(doc!{"_id":{"$in":&self.machines},"user_id":owner,"enabled":{"$ne":false},"deletion_pending":{"$ne":true},"kind":{"$ne":"virtual_host"}}).await?==self.machines.len() as u64)
+    }
+}
+fn parsed(s: &str) -> ApiResult<ObjectId> {
+    ObjectId::parse_str(s).map_err(|_| missing())
+}
+pub(super) async fn row(app: &App, owner: ObjectId, id: ObjectId) -> ApiResult<Option<Document>> {
+    Ok(app
+        .collection(COLLECTION)
+        .find_one(doc! {"_id":id,"user_id":owner})
+        .await?)
+}
+fn metadata_endpoint(d: &Document) -> Value {
+    json!({"host":store::string(d,"host"),"port":d.get_i32("port").unwrap_or(22),"username":store::string(d,"username"),"method":store::string(d,"method"),"machineId":d.get_object_id("machine_id").ok().map(|v|v.to_hex()),"fingerprint":d.get_str("fingerprint").ok()})
+}
+fn embedded(d: &Document) -> impl Iterator<Item = &Document> {
+    d.get_array("hops")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_document())
+}
+fn meta(d: &Document) -> Value {
+    let mut v = metadata_endpoint(d);
+    v["id"] = json!(store::id(d.get("_id")));
+    v["name"] = json!(store::string(d, "name"));
+    v["jumpHostId"] = json!(d.get_object_id("jump_host_id").ok().map(|v| v.to_hex()));
+    v["jumpHosts"] = json!(embedded(d).map(metadata_endpoint).collect::<Vec<_>>());
+    v
+}
+pub(super) async fn list(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    use futures_util::TryStreamExt;
+    let o = owner(&app, &h).await?;
+    let rows: Vec<Document> = app
+        .collection(COLLECTION)
+        .find(doc! {"user_id":o})
+        .projection(doc! {"sealed":0,"hops.sealed":0})
+        .sort(doc! {"name":1,"_id":1})
+        .await?
+        .try_collect()
+        .await?;
+    let machines = address_choices(&app, o).await?;
+    Ok(Json(
+        json!({"hosts":rows.iter().map(meta).collect::<Vec<_>>(),"machines":machines}),
+    ))
+}
+async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
+    use futures_util::TryStreamExt;
+    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"kind":{"$ne":"virtual_host"},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"name":1,"public_ip":1,"local_ip":1}).sort(doc!{"name":1}).await?.try_collect().await?;
+    let mut addresses = std::collections::HashMap::<ObjectId, Vec<String>>::new();
+    let prefs = app
+        .collection("private_networks")
+        .find_one(doc! {"_id":o.to_hex()})
+        .await?
+        .unwrap_or_default();
+    let (_, suffix) = crate::domain::enrollment::preferences(&prefs)?;
+    let mut peers = app
+        .collection("private_peers")
+        .find(doc! {"owner_id":o,"workspace_id":o,"enabled":true})
+        .projection(doc! {"machine_id":1,"ip":1,"hostname":1})
+        .await?;
+    while let Some(p) = peers.try_next().await? {
+        if let Ok(id) = p.get_object_id("machine_id") {
+            let ips = addresses.entry(id).or_default();
+            if let Ok(ip) = p.get_str("ip") {
+                ips.push(ip.to_owned())
+            }
+            if let Ok(host) = p.get_str("hostname") {
+                if valid_host(host) {
+                    ips.push(format!("{host}.{suffix}"))
+                }
+            }
+        }
+    }
+    Ok(hosts.iter().filter_map(|m|{let id=m.get_object_id("_id").ok()?;let mut private=addresses.remove(&id).unwrap_or_default();
+        if let Ok(ip)=m.get_str("local_ip"){if ip.parse::<std::net::IpAddr>().is_ok(){private.push(ip.to_owned());}}
+        private.sort();private.dedup();
+        let public=m.get_str("public_ip").ok().filter(|ip|ip.parse::<std::net::IpAddr>().is_ok()).into_iter().collect::<Vec<_>>();
+        Some(json!({"id":id.to_hex(),"name":store::string(m,"name"),"privateAddresses":private,"publicAddresses":public}))}).collect())
+}
+pub(super) async fn get(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let o = owner(&app, &h).await?;
+    Ok(Json(meta(
+        &row(&app, o, parsed(&id)?).await?.ok_or_else(missing)?,
+    )))
+}
+fn context(owner: ObjectId, id: ObjectId, index: Option<usize>) -> String {
+    match index {
+        None => aad(owner, id),
+        Some(i) => format!("{}:hop:{i}", aad(owner, id)),
+    }
+}
+fn valid_host(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || (!host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|l| {
+                !l.is_empty()
+                    && l.len() <= 63
+                    && !l.starts_with('-')
+                    && !l.ends_with('-')
+                    && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }))
+}
+async fn endpoint(
+    app: &App,
+    o: ObjectId,
+    id: ObjectId,
+    index: Option<usize>,
+    e: Endpoint,
+    old: Option<&Document>,
+    key: &LessSafeKey,
+) -> ApiResult<Document> {
+    let host = e.host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if !valid_host(&host)
+        || e.port == 0
+        || e.username.is_empty()
+        || e.username.len() > 255
+        || e.username.chars().any(char::is_control)
+    {
+        return Err(ApiError::bad_request(
+            "Enter a valid SSH host, port, and username.",
+        ));
+    }
+    let mut mid = e.machine_id.as_deref().map(parsed).transpose()?;
+    // Resolve typed private DNS through the workspace's current naming directory.
+    if mid.is_none() && host.contains('.') && host.parse::<std::net::IpAddr>().is_err() {
+        if let Some(state) = app
+            .collection("private_name_directory_state")
+            .find_one(doc! {"_id":o.to_hex(),"ready":true,"namespace_schema":1})
+            .await?
+        {
+            if let Some(peer) =
+                crate::private_sparse::name_peer(app, o, &host, store::string(&state, "generation"))
+                    .await?
+            {
+                let p = app
+                    .collection("private_peers")
+                    .find_one(doc! {"_id":peer,"owner_id":o,"workspace_id":o,"enabled":true})
+                    .projection(doc! {"machine_id":1})
+                    .await?
+                    .ok_or_else(missing)?;
+                mid = Some(p.get_object_id("machine_id").map_err(|_| missing())?);
+            }
+        }
+    }
+    if let Some(m) = mid {
+        machine(app, o, m).await?;
+    }
+    let same = old.is_some_and(|r| {
+        r.get_str("host") == Ok(host.as_str())
+            && r.get_i32("port") == Ok(e.port.into())
+            && r.get_object_id("machine_id").ok() == mid
+    });
+    let reuse = e.password.is_none()
+        && e.private_key.is_none()
+        && e.certificate.is_none()
+        && e.passphrase.is_none();
+    let scope = context(o, id, index);
+    let encrypted = if reuse {
+        let r = old
+            .filter(|r| same && r.get_str("method") == Ok(e.method.as_str()))
+            .ok_or_else(|| ApiError::bad_request("Supply credentials for this SSH endpoint."))?;
+        let mut c = unseal(
+            key,
+            &scope,
+            r.get_binary_generic("sealed").map_err(|_| unavailable())?,
+        )?;
+        c.username = e.username.clone();
+        seal(key, &scope, &c)?
+    } else {
+        let c = Credential {
+            username: e.username.clone(),
+            port: e.port,
+            method: e.method.clone(),
+            password: e.password.unwrap_or_default(),
+            private_key: e.private_key.unwrap_or_default(),
+            certificate: e.certificate.unwrap_or_default(),
+            passphrase: e.passphrase.unwrap_or_default(),
+        };
+        let c = tokio::task::spawn_blocking(move || {
+            c.validate()?;
+            Ok::<_, ApiError>(c)
+        })
+        .await
+        .map_err(|_| unavailable())??;
+        seal(key, &scope, &c)?
+    };
+    let mut d = doc! {"host":host,"machine_id":mid,"username":e.username,"method":e.method,"port":i32::from(e.port),"sealed":Binary{subtype:BinarySubtype::Generic,bytes:encrypted}};
+    if let Some(fp) = old
+        .filter(|_| same)
+        .and_then(|r| r.get_str("fingerprint").ok())
+    {
+        d.insert("fingerprint", fp);
+    }
+    Ok(d)
+}
+const MAX_HOPS: usize = 8;
+async fn chain(app: &App, o: ObjectId, id: ObjectId, first: Document) -> ApiResult<Vec<Document>> {
+    let mut docs = Vec::new();
+    let mut seen = std::collections::HashSet::from([id]);
+    let mut count = 0;
+    let mut next = Some(first);
+    while let Some(d) = next.take() {
+        count += 1 + embedded(&d).count();
+        if count > MAX_HOPS {
+            return Err(ApiError::bad_request(
+                "SSH jump chains support up to eight endpoints.",
+            ));
+        }
+        let parent = d.get_object_id("jump_host_id").ok();
+        docs.push(d);
+        if let Some(p) = parent {
+            if !seen.insert(p) {
+                return Err(ApiError::bad_request("SSH jump profiles contain a cycle."));
+            }
+            next = Some(row(app, o, p).await?.ok_or_else(missing)?);
+        }
+    }
+    docs.reverse();
+    Ok(docs)
+}
+pub(super) async fn resolve(
+    app: &App,
+    o: ObjectId,
+    id: ObjectId,
+    d: Document,
+) -> ApiResult<(Vec<Hop>, Scope)> {
+    let mut route = Vec::new();
+    let mut scope = Scope {
+        profiles: Vec::new(),
+        machines: Vec::new(),
+    };
+    for d in chain(app, o, id, d).await? {
+        let pid = d.get_object_id("_id").map_err(|_| unavailable())?;
+        let revision = store::string(&d, "revision");
+        scope.profiles.push((pid, revision.to_owned()));
+        let k = encryption_key(app, o, pid).await?;
+        for (index, e) in embedded(&d)
+            .enumerate()
+            .map(|(i, e)| (Some(i), e))
+            .chain(std::iter::once((None, &d)))
+        {
+            let machine_id = e.get_object_id("machine_id").ok();
+            if let Some(m) = machine_id {
+                machine(app, o, m).await?;
+                if !scope.machines.contains(&m) {
+                    scope.machines.push(m);
+                }
+            }
+            route.push(Hop {
+                profile_id: pid,
+                index,
+                host: store::string(e, "host").into(),
+                port: u16::try_from(e.get_i32("port").map_err(|_| unavailable())?)
+                    .map_err(|_| unavailable())?,
+                machine_id,
+                revision: revision.into(),
+                fingerprint: e.get_str("fingerprint").ok().map(str::to_owned),
+                credential: unseal(
+                    &k,
+                    &context(o, pid, index),
+                    e.get_binary_generic("sealed").map_err(|_| unavailable())?,
+                )?,
+            });
+        }
+    }
+    Ok((route, scope))
+}
+pub(super) async fn create(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Json(p): Json<Profile>,
+) -> ApiResult<Json<Value>> {
+    save(&app, owner(&app, &h).await?, ObjectId::new(), p, true).await
+}
+pub(super) async fn put(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(p): Json<Profile>,
+) -> ApiResult<Json<Value>> {
+    save(&app, owner(&app, &h).await?, parsed(&id)?, p, false).await
+}
+async fn save(
+    app: &App,
+    o: ObjectId,
+    id: ObjectId,
+    p: Profile,
+    new: bool,
+) -> ApiResult<Json<Value>> {
+    let name = p.name.trim();
+    if name.is_empty() || name.chars().count() > 80 || p.jump_hosts.len() >= MAX_HOPS {
+        return Err(ApiError::bad_request(
+            "Invalid SSH profile name or jump chain.",
+        ));
+    }
+    let old = row(app, o, id).await?;
+    if !new && old.is_none() {
+        return Err(missing());
+    }
+    let jump = p.jump_host_id.as_deref().map(parsed).transpose()?;
+    let k = encryption_key(app, o, id).await?;
+    let mut d = endpoint(app, o, id, None, p.endpoint, old.as_ref(), &k).await?;
+    let mut hops = Vec::new();
+    for (i, e) in p.jump_hosts.into_iter().enumerate() {
+        hops.push(
+            endpoint(
+                app,
+                o,
+                id,
+                Some(i),
+                e,
+                old.as_ref().and_then(|d| embedded(d).nth(i)),
+                &k,
+            )
+            .await?,
+        );
+    }
+    d.extend(doc!{"_id":id,"name":name,"hops":hops,"jump_host_id":jump,"user_id":o,"revision":Uuid::new_v4().to_string()});
+    let _guard = app.connection_lock.lock().await;
+    chain(app, o, id, d.clone()).await?;
+    for e in embedded(&d).chain(std::iter::once(&d)) {
+        if let Ok(mid) = e.get_object_id("machine_id") {
+            machine(app, o, mid).await?;
+        }
+    }
+    if new {
+        app.collection(COLLECTION).insert_one(&d).await?;
+    } else {
+        let old = old
+            .as_ref()
+            .expect("existing profile checked before update");
+        // A concurrent first-use confirmation or host-key change must survive a settings edit.
+        let mut filter = doc! {"_id":id,"user_id":o,"revision":store::string(old,"revision"),"fingerprint":old.get_str("fingerprint").ok()};
+        for (i, hop) in embedded(old).enumerate() {
+            filter.insert(
+                format!("hops.{i}.fingerprint"),
+                hop.get_str("fingerprint").ok(),
+            );
+        }
+        let result = app.collection(COLLECTION).replace_one(filter, &d).await?;
+        if result.matched_count != 1 {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "SSH profile changed. Reload and retry.",
+            ));
+        }
+    }
+    Ok(Json(meta(&d)))
+}
+pub(super) async fn remove(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let o = owner(&app, &h).await?;
+    let id = parsed(&id)?;
+    let _g = app.connection_lock.lock().await;
+    if app
+        .collection(COLLECTION)
+        .count_documents(doc! {"user_id":o,"jump_host_id":id})
+        .await?
+        > 0
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Remove this jump host from its dependent SSH profiles first.",
+        ));
+    }
+    if app
+        .collection(COLLECTION)
+        .delete_one(doc! {"_id":id,"user_id":o})
+        .await?
+        .deleted_count
+        == 0
+    {
+        return Err(missing());
+    }
+    app.registered_shells.revoke_profile(o, id);
+    Ok(StatusCode::NO_CONTENT)
+}

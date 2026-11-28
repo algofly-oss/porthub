@@ -1,0 +1,342 @@
+use super::*;
+use axum::{
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    response::Response,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    sync::Mutex,
+    time::Duration,
+};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
+use tokio_util::sync::CancellationToken;
+const REPLAY: usize = 1024 * 1024;
+pub enum Input {
+    Bytes(Vec<u8>),
+    Resize(u16, u16),
+}
+pub struct Process {
+    pub input: mpsc::Sender<Input>,
+    pub output: mpsc::Receiver<Vec<u8>>,
+    pub cancel: CancellationToken,
+}
+struct Session {
+    id: Uuid,
+    owner: ObjectId,
+    profile: ObjectId,
+    machine: Option<ObjectId>,
+    scope: vault::Scope,
+    name: String,
+    machine_name: String,
+    created: i64,
+    request: Option<Uuid>,
+    input: mpsc::Sender<Input>,
+    cancel: CancellationToken,
+    history: Mutex<(u64, VecDeque<u8>)>,
+    changed: watch::Sender<u64>,
+}
+impl Session {
+    fn info(&self) -> Value {
+        json!({"id":self.id,"hostId":self.profile.to_hex(),"machineId":self.machine.map(|i|i.to_hex()),"username":self.name,"name":self.machine_name,"machineName":self.machine_name,"kind":"ssh","createdAt":store::datetime(self.created)})
+    }
+    fn append(&self, bytes: &[u8]) {
+        let mut h = self.history.lock().unwrap();
+        h.0 = h.0.saturating_add(bytes.len() as u64);
+        let tail = &bytes[bytes.len().saturating_sub(REPLAY)..];
+        let discard = (h.1.len() + tail.len()).saturating_sub(REPLAY);
+        h.1.drain(..discard);
+        h.1.extend(tail);
+        self.changed.send_replace(h.0);
+    }
+}
+pub struct Broker {
+    sessions: Mutex<HashMap<Uuid, Arc<Session>>>,
+    starts: [AsyncMutex<()>; 32],
+    slots: Arc<Semaphore>,
+}
+impl Default for Broker {
+    fn default() -> Self {
+        Self {
+            sessions: Default::default(),
+            starts: Default::default(),
+            slots: Arc::new(Semaphore::new(
+                std::env::var("PORTHUB_TERMINAL_MAX_SESSIONS")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(128)
+                    .clamp(1, 4096),
+            )),
+        }
+    }
+}
+impl Broker {
+    pub fn revoke(&self, owner: ObjectId, id: ObjectId) {
+        for s in self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.owner == owner && s.scope.machines.contains(&id))
+        {
+            s.cancel.cancel()
+        }
+    }
+    pub fn revoke_owner(&self, owner: ObjectId) {
+        for session in self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.owner == owner)
+        {
+            session.cancel.cancel()
+        }
+    }
+    pub fn revoke_profile(&self, owner: ObjectId, id: ObjectId) {
+        for session in self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.owner == owner && s.scope.profiles.iter().any(|(pid, _)| *pid == id))
+        {
+            session.cancel.cancel()
+        }
+    }
+    fn find(&self, owner: ObjectId, id: Uuid) -> ApiResult<Arc<Session>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(&id)
+            .filter(|s| s.owner == owner && !s.cancel.is_cancelled())
+            .cloned()
+            .ok_or_else(missing)
+    }
+}
+fn size(cols: u16, rows: u16) -> bool {
+    (1..=1000).contains(&cols) && (1..=1000).contains(&rows)
+}
+pub(super) async fn start(
+    app: &Arc<App>,
+    owner: ObjectId,
+    profile: ObjectId,
+    machine_id: Option<ObjectId>,
+    name: String,
+    machine_name: String,
+    scope: vault::Scope,
+    login_token: String,
+    request: Option<Uuid>,
+    cols: u16,
+    rows: u16,
+    provider: impl Future<Output = ApiResult<Process>>,
+) -> ApiResult<Json<Value>> {
+    if !size(cols, rows) {
+        return Err(ApiError::bad_request("Invalid terminal dimensions."));
+    }
+    let broker = &app.registered_shells;
+    let stripe = request.unwrap_or_else(Uuid::new_v4).as_bytes()[0] as usize % broker.starts.len();
+    let _guard = broker.starts[stripe].lock().await;
+    if let Some(request) = request {
+        if let Some(old) = broker
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .find(|s| s.owner == owner && s.request == Some(request))
+            .cloned()
+        {
+            if old.profile != profile {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "Session request already belongs to another host.",
+                ));
+            }
+            return Ok(Json(old.info()));
+        }
+    }
+    let slot = broker.slots.clone().try_acquire_owned().map_err(|_| {
+        ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Terminal session capacity reached.",
+        )
+    })?;
+    let process = provider.await?;
+    // Publish under the same lock as credential changes and machine retirement.
+    // Dropping the input sender closes the remote channel on failed admission.
+    let admission = app.connection_lock.lock().await;
+    if !scope.current(app, owner).await? {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "The SSH profile changed while connecting.",
+        ));
+    }
+    let id = Uuid::new_v4();
+    let (changed, _) = watch::channel(0);
+    let s = Arc::new(Session {
+        id,
+        owner,
+        profile,
+        machine: machine_id,
+        scope,
+        name,
+        machine_name,
+        created: chrono::Utc::now().timestamp_millis(),
+        request,
+        input: process.input,
+        cancel: process.cancel,
+        history: Mutex::new(Default::default()),
+        changed,
+    });
+    let result = s.info();
+    broker.sessions.lock().unwrap().insert(id, s.clone());
+    drop(admission);
+    let mut rx = process.output;
+    let app = Arc::downgrade(app);
+    tokio::spawn(async move {
+        let _slot = slot;
+        let mut recheck = tokio::time::interval(Duration::from_secs(15));
+        recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _=s.cancel.cancelled()=>break,
+                _=recheck.tick()=>{
+                    let Some(app)=app.upgrade() else{break};
+                    if !s.scope.current(&app,s.owner).await.unwrap_or(false) || !crate::auth::user_id(&app,&login_token).await.is_ok_and(|id|id.as_deref()==Some(s.owner.to_hex().as_str())){break}
+                },
+                bytes=rx.recv()=>match bytes{Some(b)=>s.append(&b),None=>break}
+            }
+        }
+        s.cancel.cancel();
+        if let Some(app) = app.upgrade() {
+            app.registered_shells.sessions.lock().unwrap().remove(&id);
+        }
+    });
+    Ok(Json(result))
+}
+pub(super) async fn list(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &h).await?;
+    let mut list = app
+        .registered_shells
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| s.owner == owner && !s.cancel.is_cancelled())
+        .map(|s| s.info())
+        .collect::<Vec<_>>();
+    list.sort_by(|a, b| a["createdAt"].as_str().cmp(&b["createdAt"].as_str()));
+    Ok(Json(json!({"sessions":list})))
+}
+pub(super) async fn close(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let owner = owner(&app, &h).await?;
+    app.registered_shells.find(owner, id)?.cancel.cancel();
+    Ok(StatusCode::NO_CONTENT)
+}
+pub(super) async fn stream(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let owner = owner(&app, &h).await?;
+    let s = app.registered_shells.find(owner, id)?;
+    if !s.scope.current(&app, owner).await? {
+        return Err(missing());
+    }
+    Ok(ws
+        .max_message_size(65536)
+        .max_frame_size(65536)
+        .on_upgrade(move |ws| viewer(app, h, s, ws)))
+}
+async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket) {
+    let mut changes = s.changed.subscribe();
+    let mut cursor = 0u64;
+    let mut auth = tokio::time::interval(Duration::from_secs(15));
+    auth.tick().await;
+    let truncated = {
+        let h = s.history.lock().unwrap();
+        h.0 > h.1.len() as u64
+    };
+    if ws
+        .send(Message::Text(
+            json!({"type":"ready","truncated":truncated})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    loop {
+        changes.borrow_and_update();
+        let (end, output) = {
+            let h = s.history.lock().unwrap();
+            let floor = h.0 - h.1.len() as u64;
+            let skip = cursor.saturating_sub(floor) as usize;
+            (h.0, h.1.iter().skip(skip).copied().collect::<Vec<u8>>())
+        };
+        if !output.is_empty() && ws.send(Message::Binary(output.into())).await.is_err() {
+            break;
+        }
+        cursor = end;
+        tokio::select! {
+            _=s.cancel.cancelled()=>{
+                let frame=axum::extract::ws::CloseFrame{code:1000,reason:"SSH session closed".into()};
+                let _=ws.send(Message::Close(Some(frame))).await;break
+            },
+            _=auth.tick()=>{if owner(&app,&h).await.ok()!=Some(s.owner){
+                let _=ws.send(Message::Close(Some(axum::extract::ws::CloseFrame{code:1008,reason:"Login expired".into()}))).await;break
+            }if !s.scope.current(&app,s.owner).await.unwrap_or(false){s.cancel.cancel();break}},
+            r=changes.changed()=>{if r.is_err(){break}},
+            frame=ws.recv()=>match frame {
+                Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){break},
+                Some(Ok(Message::Text(t)))=>{#[derive(Deserialize)]struct Resize{r#type:String,cols:u16,rows:u16}
+                    let Ok(r)=serde_json::from_str::<Resize>(&t)else{break};if r.r#type!="resize"||!size(r.cols,r.rows)||s.input.try_send(Input::Resize(r.cols,r.rows)).is_err(){break}},
+                Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},_=>break
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_retains_exact_order_at_and_beyond_the_byte_limit() {
+        let (input, _) = mpsc::channel(1);
+        let (changed, _) = watch::channel(0);
+        let session = Session {
+            id: Uuid::new_v4(),
+            owner: ObjectId::new(),
+            profile: ObjectId::new(),
+            machine: None,
+            scope: vault::Scope {
+                profiles: vec![],
+                machines: vec![],
+            },
+            name: "u".into(),
+            machine_name: "fixture".into(),
+            created: 0,
+            request: None,
+            input,
+            cancel: CancellationToken::new(),
+            history: Default::default(),
+            changed,
+        };
+        session.append(&[1, 2]);
+        session.append(&vec![3; REPLAY]);
+        session.append(&[4, 5]);
+        let h = session.history.lock().unwrap();
+        assert_eq!(h.0, REPLAY as u64 + 4);
+        assert_eq!(h.1.len(), REPLAY);
+        assert!(h.1.iter().take(REPLAY - 2).all(|v| *v == 3));
+        assert!(h.1.iter().rev().take(2).copied().eq([5, 4]));
+    }
+}
