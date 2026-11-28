@@ -48,7 +48,8 @@ pub async fn hash_password(password: String) -> ApiResult<Document> {
 }
 
 pub fn valid_terminal_theme(theme: &str) -> bool {
-    matches!(theme, "default" | "one-dark" | "dracula" | "solarized-dark" | "light" | "ubuntu")
+    (1..=64).contains(&theme.len())
+        && theme.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub fn preferences(user: &Document) -> Value {

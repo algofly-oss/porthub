@@ -898,11 +898,13 @@ async fn account_changes_validate_credentials_pictures_and_session_revocation() 
         StatusCode::OK,
     )
     .await?;
-    let (_, _, theme) = case.call("PATCH", "/api/auth/preferences", &cookie, json!({"terminal_theme":"one-dark"}), &[]).await?;
-    ensure!(theme == json!({"nav_collapsed":true,"terminal_theme":"one-dark"}));
+    let (_, _, theme) = case.call("PATCH", "/api/auth/preferences", &cookie, json!({"terminal_theme":"new-theme-2026"}), &[]).await?;
+    ensure!(theme == json!({"nav_collapsed":true,"terminal_theme":"new-theme-2026"}));
     let (_, _, nav) = case.call("PATCH", "/api/auth/preferences", &cookie, json!({"nav_collapsed":true}), &[]).await?;
     ensure!(nav == theme);
-    case.status("PATCH", "/api/auth/preferences", &cookie, json!({"terminal_theme":"unknown"}), StatusCode::BAD_REQUEST).await?;
+    for invalid in ["".to_owned(), "two words".into(), "UPPER".into(), "theme.css".into(), "x".repeat(65)] {
+        case.status("PATCH", "/api/auth/preferences", &cookie, json!({"terminal_theme":invalid}), StatusCode::BAD_REQUEST).await?;
+    }
     ensure!(case
         .app
         .collection("users")

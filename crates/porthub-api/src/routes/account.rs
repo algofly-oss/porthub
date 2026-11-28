@@ -148,7 +148,7 @@ async fn preferences(
             }
             "terminal_theme" => {
                 let theme = value.as_str().filter(|t| accounts::valid_terminal_theme(t))
-                    .ok_or_else(|| ApiError::bad_request("Unknown terminal theme."))?;
+                    .ok_or_else(|| ApiError::bad_request("Invalid terminal theme ID."))?;
                 changes.insert("preferences.terminal_theme", theme);
             }
             _ => return Err(ApiError::bad_request("Unknown account preference.")),
