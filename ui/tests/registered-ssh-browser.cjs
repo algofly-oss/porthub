@@ -393,6 +393,10 @@ const { launchBrowser } = require("./browser.cjs");
       } else {
         await surface.locator(".xterm-screen").first().tap();
       }
+      await surface
+        .getByRole("tab", { name: "Luna", exact: true })
+        .locator("[data-stream-ready]")
+        .waitFor();
       await capture("single-terminal");
       await page.keyboard.type("echo hello");
       assert(

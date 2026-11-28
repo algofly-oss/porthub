@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   IconAlertCircle,
@@ -138,6 +138,18 @@ export default function Terminals({ owner }) {
       port: 22,
     };
   }
+  const [liveStreams, setLiveStreams] = useState({});
+  const streamState = useCallback(
+    (id, ready) =>
+      setLiveStreams((previous) => {
+        if (Boolean(previous[id]) === ready) return previous;
+        const next = { ...previous };
+        if (ready) next[id] = true;
+        else delete next[id];
+        return next;
+      }),
+    [],
+  );
   const [sessions, setSessions] = useState([]),
     [layout, setLayout] = useState(empty),
     [ready, setReady] = useState(false),
@@ -440,7 +452,7 @@ export default function Terminals({ owner }) {
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-11 items-center gap-1 border-b border-border bg-surface px-2 sm:px-4">
+        <div className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4">
           <div
             ref={tabstrip}
             role="tablist"
@@ -462,7 +474,7 @@ export default function Terminals({ owner }) {
                     ?.focus();
                 }
               }}
-              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 bg-surface px-2 text-sm sm:h-9 ${!group ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 rounded-lg bg-background px-2 text-sm sm:h-9 ${!group ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <IconServer size={16} />{" "}
               <span className={group ? "sr-only sm:not-sr-only" : ""}>
@@ -472,7 +484,7 @@ export default function Terminals({ owner }) {
             {layout.groups.map((g) => (
               <div
                 key={g.id}
-                className={`flex shrink-0 items-center rounded-lg border ${g === group ? "border-border bg-control" : "border-transparent hover:bg-control"}`}
+                className={`flex shrink-0 items-center rounded-xl ${g === group ? "bg-control" : "bg-surface hover:bg-accent"}`}
               >
                 <button
                   data-ssh-group={g.id}
@@ -549,7 +561,7 @@ export default function Terminals({ owner }) {
                     setDrop(null);
                   }}
                   onClick={() => setLayout((old) => ({ ...old, active: g.id }))}
-                  className={`inline-flex h-11 min-w-0 max-w-[min(8rem,32vw)] items-center rounded-lg sm:max-w-48 px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                  className={`inline-flex h-11 min-w-0 max-w-[min(8rem,32vw)] items-center rounded-lg sm:min-w-28 sm:max-w-48 px-2 text-sm sm:h-9 ${g === group ? "font-medium" : "text-muted-foreground"} ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
                   <span
                     {...touchDrag(g.id)}
@@ -558,18 +570,32 @@ export default function Terminals({ owner }) {
                   >
                     <IconGripVertical size={17} />
                   </span>
-                  <IconTerminal2
-                    size={15}
-                    className="mr-1.5 hidden shrink-0 align-middle text-muted-foreground md:inline-block"
-                  />
-                  <span className="min-w-0 truncate">{groupTitle(g)}</span>
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {groupTitle(g)}
+                  </span>
+                  <span
+                    className="relative ml-2 inline-flex shrink-0 text-muted-foreground"
+                    aria-hidden
+                  >
+                    {g.ids.length > 1 ? (
+                      <IconColumns2 size={15} />
+                    ) : (
+                      <IconTerminal2 size={15} />
+                    )}
+                    {liveStreams[g.focus] && (
+                      <span
+                        data-stream-ready
+                        className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500"
+                      />
+                    )}
+                  </span>
                 </button>
                 {g.ids.length === 1 && (
                   <button
                     type="button"
                     aria-label={`Close ${title(g.ids[0])} session`}
                     onClick={() => setEnding(g.ids[0])}
-                    className="mr-1 inline-flex h-11 w-7 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="order-first ml-1 inline-flex h-11 w-6 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <IconX size={14} />
                   </button>
@@ -616,7 +642,6 @@ export default function Terminals({ owner }) {
               onClick={openChooser}
             >
               <IconPlus size={18} />
-              <span className="hidden sm:inline">Add host</span>
             </Button>
           )}
           {group?.ids.length > 1 && (
@@ -842,6 +867,7 @@ export default function Terminals({ owner }) {
                         id={id}
                         autoFocus={id === group.focus}
                         onEnd={sessionEnded}
+                        onStreamState={streamState}
                       />
                       {drop?.paneId === id && (
                         <div

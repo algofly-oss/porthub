@@ -13,7 +13,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, autoFocus, onEnd }) {
+export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -98,6 +98,7 @@ export default function SessionPane({ id, autoFocus, onEnd }) {
             setMessage(event.truncated ? "Earlier output was truncated." : "");
             measure();
             readyTerminal.current = term;
+            onStreamState(id, true);
             if (selected.current) focusTerminal(term);
           }
         } catch {
@@ -106,6 +107,7 @@ export default function SessionPane({ id, autoFocus, onEnd }) {
       };
       socket.onclose = async (event) => {
         if (disposed) return;
+        onStreamState(id, false);
         if (event.code === 1000) {
           endCallback.current(id);
           return;
@@ -142,6 +144,7 @@ export default function SessionPane({ id, autoFocus, onEnd }) {
     });
     return () => {
       disposed = true;
+      onStreamState(id, false);
       readyTerminal.current = null;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
@@ -152,7 +155,7 @@ export default function SessionPane({ id, autoFocus, onEnd }) {
       }
       term?.dispose();
     };
-  }, [id, attempt]);
+  }, [id, attempt, onStreamState]);
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#000000]">
       {message && (
