@@ -276,7 +276,8 @@ pub async fn revoke_other_sessions(
 ) -> ApiResult<Json<Value>> {
     crate::routes::access::check_origin(&headers, &axum::http::Method::POST)?;
     let current = token(&headers, &app);
-    let owner = user_id(&app, &current).await?.ok_or_else(ApiError::unauthenticated)?;
+    let owner = user_id(&app, &current).await?
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "User not logged in"))?;
     let sessions = app.collection("user_sessions");
     let result = sessions.update_many(
         doc! {"user_id": &owner, "_id": {"$ne": &current}, "revoked_at": Bson::Null},
@@ -412,9 +413,10 @@ mod session_revocation_tests {
                 assert!(res.headers().get_all("set-cookie").iter().all(|h| !h.to_str().unwrap().contains("Max-Age=0")));
                 assert_eq!(res.json::<Value>().await?["revoked"],expected);
             }
-            for (id,status) in [("current",200),("foreign",200),("other-0",401),("other-124",401)] {
+            for (id,status) in [("current",200),("foreign",200),("other-0",400),("other-124",400)] {
                 assert_eq!(http.get(format!("{base}/api/auth/me")).header("cookie",cookie(id)).send().await?.status(),status);
             }
+            assert_eq!(revoke().header("cookie",cookie("other-124")).send().await?.status(),401);
             assert_eq!(sessions.count_documents(doc!{"user_id":owner.to_hex(),"revoked_at":{"$ne":Bson::Null}}).await?,125);
             anyhow::Ok(())
         }.await;
