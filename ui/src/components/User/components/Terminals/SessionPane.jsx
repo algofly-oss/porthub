@@ -82,6 +82,15 @@ export default function SessionPane({ id, autoFocus, onEnd, onStreamState }) {
         for (let i = 0; i < bytes.length; i += 32768)
           socket.send(bytes.subarray(i, i + 32768));
       }
+      term.attachCustomKeyEventHandler((event) => {
+        if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            event.isComposing || event.key.toLowerCase() !== "l") return true;
+        // Let the remote shell handle Ctrl+L while keeping focus in this pane.
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "keydown") sendInput(Uint8Array.of(0x0c));
+        return false;
+      });
       term.onData((data) => sendInput(encoder.encode(data)));
       term.onBinary((data) =>
         sendInput(Uint8Array.from(data, (c) => c.charCodeAt(0))),
