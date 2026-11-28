@@ -1,0 +1,286 @@
+const assert = require("node:assert/strict");
+const { launchBrowser } = require("./browser.cjs");
+(async () => {
+  const browser = await launchBrowser();
+  const { makeDemoData, handleDemoRequest } = await import(
+    "../src/shared/demo/data.mjs"
+  );
+  try {
+    for (const width of [1440, 402]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        serviceWorkers: "block",
+      });
+      await context.addInitScript(() => {
+        delete Object.getPrototypeOf(navigator).serviceWorker;
+      });
+      const page = await context.newPage(),
+        state = makeDemoData(),
+        sessions = [],
+        errors = [],
+        frames = [];
+      const base = new URL(process.env.PORTHUB_TEST_UI_URL);
+      assert(["localhost", "127.0.0.1"].includes(base.hostname));
+      const machines = [
+        {
+          id: "machine1",
+          name: "Luna",
+          privateAddresses: ["luna.phub", "10.203.0.5"],
+          publicAddresses: ["203.0.113.5"],
+        },
+      ];
+      const hosts = [
+        {
+          id: "miro",
+          name: "Miro",
+          host: "miro.example",
+          port: 22,
+          username: "operator",
+          method: "key",
+          jumpHosts: [],
+        },
+      ];
+      let trusted = false,
+        saved = null,
+        seq = 0;
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.routeWebSocket("**/api/ssh-sessions/*/stream", (socket) => {
+        socket.onMessage((m) => frames.push(m));
+        socket.send(JSON.stringify({ type: "ready", truncated: false }));
+        socket.send(Buffer.from("Restored prompt $ "));
+      });
+      await page.route("**/api/**", async (route) => {
+        const req = route.request(),
+          url = new URL(req.url()),
+          path = url.pathname,
+          method = req.method();
+        let body,
+          status = 200;
+        if (path === "/api/ssh-sessions") {
+          if (method === "GET") body = { sessions };
+          else {
+            const data = req.postDataJSON();
+            if (!trusted && !data.trustedFingerprint) {
+              status = 409;
+              body = {
+                detail: {
+                  code: "host_key_confirmation_required",
+                  hostId: data.hostId,
+                  host: "bastion.example",
+                  hopIndex: 0,
+                  algorithm: "ssh-ed25519",
+                  fingerprint: "SHA256:example",
+                },
+              };
+            } else {
+              if (!trusted) {
+                assert.equal(data.trustedHostId, data.hostId);
+                assert.equal(data.trustedHopIndex, 0);
+              }
+              trusted = true;
+              const host = hosts.find((h) => h.id === data.hostId);
+              body = {
+                id: "session-" + ++seq,
+                hostId: host.id,
+                name: host.name,
+                username: "operator",
+              };
+              sessions.push(body);
+            }
+          }
+        } else if (
+          path.startsWith("/api/ssh-sessions/") &&
+          method === "DELETE"
+        ) {
+          sessions.splice(
+            sessions.findIndex((s) => s.id === path.split("/").pop()),
+            1,
+          );
+          status = 204;
+        } else if (path === "/api/ssh-hosts" && method === "GET") {
+          body = { hosts, machines };
+        } else if (
+          path.startsWith("/api/ssh-hosts") &&
+          ["POST", "PUT"].includes(method)
+        ) {
+          saved = req.postDataJSON();
+          const metadata = ({
+            password,
+            privateKey,
+            passphrase,
+            certificate,
+            ...rest
+          }) => rest;
+          const id = method === "POST" ? "luna" : path.split("/").pop();
+          body = {
+            ...metadata(saved),
+            id,
+            jumpHosts: saved.jumpHosts.map(metadata),
+          };
+          const idx = hosts.findIndex((h) => h.id === id);
+          if (idx >= 0) hosts.splice(idx, 1, body);
+          else hosts.push(body);
+        } else if (path.startsWith("/api/ssh-hosts/") && method === "DELETE") {
+          hosts.splice(
+            hosts.findIndex((h) => h.id === path.split("/").pop()),
+            1,
+          );
+          status = 204;
+        } else {
+          try {
+            body = handleDemoRequest(
+              state,
+              method.toLowerCase(),
+              req.url(),
+              req.postDataJSON() || {},
+            );
+          } catch {
+            body = {};
+          }
+        }
+        return route.fulfill({
+          status,
+          contentType: "application/json",
+          body: status === 204 ? "" : JSON.stringify(body),
+        });
+      });
+      await page.goto(base + "home?view=terminals");
+      const surface = page.getByRole("region", {
+        name: "Terminals",
+        exact: true,
+      });
+      async function show() {
+        if (width === 402) await surface.getByLabel("Show hosts").click();
+      }
+      await show();
+      await surface.getByRole("button", { name: "Add host" }).click();
+      const dialog = page.getByRole("dialog"),
+        target = dialog.getByRole("group", { name: "Destination" });
+      await dialog.getByLabel("Host name", { exact: true }).fill("Luna");
+      await target.getByLabel("Address", { exact: true }).fill("Luna");
+      await page
+        .getByRole("option", {
+          name: "Luna · private · luna.phub",
+          exact: true,
+        })
+        .click();
+      await target.getByLabel("Username", { exact: true }).fill("operator");
+      await target.getByLabel("Password", { exact: true }).fill("test-only");
+      await dialog.getByLabel("Connection route").click();
+      await page.getByRole("option", { name: "Via custom jump hosts" }).click();
+      await dialog.getByLabel("Jump host", { exact: true }).click();
+      await page.getByRole("option", { name: "Miro", exact: true }).click();
+      const hop = dialog.getByRole("group", {
+        name: "Jump host 1",
+        exact: true,
+      });
+      await hop.getByLabel("Address", { exact: true }).fill("bastion.example");
+      await hop.getByLabel("Username", { exact: true }).fill("jump");
+      await hop.getByLabel("Password", { exact: true }).fill("hop-test");
+      await dialog
+        .getByRole("button", { name: "Add host", exact: true })
+        .click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(saved.host, "luna.phub");
+      assert.equal(saved.jumpHostId, "miro");
+      assert.equal(saved.machineId, "machine1");
+      assert.equal(saved.jumpHosts[0].host, "bastion.example");
+      assert.equal(saved.jumpHosts[0].password, "hop-test");
+      await surface
+        .getByRole("button", { name: "Connect to Luna", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Trust and connect" }).click();
+      await surface.getByRole("tab", { name: "Luna" }).waitFor();
+      const terminalInput = surface.locator(".xterm-helper-textarea").first();
+      await terminalInput.focus();
+      await page.keyboard.type("echo hello");
+      assert(
+        frames.some((m) => Buffer.isBuffer(m)),
+        "terminal input reaches the SSH websocket as bytes",
+      );
+      await show();
+      await surface
+        .getByRole("button", { name: "Connect to Miro", exact: true })
+        .click();
+      const tab1 = surface.getByRole("tab", { name: "Luna", exact: true }),
+        tab2 = surface.getByRole("tab", { name: "Miro", exact: true });
+      await tab2.waitFor();
+      if (width === 1440) {
+        await tab2.focus();
+        await page.keyboard.press("Alt+ArrowLeft");
+        assert.equal(
+          await surface.getByRole("tab").first().textContent(),
+          "Miro",
+        );
+        await tab2.dragTo(tab1);
+      } else {
+        await surface.getByLabel("Group with workspace").click();
+        await page.getByRole("option", { name: "Luna", exact: true }).click();
+      }
+      await surface.getByRole("separator").waitFor();
+      if (process.env.PORTHUB_TEST_SCREENSHOT_DIR)
+        await page.screenshot({
+          path:
+            process.env.PORTHUB_TEST_SCREENSHOT_DIR +
+            "/registered-ssh-" +
+            width +
+            ".png",
+        });
+      await surface.getByRole("separator").focus();
+      await page.keyboard.press("ArrowLeft");
+      await surface.getByRole("button", { name: "Focus view" }).click();
+      assert.equal(await surface.locator(".xterm").count(), 1);
+      await page.reload();
+      await surface.getByRole("tab", { name: /Luna \+1/ }).waitFor();
+      assert.equal(seq, 2);
+      await surface.getByRole("button", { name: "Split view" }).click();
+      await surface
+        .getByRole("button", { name: "Move Miro to separate tab" })
+        .click();
+      await surface.getByRole("tab", { name: "Miro", exact: true }).waitFor();
+      await surface.getByRole("button", { name: "Close Miro session" }).click();
+      await page
+        .getByRole("button", { name: "End session", exact: true })
+        .click();
+      await surface
+        .getByRole("button", { name: "Close Luna session" })
+        .waitFor();
+      assert.equal(sessions.length, 1);
+      assert(
+        frames.some(
+          (m) => typeof m === "string" && JSON.parse(m).type === "resize",
+        ),
+      );
+      await show();
+      await surface.getByLabel("Edit Luna").click();
+      assert.equal(
+        await target.getByLabel("Password", { exact: true }).inputValue(),
+        "",
+      );
+      await dialog.getByLabel("Connection route").click();
+      await page.getByRole("option", { name: "Via a saved SSH host" }).click();
+      await dialog.getByLabel("Jump host", { exact: true }).click();
+      await page.getByRole("option", { name: "Miro", exact: true }).click();
+      await dialog.getByRole("button", { name: "Save host" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(saved.jumpHostId, "miro");
+      assert.equal(saved.password, undefined);
+      await surface.getByLabel("Edit Luna").click();
+      await dialog.getByRole("button", { name: "Remove host" }).click();
+      await dialog.getByRole("button", { name: "Confirm removal" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(hosts.length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+      console.log(
+        "PASS saved host CRUD, inline/saved jumps, per-hop trust, tab grouping, pane resize, refresh and explicit close at " +
+          width,
+      );
+    }
+  } finally {
+    await browser.close();
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

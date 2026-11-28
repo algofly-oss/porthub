@@ -1,0 +1,478 @@
+import axios from "axios";
+import { useRef, useState } from "react";
+import { Autocomplete } from "@mantine/core";
+import { Button } from "@/components/ui/button";
+import SearchDropdown from "@/components/ui/search-dropdown";
+
+const field =
+  "mt-1 block w-full rounded-md border border-input bg-control px-3 py-2 text-base sm:text-sm";
+export function errorText(err, fallback) {
+  const detail = err?.response?.data?.detail;
+  return typeof detail === "string" ? detail : fallback;
+}
+
+function endpointDraft(profile, options) {
+  const selected = options.find(
+    (o) => o.address === profile?.host && o.machineId === profile?.machineId,
+  );
+  return {
+    address: selected?.value || profile?.host || "",
+    port: profile?.port || 22,
+    username: profile?.username || "",
+    method: profile?.method || "password",
+    password: "",
+    privateKey: "",
+    passphrase: "",
+    certificate: "",
+  };
+}
+function endpointValue(draft, options) {
+  const selected = options.find((o) => o.value === draft.address);
+  const result = {
+    host: selected?.address || draft.address.trim(),
+    machineId: selected?.machineId || null,
+    port: Number(draft.port),
+    username: draft.username.trim(),
+    method: draft.method,
+  };
+  for (const key of draft.method === "password"
+    ? ["password"]
+    : draft.method === "key"
+      ? ["privateKey", "passphrase"]
+      : ["privateKey", "passphrase", "certificate"]) {
+    if (draft[key]) result[key] = draft[key];
+  }
+  return result;
+}
+function EndpointFields({ draft, setDraft, original, options }) {
+  function update(key, value) {
+    setDraft({ ...draft, [key]: value });
+  }
+  const value = endpointValue(draft, options);
+  const canRetain =
+    original &&
+    original.method === draft.method &&
+    original.host === value.host &&
+    original.port === value.port &&
+    (original.machineId || null) === value.machineId;
+  const required =
+    !canRetain ||
+    !!(
+      draft.password ||
+      draft.privateKey ||
+      draft.passphrase ||
+      draft.certificate
+    );
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-3">
+        <label className="min-w-0 text-sm font-medium">
+          Address
+          <Autocomplete
+            aria-label="Address"
+            required
+            value={draft.address}
+            onChange={(v) => update("address", v)}
+            placeholder="Machine, hostname or IP address"
+            data={options.map((o) => o.value)}
+            limit={25}
+            withinPortal={false}
+            zIndex={420}
+            maxDropdownHeight={220}
+            dropdownPosition="flip"
+            classNames={{
+              input:
+                "!h-10 !rounded-md !border-input !bg-control !text-base !text-foreground sm:!text-sm",
+              dropdown: "!bg-dialog !text-foreground",
+              item: "!text-foreground data-[hovered]:!bg-accent",
+            }}
+            className="mt-1"
+          />
+        </label>
+        <label className="text-sm font-medium">
+          Port
+          <input
+            required
+            type="number"
+            min={1}
+            max={65535}
+            value={draft.port}
+            onChange={(e) => update("port", e.target.value)}
+            className={field}
+          />
+        </label>
+      </div>
+      <label className="block text-sm font-medium">
+        Username
+        <input
+          required
+          autoComplete="off"
+          className={field}
+          value={draft.username}
+          onChange={(e) => update("username", e.target.value)}
+        />
+      </label>
+      <div className="text-sm font-medium">
+        Authentication
+        <SearchDropdown
+          aria-label="Authentication"
+          className="mt-1 w-full"
+          value={draft.method}
+          onChange={(e) =>
+            setDraft({
+              ...draft,
+              method: e.target.value,
+              password: "",
+              privateKey: "",
+              passphrase: "",
+              certificate: "",
+            })
+          }
+        >
+          <option value="password">Password</option>
+          <option value="key">Private key</option>
+          <option value="certificate">SSH certificate</option>
+        </SearchDropdown>
+      </div>
+      {canRetain && (
+        <p className="text-xs text-muted-foreground">
+          Leave credential fields empty to keep the saved authentication.
+        </p>
+      )}
+      {draft.method === "password" ? (
+        <label className="block text-sm font-medium">
+          Password
+          <input
+            required={required}
+            type="password"
+            autoComplete="new-password"
+            className={field}
+            value={draft.password}
+            onChange={(e) => update("password", e.target.value)}
+          />
+        </label>
+      ) : (
+        <>
+          <label className="block text-sm font-medium">
+            Private key
+            <textarea
+              rows={3}
+              required={required}
+              spellCheck={false}
+              className={field + " font-mono"}
+              value={draft.privateKey}
+              onChange={(e) => update("privateKey", e.target.value)}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Key passphrase (optional)
+            <input
+              type="password"
+              autoComplete="new-password"
+              className={field}
+              value={draft.passphrase}
+              onChange={(e) => update("passphrase", e.target.value)}
+            />
+          </label>
+          {draft.method === "certificate" && (
+            <label className="block text-sm font-medium">
+              SSH certificate
+              <textarea
+                required={required}
+                rows={3}
+                spellCheck={false}
+                className={field + " font-mono"}
+                value={draft.certificate}
+                onChange={(e) => update("certificate", e.target.value)}
+              />
+            </label>
+          )}
+        </>
+      )}
+      {original?.fingerprint && (
+        <p className="break-all text-xs text-muted-foreground">
+          Trusted host key <code>{original.fingerprint}</code>
+        </p>
+      )}
+    </div>
+  );
+}
+export default function SshHostEditor({
+  profile,
+  hosts,
+  machines,
+  onSaved,
+  onRemoved,
+}) {
+  const options = machines.flatMap((machine) =>
+    ["private", "public"].flatMap((route) =>
+      [...new Set(machine[route + "Addresses"] || [])].map((address) => ({
+        value: `${machine.name} · ${route} · ${address}`,
+        address,
+        machineId: route === "private" ? machine.id : null,
+      })),
+    ),
+  );
+  const existing = !!profile?.id;
+  const [name, setName] = useState(profile?.name || "");
+  const [target, setTarget] = useState(() => endpointDraft(profile, options));
+  const [jump, setJump] = useState(profile?.jumpHostId || "");
+  const [hops, setHops] = useState(() =>
+    (profile?.jumpHosts || []).map((hop, i) => ({
+      key: i,
+      draft: endpointDraft(hop, options),
+    })),
+  );
+  const serial = useRef(hops.length);
+  const [mode, setMode] = useState(
+    hops.length ? "custom" : jump ? "saved" : "direct",
+  );
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [removing, setRemoving] = useState(false);
+  const choices = hosts.filter((host) => {
+    const seen = new Set([profile?.id]);
+    for (
+      let current = host;
+      current;
+      current = hosts.find((h) => h.id === current.jumpHostId)
+    ) {
+      if (seen.has(current.id)) return false;
+      seen.add(current.id);
+    }
+    return true;
+  });
+  function addHop() {
+    const key = serial.current++;
+    setHops((old) => [...old, { key, draft: endpointDraft(null, options) }]);
+  }
+  function reorder(index, delta) {
+    setHops((old) => {
+      const next = [...old];
+      [next[index], next[index + delta]] = [next[index + delta], next[index]];
+      return next;
+    });
+  }
+  async function save(e) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        ...endpointValue(target, options),
+        jumpHostId: mode === "direct" ? null : jump || null,
+        jumpHosts:
+          mode === "custom"
+            ? hops.map((h) => endpointValue(h.draft, options))
+            : [],
+      };
+      const { data } = existing
+        ? await axios.put("/api/ssh-hosts/" + profile.id, payload)
+        : await axios.post("/api/ssh-hosts", payload);
+      onSaved(typeof data.host === "object" ? data.host : data);
+    } catch (err) {
+      setError(errorText(err, "Could not save the host."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setError("");
+    setBusy(true);
+    try {
+      await axios.delete("/api/ssh-hosts/" + profile.id);
+      onRemoved(profile.id);
+    } catch (err) {
+      setError(errorText(err, "Could not remove the host."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={save} className="space-y-4">
+      <fieldset disabled={busy} className="space-y-3">
+        <label className="block text-sm font-medium">
+          Host name
+          <input
+            required
+            className={field}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoComplete="off"
+            placeholder="Production server"
+          />
+        </label>
+        <div role="group" aria-label="Destination">
+          <EndpointFields
+            draft={target}
+            setDraft={setTarget}
+            original={existing ? profile : null}
+            options={options}
+          />
+        </div>
+        <div className="border-t border-border pt-3 text-sm font-medium">
+          Connection route
+          <SearchDropdown
+            aria-label="Connection route"
+            className="mt-1 w-full"
+            value={mode}
+            onChange={(e) => {
+              const m = e.target.value;
+              setMode(m);
+              if (m === "custom" && !hops.length) addHop();
+            }}
+          >
+            <option value="direct">Direct connection</option>
+            {choices.length > 0 && (
+              <option value="saved">Via a saved SSH host</option>
+            )}
+            <option value="custom">Via custom jump hosts</option>
+          </SearchDropdown>
+        </div>
+        {(mode === "saved" || (mode === "custom" && choices.length > 0)) && (
+          <div className="text-sm font-medium">
+            {mode === "custom"
+              ? "Start from a saved host (optional)"
+              : "Jump host"}
+            <SearchDropdown
+              aria-label="Jump host"
+              className="mt-1 w-full"
+              value={jump || (mode === "custom" ? "direct" : "")}
+              onChange={(e) =>
+                setJump(e.target.value === "direct" ? "" : e.target.value)
+              }
+            >
+              {mode === "custom" ? (
+                <option value="direct">Start directly</option>
+              ) : (
+                <option value="">Choose a saved host</option>
+              )}
+              {choices.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </SearchDropdown>
+          </div>
+        )}
+        {mode === "custom" && (
+          <div className="space-y-3">
+            {hops.map(({ key, draft }, i) => (
+              <fieldset
+                key={key}
+                className="space-y-2 rounded-lg border border-border p-3"
+              >
+                <legend className="px-1 text-sm font-medium">
+                  Jump host {i + 1}
+                </legend>
+                <EndpointFields
+                  draft={draft}
+                  setDraft={(updated) =>
+                    setHops((old) =>
+                      old.map((h) =>
+                        h.key === key ? { ...h, draft: updated } : h,
+                      ),
+                    )
+                  }
+                  original={profile?.jumpHosts?.[i]}
+                  options={options}
+                />
+                <div className="flex flex-wrap gap-1">
+                  {hops.length > 1 && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!i}
+                        onClick={() => reorder(i, -1)}
+                      >
+                        Move earlier
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={i === hops.length - 1}
+                        onClick={() => reorder(i, 1)}
+                      >
+                        Move later
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setHops((old) => old.filter((h) => h.key !== key));
+                      if (hops.length === 1) setMode("direct");
+                    }}
+                  >
+                    Remove hop
+                  </Button>
+                </div>
+              </fieldset>
+            ))}
+            {hops.length < 8 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={addHop}
+              >
+                Add another jump host
+              </Button>
+            )}
+          </div>
+        )}
+        {removing ? (
+          <div className="space-y-2">
+            <p className="text-sm">
+              Remove {profile.name} from your saved hosts?
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" onClick={remove}>
+                Confirm removal
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setRemoving(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex justify-between gap-2">
+            <Button
+              disabled={mode === "saved" && !jump}
+              type="submit"
+              size="sm"
+            >
+              {existing ? "Save host" : "Add host"}
+            </Button>
+            {existing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setRemoving(true)}
+              >
+                Remove host
+              </Button>
+            )}
+          </div>
+        )}
+      </fieldset>
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}

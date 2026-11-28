@@ -1,6 +1,7 @@
 import {
   IconServer,
   IconKeyboard,
+  IconTerminal2,
   IconPhoto,
   IconLayoutBoard,
   IconArrowsLeftRight,
@@ -31,6 +32,7 @@ export default function UserNavBar({
   const items = [
     ["Dashboard", "Dashboard", IconLayoutDashboard],
     ["Home", "Machines", IconServer],
+    ...(!demo ? [["Terminals", "Terminals", IconTerminal2]] : []),
     ["Access", "Rules", IconRoute],
     ["Proxy", "Proxies", IconWorld],
     ["Traffic", "Traffic", IconActivity],
