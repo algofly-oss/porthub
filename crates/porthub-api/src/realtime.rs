@@ -218,6 +218,14 @@ impl Hub {
             self.disconnect(&sid);
         }
     }
+    pub(crate) fn other_session_tokens(&self, owner: &str, current: &str) -> Vec<String> {
+        let registry = self.registry();
+        registry.users.get(owner).into_iter().flatten()
+            .filter_map(|sid| match &registry.peers.get(sid)?.principal {
+                Principal::User { token, .. } if token.as_ref() != current => Some(token.to_string()),
+                _ => None,
+            }).collect::<BTreeSet<_>>().into_iter().collect()
+    }
     pub fn disconnect_session(&self, token: &str) {
         let sids:Vec<_>=self.registry().peers.iter().filter(|(_,peer)|matches!(&peer.principal,Principal::User {token:session,..} if session.as_ref()==token))
             .map(|(sid,_)|sid.clone()).collect();

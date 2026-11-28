@@ -268,6 +268,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/auth/signout", post(auth::signout))
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/sessions", get(auth::sessions))
+        .route("/api/auth/sessions/revoke-others", post(auth::revoke_other_sessions))
         .route(
             "/api/auth/sessions/{session_id}",
             axum::routing::delete(auth::revoke_session),

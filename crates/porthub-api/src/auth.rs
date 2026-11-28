@@ -270,6 +270,32 @@ pub async fn sessions(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiRes
     Ok(Json(json!({"data":data})))
 }
 
+pub async fn revoke_other_sessions(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    crate::routes::access::check_origin(&headers, &axum::http::Method::POST)?;
+    let current = token(&headers, &app);
+    let owner = user_id(&app, &current).await?.ok_or_else(ApiError::unauthenticated)?;
+    let sessions = app.collection("user_sessions");
+    let result = sessions.update_many(
+        doc! {"user_id": &owner, "_id": {"$ne": &current}, "revoked_at": Bson::Null},
+        doc! {"$set": {"revoked_at": DateTime::now()}},
+    ).await?;
+
+    // Look up only connected devices. A new login concurrent with the bulk
+    // update still has a valid token and must keep its socket.
+    let live = app.realtime.other_session_tokens(&owner, &current);
+    if !live.is_empty() {
+        let mut revoked = sessions.find(doc! {"user_id": owner, "_id": {"$in":live}, "revoked_at":{"$ne":Bson::Null}})
+            .projection(doc! {"_id":1}).await?;
+        while let Some(session) = revoked.try_next().await? {
+            if let Ok(token) = session.get_str("_id") { app.realtime.disconnect_session(token); }
+        }
+    }
+    Ok(Json(json!({"revoked":result.modified_count})))
+}
+
 pub async fn revoke_session(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -342,4 +368,57 @@ pub async fn renew_session(
         _ => {},
     }
     response
+}
+
+#[cfg(test)]
+mod session_revocation_tests {
+    use super::*;
+    use axum::routing::{get, post};
+    use std::future::IntoFuture;
+
+    #[tokio::test]
+    #[ignore = "requires isolated MongoDB"]
+    async fn revoke_others_preserves_current_and_foreign_sessions_beyond_list_limit() -> anyhow::Result<()> {
+        let db = mongodb::Client::with_uri_str(std::env::var("PORTHUB_TEST_MONGO_URI")?).await?
+            .database(&format!("ph_logout_{}", uuid::Uuid::new_v4().simple()));
+        let app = Arc::new(App::new(Default::default(), db.clone()));
+        let exercise = async {
+            let owner = ObjectId::new();
+            let foreign = ObjectId::new();
+            db.collection::<Document>("users").insert_many([
+                doc! {"_id":owner, "username":"fixture"}, doc! {"_id":foreign,"username":"other"}
+            ]).await?;
+            let sessions = db.collection::<Document>("user_sessions");
+            let mut records: Vec<_> = (0..125).map(|i| doc! {"_id": format!("other-{i}"), "user_id":owner.to_hex(), "revoked_at":Bson::Null}).collect();
+            records.push(doc! {"_id":"current","user_id":owner.to_hex(),"revoked_at":Bson::Null});
+            records.push(doc! {"_id":"foreign","user_id":foreign.to_hex(),"revoked_at":Bson::Null});
+            sessions.insert_many(records).await?;
+
+            let router = axum::Router::new()
+                .route("/api/auth/sessions/revoke-others", post(revoke_other_sessions))
+                .route("/api/auth/me", get(me))
+                .layer(axum::middleware::from_fn_with_state(app.clone(), renew_session))
+                .with_state(app.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let base = format!("http://{}",listener.local_addr()?);
+            let _server = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(axum::serve(listener,router).into_future()));
+            let http = reqwest::Client::new();
+            let revoke = || http.post(format!("{base}/api/auth/sessions/revoke-others"));
+            let cookie = |id:&str| format!("{}={id}",app.config.session_cookie);
+            assert_eq!(revoke().send().await?.status(),401);
+            assert_eq!(revoke().header("cookie",cookie("current")).header("origin","https://foreign.invalid").send().await?.status(),403);
+            for expected in [125, 0] {
+                let res = revoke().header("cookie",cookie("current")).send().await?.error_for_status()?;
+                assert!(res.headers().get_all("set-cookie").iter().all(|h| !h.to_str().unwrap().contains("Max-Age=0")));
+                assert_eq!(res.json::<Value>().await?["revoked"],expected);
+            }
+            for (id,status) in [("current",200),("foreign",200),("other-0",401),("other-124",401)] {
+                assert_eq!(http.get(format!("{base}/api/auth/me")).header("cookie",cookie(id)).send().await?.status(),status);
+            }
+            assert_eq!(sessions.count_documents(doc!{"user_id":owner.to_hex(),"revoked_at":{"$ne":Bson::Null}}).await?,125);
+            anyhow::Ok(())
+        }.await;
+        db.drop().await?;
+        exercise
+    }
 }
