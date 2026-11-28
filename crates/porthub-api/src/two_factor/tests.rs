@@ -51,12 +51,13 @@ async fn exercise(app: Arc<App>) -> Result<()> {
         .route("/api/auth/signout", post(crate::auth::signout))
         .route("/api/auth/me", get(crate::auth::me))
         .route("/api/auth/settings", get(crate::auth::settings))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), crate::auth::renew_session))
         .with_state(app.clone());
     let _server =
         AbortOnDropHandle::new(tokio::spawn(
             async move { axum::serve(listener, routes).await },
         ));
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()?;
     let new_account = |name: &str| {
         let name = name.to_owned();
         let app = app.clone();

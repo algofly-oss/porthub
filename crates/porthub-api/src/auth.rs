@@ -314,7 +314,14 @@ pub async fn renew_session(
     let path = request.uri().path();
     let deletion = request.method() == axum::http::Method::DELETE
         && (path == "/api/auth/delete" || path.starts_with("/api/admin/users/"));
-    let _lifecycle = if path.starts_with("/api/") && path != "/api/auth/signin"
+    // These POST handlers take the lifecycle guard themselves. Holding an
+    // outer read guard would deadlock their writes (or nested reads behind
+    // a queued writer). Session renewal below still applies to their replies.
+    let guarded_auth = request.method() == axum::http::Method::POST && matches!(path,
+        "/api/auth/signin" | "/api/auth/2fa/enroll" | "/api/auth/2fa/verify" |
+        "/api/auth/2fa/confirm" | "/api/auth/2fa/recovery" | "/api/auth/2fa/disable"
+    );
+    let _lifecycle = if path.starts_with("/api/") && !guarded_auth
         && !deletion && !value.is_empty()
         && user_id(&app, &value).await.ok().flatten().is_some()
     { Some(app.account_lifecycle.read().await) } else { None };
