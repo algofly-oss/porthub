@@ -20,9 +20,9 @@ import { errorText } from "./SshHostEditor";
 const grid =
   "grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr))]";
 const tile =
-  "group flex min-h-[4.25rem] min-w-0 items-center rounded-xl bg-white pr-1.5 shadow-sm transition-colors hover:bg-slate-100 dark:bg-[#2a2c40] dark:shadow-none dark:hover:bg-[#35384e]";
+  "group flex min-h-[4.25rem] min-w-0 items-center rounded-xl bg-surface pr-1.5 shadow-sm transition-colors hover:bg-accent";
 const action =
-  "inline-flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 hover:text-slate-900 dark:text-[#afb3c9] dark:hover:text-white [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100";
+  "inline-flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100";
 const dragType = "application/x-porthub-ssh-host";
 function HostBadge({ machine, busy }) {
   const metadata = [machine?.os, machine?.platform, machine?.distro]
@@ -48,10 +48,10 @@ function HostBadge({ machine, busy }) {
           ? "bg-[#53597b]"
           : os === "linux"
             ? "bg-[#78542a]"
-            : "bg-[#4e5692]";
+            : "bg-control text-muted-foreground";
   return (
     <span
-      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${color}`}
+      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${os ? "text-white" : ""} ${color}`}
       title={machine?.distro || os || "SSH host"}
     >
       {busy ? (
@@ -159,14 +159,14 @@ export default function HostCatalog({
       <div
         role="tabpanel"
         aria-label="My machines"
-        className="min-h-0 flex-1 overflow-y-auto bg-slate-50 text-slate-900 dark:bg-[#1d1f30] dark:text-[#f2f3fa]"
+        className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground"
       >
-        <header className="flex min-h-14 flex-wrap items-center gap-2 border-b border-slate-200 bg-white/60 px-3 py-2 dark:border-[#323448] dark:bg-[#242638] sm:px-5">
+        <header className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 sm:px-5">
           <Button
             aria-label="Add host"
             size="sm"
-            variant="outline"
-            className="h-10 shrink-0 gap-1.5 rounded-lg bg-control px-3 sm:h-9"
+            variant="ghost"
+            className="h-10 shrink-0 gap-1.5 px-2 text-sm font-medium sm:h-8"
             disabled={!ready}
             onClick={openChooser}
           >
@@ -174,8 +174,8 @@ export default function HostCatalog({
           </Button>
           <Button
             size="sm"
-            variant="outline"
-            className="h-10 gap-1.5 rounded-lg px-3 sm:h-9"
+            variant="ghost"
+            className="h-10 shrink-0 gap-1.5 px-2 text-sm font-medium sm:h-8"
             disabled={!ready}
             onClick={() => editFolder({ id: null, name: "" })}
           >
@@ -183,7 +183,7 @@ export default function HostCatalog({
             New group
           </Button>
           {(hosts.length > 0 || folders.length > 0) && (
-            <label className="flex min-w-0 basis-full items-center sm:flex-1 sm:basis-auto gap-2 rounded-lg bg-slate-100 px-2 dark:bg-[#303347] sm:max-w-xs">
+            <label className="flex min-w-0 basis-full items-center sm:flex-1 sm:basis-auto gap-2 rounded-lg bg-control px-2 sm:max-w-xs">
               <IconSearch size={15} />
               <input
                 type="search"
@@ -255,7 +255,7 @@ export default function HostCatalog({
                       }}
                       className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left"
                     >
-                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0b587f] text-white">
+                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-control text-muted-foreground">
                         <IconFolders size={21} />
                       </span>
                       <span className="min-w-0">

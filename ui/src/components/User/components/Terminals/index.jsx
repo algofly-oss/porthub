@@ -440,7 +440,7 @@ export default function Terminals({ owner }) {
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-12 items-center gap-1 border-b border-border bg-surface px-2 dark:border-[#34364b] dark:bg-[#171927] sm:px-4">
+        <div className="flex min-h-11 items-center gap-1 border-b border-border bg-surface px-2 sm:px-4">
           <div
             ref={tabstrip}
             role="tablist"
@@ -462,7 +462,7 @@ export default function Terminals({ owner }) {
                     ?.focus();
                 }
               }}
-              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:h-9 ${!group ? "border-border bg-control font-medium text-foreground" : "border-transparent bg-surface text-muted-foreground hover:bg-control"}`}
+              className={`sticky left-0 z-10 inline-flex h-11 shrink-0 items-center gap-2 bg-surface px-2 text-sm sm:h-9 ${!group ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               <IconServer size={16} />{" "}
               <span className={group ? "sr-only sm:not-sr-only" : ""}>
