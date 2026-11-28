@@ -880,7 +880,7 @@ export default function Terminals({ owner }) {
                           <IconX size={15} />
                         </IconButton>
                       </div>
-                      <SessionPane id={id} />
+                      <SessionPane id={id} autoFocus={id === group.focus} />
                     </section>
                   </Fragment>
                 ))}

@@ -321,8 +321,13 @@ const { launchBrowser } = require("./browser.cjs");
         .click();
       await page.getByRole("button", { name: "Trust and connect" }).click();
       await surface.getByRole("tab", { name: "Luna" }).waitFor();
-      const terminalInput = surface.locator(".xterm-helper-textarea").first();
-      await terminalInput.focus();
+      if (width === 1440) {
+        await page.waitForFunction(() =>
+          document.activeElement?.classList.contains("xterm-helper-textarea"),
+        );
+      } else {
+        await surface.locator(".xterm-screen").first().tap();
+      }
       await page.keyboard.type("echo hello");
       assert(
         frames.some((m) => Buffer.isBuffer(m)),

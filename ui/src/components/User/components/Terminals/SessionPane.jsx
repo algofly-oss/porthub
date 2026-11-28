@@ -1,8 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
-export default function SessionPane({ id }) {
+function focusTerminal(term) {
+  if (document.querySelector('[role="dialog"]')) return;
+  const active = document.activeElement;
+  if (
+    active?.isContentEditable ||
+    (active?.matches("input,textarea,select") &&
+      !active.classList.contains("xterm-helper-textarea"))
+  )
+    return;
+  term?.focus();
+}
+
+export default function SessionPane({ id, autoFocus }) {
   const element = useRef(null);
+  const selected = useRef(autoFocus);
+  const readyTerminal = useRef(null);
+  useEffect(() => {
+    selected.current = autoFocus;
+    if (autoFocus) focusTerminal(readyTerminal.current);
+  }, [autoFocus]);
   const [message, setMessage] = useState("Connecting…");
   const [attempt, setAttempt] = useState(0);
   const [ended, setEnded] = useState(false);
@@ -76,6 +94,8 @@ export default function SessionPane({ id }) {
           if (event.type === "ready") {
             setMessage(event.truncated ? "Earlier output was truncated." : "");
             measure();
+            readyTerminal.current = term;
+            if (selected.current) focusTerminal(term);
           }
         } catch {
           setMessage("Invalid terminal response.");
@@ -115,6 +135,7 @@ export default function SessionPane({ id }) {
     });
     return () => {
       disposed = true;
+      readyTerminal.current = null;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       resize?.disconnect();
