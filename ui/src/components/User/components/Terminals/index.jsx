@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   IconArrowBarToRight,
+  IconArrowUpRight,
   IconColumns2,
   IconFocus2,
   IconGripVertical,
@@ -609,29 +610,38 @@ export default function Terminals({ owner }) {
                   {filteredHosts.map((host) => (
                     <li
                       key={host.id}
-                      className="flex min-w-0 items-center gap-1 rounded-xl border border-border bg-surface p-2 transition-colors hover:border-primary/40"
+                      className="group flex min-w-0 items-center rounded-xl border border-border bg-surface pr-1.5 transition-colors hover:border-muted-foreground/40 hover:bg-control"
                     >
                       <button
                         type="button"
                         aria-label={`Connect to ${host.name}`}
                         disabled={!ready || connecting}
                         onClick={() => connect(host)}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded px-2 py-2 text-left hover:bg-accent"
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-4 py-4 text-left"
                       >
                         <IconTerminal2
                           size={19}
-                          className="box-content shrink-0 rounded-lg bg-control p-2.5 text-foreground"
+                          className="shrink-0 text-muted-foreground group-hover:text-foreground"
                         />
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-semibold">
+                          <span className="block truncate text-base font-semibold leading-6">
                             {host.name}
                           </span>
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span className="block truncate font-mono text-xs leading-5 text-muted-foreground">
                             {host.username}@{host.host}
+                            {host.port && Number(host.port) !== 22
+                              ? `:${host.port}`
+                              : ""}
                           </span>
                         </span>
+                        <IconArrowUpRight
+                          size={15}
+                          aria-hidden
+                          className="ml-auto shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                        />
                       </button>
                       <IconButton
+                        className="h-11 w-11 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground sm:h-8 sm:w-8"
                         label={`Edit ${host.name}`}
                         onClick={() => setSettings(host)}
                       >

@@ -180,6 +180,8 @@ const { launchBrowser } = require("./browser.cjs");
       await page.reload();
       await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
       await capture("catalog");
+      await surface.getByRole("button", { name: "Connect to Miro" }).hover();
+      await capture("catalog-hover");
       const search = surface.getByRole("searchbox", { name: "Search hosts" });
       await search.fill("miro.example");
       await surface
