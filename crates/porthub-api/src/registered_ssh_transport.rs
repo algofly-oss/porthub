@@ -24,20 +24,31 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
-    sync::oneshot,
+    sync::{oneshot, watch},
     time::Instant,
 };
 use uuid::Uuid;
 
 pub const HEADER: &str = "x-porthub-ssh-dial";
 const WAIT: Duration = Duration::from_secs(20);
+const OFFER_LEASE: Duration = Duration::from_secs(2);
 struct Pending {
     owner: ObjectId,
     machine: ObjectId,
     port: u16,
     expires: Instant,
-    offered: bool,
+    redeliver_at: watch::Sender<Option<Instant>>,
     ready: oneshot::Sender<ApiResult<DuplexStream>>,
+}
+impl Pending {
+    fn eligible(&self, machine: ObjectId, now: Instant) -> bool {
+        self.machine == machine
+            && self.expires > now
+            && self
+                .redeliver_at
+                .borrow()
+                .is_none_or(|deadline| deadline <= now)
+    }
 }
 #[derive(Default)]
 pub struct Hub(Mutex<HashMap<Uuid, Pending>>);
@@ -50,7 +61,7 @@ impl Hub {
             .lock()
             .unwrap()
             .values()
-            .any(|p| p.machine == machine && !p.offered && p.expires > Instant::now())
+            .any(|p| p.eligible(machine, Instant::now()))
     }
     pub(crate) fn deliver(&self, id: &str, headers: &mut HeaderMap) {
         let Ok(machine) = ObjectId::parse_str(id) else {
@@ -59,14 +70,16 @@ impl Hub {
         let mut entries = self.0.lock().unwrap();
         if let Some((ticket, p)) = entries
             .iter_mut()
-            .find(|(_, p)| p.machine == machine && !p.offered && p.expires > Instant::now())
+            .filter(|(_, p)| p.eligible(machine, Instant::now()))
+            .min_by_key(|(_, p)| *p.redeliver_at.borrow())
         {
             headers.insert(
                 HEADER,
                 HeaderValue::from_str(&format!("{ticket}/{}", p.port))
                     .expect("UUID and port are valid header text"),
             );
-            p.offered = true;
+            p.redeliver_at
+                .send_replace(Some(Instant::now() + OFFER_LEASE));
         }
     }
 }
@@ -109,6 +122,7 @@ pub async fn dial(
     }
     let ticket = Uuid::new_v4();
     let (ready, rx) = oneshot::channel();
+    let (redeliver_at, mut offers) = watch::channel(None);
     {
         let mut entries = app.ssh_transport.0.lock().unwrap();
         if entries.len() >= 256 || entries.values().filter(|p| p.machine == machine).count() >= 8 {
@@ -123,15 +137,37 @@ pub async fn dial(
                 owner,
                 machine,
                 port,
-                offered: false,
+                redeliver_at,
                 expires: Instant::now() + WAIT,
                 ready,
             },
         );
     }
     let _guard = Ticket(&app.ssh_transport, ticket);
-    app.config_signals.changed(&machine.to_hex());
-    tokio::time::timeout(WAIT, rx)
+    let id = machine.to_hex();
+    app.config_signals.changed(&id);
+    // A config HTTP response can be cancelled after its headers are prepared.
+    // Wake the next long poll when its offer lease expires. This future exists
+    // only while the original dial is pending and stops at claim or timeout.
+    let wait_for_claim = async {
+        tokio::pin!(rx);
+        loop {
+            tokio::select! {
+                result = &mut rx => return result,
+                changed = offers.changed() => {
+                    if changed.is_err() { return rx.await; }
+                    let deadline = *offers.borrow_and_update();
+                    if let Some(deadline) = deadline {
+                        tokio::select! {
+                            result = &mut rx => return result,
+                            _ = tokio::time::sleep_until(deadline) => app.config_signals.changed(&id),
+                        }
+                    }
+                }
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, wait_for_claim)
         .await
         .map_err(|_| {
             ApiError::new(
@@ -169,7 +205,7 @@ async fn claim(
     let pending = {
         let mut entries = app.ssh_transport.0.lock().unwrap();
         let p = entries.get(&ticket).ok_or_else(missing)?;
-        if !p.offered
+        if p.redeliver_at.borrow().is_none()
             || p.expires <= Instant::now()
             || machine.get_object_id("_id").ok() != Some(p.machine)
             || machine.get_object_id("user_id").ok() != Some(p.owner)
@@ -235,8 +271,8 @@ async fn bridge(socket: WebSocket, wire: DuplexStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_intended_machine_gets_pending_ticket_once() {
+    #[tokio::test]
+    async fn unclaimed_ticket_is_redelivered_only_after_lease_to_intended_machine() {
         let hub = Hub::default();
         let machine = ObjectId::new();
         let foreign = ObjectId::new();
@@ -249,7 +285,7 @@ mod tests {
                 machine,
                 port: 2202,
                 expires: Instant::now() + WAIT,
-                offered: false,
+                redeliver_at: watch::channel(None).0,
                 ready,
             },
         );
@@ -263,6 +299,12 @@ mod tests {
         assert!(!hub.wants_delivery(&machine.to_hex()));
         hub.deliver(&machine.to_hex(), &mut h);
         assert!(h.is_empty());
+        tokio::time::sleep(OFFER_LEASE).await;
+        hub.deliver(&foreign.to_hex(), &mut h);
+        assert!(h.is_empty());
+        assert!(hub.wants_delivery(&machine.to_hex()));
+        hub.deliver(&machine.to_hex(), &mut h);
+        assert_eq!(h[HEADER].to_str().unwrap(), format!("{ticket}/2202"));
         drop(Ticket(&hub, ticket));
         assert!(hub.0.lock().unwrap().is_empty());
     }
@@ -298,6 +340,11 @@ mod tests {
             }
             let mut h = HeaderMap::new();
             app.ssh_transport.deliver(&id, &mut h);
+            let first_offer = h.remove(HEADER).unwrap();
+            let signal = app.config_signals.subscribe(&id);
+            tokio::time::timeout(OFFER_LEASE + Duration::from_secs(1), signal.notified()).await?;
+            app.ssh_transport.deliver(&id, &mut h);
+            assert_eq!(h[HEADER], first_offer);
             let (ticket, port) = h[HEADER].to_str()?.split_once('/').unwrap();
             assert_eq!(port, "2202");
             let connect = |id: ObjectId, token: &str| -> anyhow::Result<_> {
@@ -311,8 +358,16 @@ mod tests {
             };
             assert!(connect(other, "other-fixture")?.await.is_err());
             assert!(connect(machine, "incorrect")?.await.is_err());
-            let (mut ws, _) = connect(machine, "fixture-enrollment")?.await?;
-            assert!(connect(machine, "fixture-enrollment")?.await.is_err());
+            let (a, b) = tokio::join!(
+                connect(machine, "fixture-enrollment")?,
+                connect(machine, "fixture-enrollment")?
+            );
+            assert_ne!(
+                a.is_ok(),
+                b.is_ok(),
+                "exactly one concurrent claim must win"
+            );
+            let (mut ws, _) = a.or(b)?;
             let mut stream = req.await?.map_err(|e| anyhow::anyhow!("{}", e.detail))?;
             stream.write_all(b"SSH-2.0-client\r\n").await?;
             assert_eq!(
