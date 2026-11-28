@@ -160,15 +160,21 @@ async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Re
     let case = Case::new(Config::default()).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", listener.local_addr()?);
+    let sockets = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+    let observed = sockets.clone();
     let router = case.router.clone().layer(axum::middleware::from_fn(
-        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let observed = observed.clone();
+            async move {
+            let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().unwrap().0;
+            observed.lock().unwrap().insert(peer);
             // Controlled 2 MiB/s per connection with 15ms round-trip. Actual TCP, API and DB.
             let length = request.headers().get("content-length").and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
             tokio::time::sleep(Duration::from_secs_f64(0.015 + length as f64 / 2097152.0)).await;
             next.run(request).await
-        }));
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        }}));
+    let server = tokio::spawn(async move { axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await });
     let result = async {
         let (owner, _) = case.user("parallel@example.invalid", "user").await?;
         let machine = ObjectId::new();
@@ -183,6 +189,8 @@ async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Re
         let start = Instant::now();
         single(png()).send().await?.error_for_status()?;
         let tiny = start.elapsed();
+        ensure!(sockets.lock().unwrap().len() == 1);
+        sockets.lock().unwrap().clear();
         let mut pixels = vec![0; 1200 * 1200 * 3];
         rand::rngs::StdRng::seed_from_u64(11).fill_bytes(&mut pixels);
         let original = image::RgbImage::from_raw(1200, 1200, pixels).unwrap();
@@ -192,6 +200,8 @@ async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Re
         let start = Instant::now();
         single(data.clone()).send().await?.error_for_status()?;
         let serial = start.elapsed();
+        ensure!(sockets.lock().unwrap().len() == 1);
+        sockets.lock().unwrap().clear();
         let digest = format!("{:x}", Sha256::digest(&data));
         let id = uuid::Uuid::new_v4().simple().to_string();
         let auth = |request: reqwest::RequestBuilder| request.bearer_auth(token)
@@ -207,6 +217,26 @@ async fn parallel_upload_matches_single_upload_and_survives_part_retries() -> Re
         ensure!(case.app.collection("hosted_images").find_one(doc!{"_id":&id}).await?.is_none());
         let published: Value = finish().send().await?.error_for_status()?.json().await?;
         let parallel = start.elapsed();
+        ensure!(sockets.lock().unwrap().len() == 4);
+        // A second upload fails closed while a chunk is missing, duplicated with different bytes,
+        // or the sender supplies a digest that does not match the final image.
+        let bad_id = uuid::Uuid::new_v4().simple().to_string();
+        let bad = |index: usize, payload: Vec<u8>| client.put(format!("{url}/{bad_id}/parts/{index}")).bearer_auth(token)
+            .header("x-porthub-machine",machine.to_hex()).header("x-porthub-image-size",data.len())
+            .header("x-porthub-image-sha256", "0".repeat(64)).body(payload);
+        let chunk = data[..1024*1024].to_vec();
+        bad(0, chunk.clone()).send().await?.error_for_status()?;
+        bad(0, chunk.clone()).send().await?.error_for_status()?;
+        let mut changed = chunk;
+        changed[0] ^= 255;
+        ensure!(bad(0, changed).send().await?.status() == StatusCode::CONFLICT);
+        let bad_finish = || auth(client.post(format!("{url}/{bad_id}/complete")));
+        ensure!(bad_finish().send().await?.status() == StatusCode::CONFLICT);
+        for (index, bytes) in data.chunks(1024*1024).enumerate().skip(1) {
+            bad(index, bytes.to_vec()).send().await?.error_for_status()?;
+        }
+        ensure!(bad_finish().send().await?.status() == StatusCode::BAD_REQUEST);
+        ensure!(case.app.collection("hosted_images").find_one(doc!{"_id":&bad_id}).await?.is_none());
         let retry: Value = finish().send().await?.error_for_status()?.json().await?;
         ensure!(published["url"] == retry["url"]);
         let content = client.get(format!("{base}{}",published["path"].as_str().unwrap())).send().await?.error_for_status()?.bytes().await?;
