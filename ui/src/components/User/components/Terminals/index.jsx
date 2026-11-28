@@ -8,7 +8,6 @@ import {
   IconGripVertical,
   IconLoader2,
   IconPlus,
-  IconPencil,
   IconSearch,
   IconServer,
   IconSettings,
@@ -50,6 +49,7 @@ function HostSearch({ name, value, onChange, autoFocus = false }) {
         aria-label={name}
         placeholder={name}
         autoFocus={autoFocus}
+        data-autofocus={autoFocus || undefined}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="h-10 min-w-0 flex-1 !appearance-none !rounded-none !border-0 !bg-transparent !p-0 text-base text-foreground !shadow-none !outline-none !ring-0 md:text-sm"
@@ -182,6 +182,8 @@ export default function Terminals({ owner }) {
   const [settings, setSettings] = useState(null),
     [challenge, setChallenge] = useState(null),
     [ending, setEnding] = useState(null);
+  const [closing, setClosing] = useState(false),
+    [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
   const [drop, setDrop] = useState(null),
     pendingRequests = useRef(new Map()),
@@ -226,15 +228,34 @@ export default function Terminals({ owner }) {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [layout.active, layout.groups.length]);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  function title(id) {
-    const s = byId.get(id);
-    return (
-      hosts.find((h) => h.id === s?.hostId)?.name ||
-      s?.name ||
-      s?.machineName ||
-      s?.username ||
-      "SSH terminal"
+  const hostNames = new Map(hosts.map((h) => [h.id, h.name]));
+  const byName = new Map();
+  const labels = new Map();
+  for (const session of sessions) {
+    const name =
+      hostNames.get(session.hostId) ||
+      session.name ||
+      session.machineName ||
+      session.username ||
+      "SSH terminal";
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(session);
+  }
+  for (const [name, items] of byName) {
+    items.sort(
+      (a, b) =>
+        String(a.createdAt ?? "").localeCompare(
+          String(b.createdAt ?? ""),
+          undefined,
+          { numeric: true },
+        ) || a.id.localeCompare(b.id),
     );
+    items.forEach((session, i) =>
+      labels.set(session.id, items.length > 1 ? `${name} (${i + 1})` : name),
+    );
+  }
+  function title(id) {
+    return labels.get(id) || "SSH terminal";
   }
   function groupTitle(g) {
     if (g.title) return g.title;
@@ -331,19 +352,24 @@ export default function Terminals({ owner }) {
     }
   }
   async function closeSession() {
+    if (closing || !ending) return;
     const id = ending;
-    setEnding(null);
+    setClosing(true);
+    setCloseError("");
     try {
       await axios.delete(base + "/" + encodeURIComponent(id));
     } catch (err) {
       if (err.response?.status !== 404) {
-        setError(errorText(err, "Could not close the session."));
+        setCloseError(errorText(err, "Could not close the session."));
         return;
       }
+    } finally {
+      setClosing(false);
     }
     sessionEnded(id);
   }
   function sessionEnded(id) {
+    setEnding((current) => (current === id ? null : current));
     setSessions((old) => old.filter((s) => s.id !== id));
     setLayout((old) => removeSession(old, id));
   }
@@ -617,7 +643,10 @@ export default function Terminals({ owner }) {
                   <button
                     type="button"
                     aria-label={`Close ${title(g.ids[0])} session`}
-                    onClick={() => setEnding(g.ids[0])}
+                    onClick={() => {
+                      setCloseError("");
+                      setEnding(g.ids[0]);
+                    }}
                     className="order-first ml-1 inline-flex h-11 w-6 shrink-0 sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <IconX size={14} />
@@ -693,14 +722,6 @@ export default function Terminals({ owner }) {
                 </IconButton>
               )}
             </div>
-          )}
-          {group && (
-            <IconButton
-              label={group.ids.length > 1 ? "Rename workspace" : "Rename tab"}
-              onClick={() => startRename(group)}
-            >
-              <IconPencil size={16} />
-            </IconButton>
           )}
         </div>
         {group && error && errorNotice}
@@ -880,7 +901,10 @@ export default function Terminals({ owner }) {
                           )}
                           <IconButton
                             label={`Close ${title(id)} session`}
-                            onClick={() => setEnding(id)}
+                            onClick={() => {
+                              setCloseError("");
+                              setEnding(id);
+                            }}
                           >
                             <IconX size={15} />
                           </IconButton>
@@ -1097,13 +1121,46 @@ export default function Terminals({ owner }) {
         <Dialog
           opened
           title="Close terminal session?"
-          onClose={() => setEnding(null)}
+          size="sm"
+          onClose={() => {
+            if (!closing) setEnding(null);
+          }}
+          closeButtonProps={{ disabled: closing }}
+          closeOnEscape={!closing}
+          closeOnClickOutside={!closing}
         >
-          <p className="text-sm">This ends the shell on {title(ending)}.</p>
-          <div className="mt-4 flex gap-2">
-            <Button onClick={closeSession}>End session</Button>
-            <Button variant="ghost" onClick={() => setEnding(null)}>
+          <p className="text-sm text-muted-foreground">
+            This ends the shell on{" "}
+            <strong className="font-medium text-foreground">
+              {title(ending)}
+            </strong>
+            .
+          </p>
+          {closeError && (
+            <p
+              role="alert"
+              className="mt-3 text-sm text-red-700 dark:text-red-300"
+            >
+              {closeError}
+            </p>
+          )}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              data-autofocus
+              size="sm"
+              variant="ghost"
+              disabled={closing}
+              onClick={() => setEnding(null)}
+            >
               Keep open
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={closing}
+              onClick={closeSession}
+            >
+              {closing ? "Ending…" : "End session"}
             </Button>
           </div>
         </Dialog>

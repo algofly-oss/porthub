@@ -46,6 +46,7 @@ const { launchBrowser } = require("./browser.cjs");
           jumpHosts: [],
         },
       ];
+      let failFirstClose;
       let failFirstConnection;
       let trusted = false,
         saved = null,
@@ -109,6 +110,14 @@ const { launchBrowser } = require("./browser.cjs");
           path.startsWith("/api/ssh-sessions/") &&
           method === "DELETE"
         ) {
+          if (failFirstClose) {
+            await failFirstClose;
+            failFirstClose = null;
+            return route.fulfill({
+              status: 502,
+              json: { detail: "Close failed" },
+            });
+          }
           sessions.splice(
             sessions.findIndex((s) => s.id === path.split("/").pop()),
             1,
@@ -291,7 +300,13 @@ const { launchBrowser } = require("./browser.cjs");
         exact: true,
       });
       await chooser.getByText("Refreshing registered machines…").waitFor();
-      await machineSearch.fill("Luna");
+      await page.waitForFunction(
+        () =>
+          document.activeElement?.getAttribute("aria-label") ===
+          "Search registered machines",
+      );
+      await page.keyboard.type("Luna");
+      assert.equal(await machineSearch.inputValue(), "Luna");
       assert.equal(
         await chooser.getByText("No matching registered machines.").count(),
         0,
@@ -450,9 +465,7 @@ const { launchBrowser } = require("./browser.cjs");
       await rename.getByLabel("Title").fill("Temporary");
       await page.keyboard.press("Escape");
       await tab2.waitFor();
-      await surface
-        .getByRole("button", { name: "Rename tab", exact: true })
-        .click();
+      await tab2.dblclick();
       await rename.getByLabel("Title").fill("Build watch");
       await rename.getByRole("button", { name: "Save title" }).click();
       const renamedTab = surface.getByRole("tab", {
@@ -526,8 +539,10 @@ const { launchBrowser } = require("./browser.cjs");
       else await surface.getByLabel("Workspace panes").waitFor();
       if (width === 1440)
         await surface.getByRole("tab", { name: /Luna \+1/ }).dblclick();
-      else
-        await surface.getByRole("button", { name: "Rename workspace" }).click();
+      else {
+        await surface.getByRole("tab", { name: /Luna \+1/ }).focus();
+        await page.keyboard.press("F2");
+      }
       const workspaceName = page
         .getByRole("dialog", { name: "Rename workspace" })
         .getByLabel("Title");
@@ -595,6 +610,24 @@ const { launchBrowser } = require("./browser.cjs");
       }
       await renamedTab.waitFor();
       await surface.getByRole("button", { name: "Close Miro session" }).click();
+      await capture("close-dialog");
+      let releaseClose;
+      failFirstClose = new Promise((resolve) => {
+        releaseClose = resolve;
+      });
+      await page
+        .getByRole("button", { name: "End session", exact: true })
+        .click();
+      assert.equal(
+        await page.getByRole("button", { name: "Ending…" }).isDisabled(),
+        true,
+      );
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("dialog", { name: "Close terminal session?" })
+        .waitFor();
+      releaseClose();
+      await page.getByRole("alert").getByText("Close failed").waitFor();
       await page
         .getByRole("button", { name: "End session", exact: true })
         .click();
@@ -675,6 +708,31 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Miro", exact: true })
         .waitFor();
       assert.equal(await surface.getByRole("tab").count(), 1);
+      const connectMiro = surface.getByRole("button", {
+        name: "Connect to Miro",
+        exact: true,
+      });
+      await connectMiro.click();
+      await surface.getByRole("tab", { name: "Miro", exact: true }).waitFor();
+      await show();
+      await connectMiro.click();
+      const second = surface.getByRole("tab", {
+        name: "Miro (2)",
+        exact: true,
+      });
+      await second.waitFor();
+      await second.focus();
+      await page.keyboard.press("Alt+ArrowLeft");
+      assert.equal(
+        await surface.getByRole("tab").nth(1).textContent(),
+        "Miro (2)",
+      );
+      await page.reload();
+      await second.waitFor();
+      await surface
+        .getByRole("tab", { name: "Miro (1)", exact: true })
+        .waitFor();
+      await capture("duplicate-sessions");
       assert.deepEqual(errors, []);
       await context.close();
       console.log(
