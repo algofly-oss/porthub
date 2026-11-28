@@ -41,6 +41,7 @@ const { launchBrowser } = require("./browser.cjs");
           jumpHosts: [],
         },
       ];
+      let failFirstConnection;
       let trusted = false,
         saved = null,
         seq = 0;
@@ -61,6 +62,14 @@ const { launchBrowser } = require("./browser.cjs");
           if (method === "GET") body = { sessions };
           else {
             const data = req.postDataJSON();
+            if (failFirstConnection) {
+              await failFirstConnection;
+              failFirstConnection = null;
+              return route.fulfill({
+                status: 502,
+                json: { detail: "SSH connection refused" },
+              });
+            }
             if (!trusted && !data.trustedFingerprint) {
               status = 409;
               body = {
@@ -279,6 +288,34 @@ const { launchBrowser } = require("./browser.cjs");
       assert.equal(saved.machineId, "machine1");
       assert.equal(saved.jumpHosts[0].host, "bastion.example");
       assert.equal(saved.jumpHosts[0].password, "hop-test");
+      const lunaConnect = surface.getByRole("button", {
+        name: "Connect to Luna",
+        exact: true,
+      });
+      let releaseConnection;
+      failFirstConnection = new Promise((resolve) => {
+        releaseConnection = resolve;
+      });
+      await lunaConnect.click();
+      await lunaConnect.getByText("Connecting…").waitFor();
+      assert.equal(await lunaConnect.getAttribute("aria-busy"), "true");
+      assert.equal(
+        await surface
+          .getByRole("button", { name: "Connect to Miro" })
+          .isDisabled(),
+        true,
+      );
+      assert.equal(
+        await surface.getByRole("tab", { name: "Luna", exact: true }).count(),
+        0,
+      );
+      releaseConnection();
+      await surface
+        .getByRole("alert")
+        .getByText("SSH connection refused")
+        .waitFor();
+      assert.equal(await lunaConnect.isEnabled(), true);
+      assert.equal(await lunaConnect.getAttribute("aria-busy"), "false");
       await surface
         .getByRole("button", { name: "Connect to Luna", exact: true })
         .click();

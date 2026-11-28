@@ -6,6 +6,7 @@ import {
   IconColumns2,
   IconFocus2,
   IconGripVertical,
+  IconLoader2,
   IconPlus,
   IconPencil,
   IconSearch,
@@ -140,7 +141,7 @@ export default function Terminals({ owner }) {
     [ready, setReady] = useState(false),
     [retry, setRetry] = useState(0);
   const [error, setError] = useState(""),
-    [connecting, setConnecting] = useState(false);
+    [connectingHost, setConnectingHost] = useState(null);
   const [settings, setSettings] = useState(null),
     [challenge, setChallenge] = useState(null),
     [ending, setEnding] = useState(null);
@@ -236,9 +237,9 @@ export default function Terminals({ owner }) {
     requestId = pendingRequests.current.get(target.id) || newRequestId(),
     trust,
   ) {
-    if (connecting || !ready) return;
+    if (connectingHost || !ready) return;
     setError("");
-    setConnecting(true);
+    setConnectingHost(target.id);
     pendingRequests.current.set(target.id, requestId);
     setChallenge(null);
     try {
@@ -287,7 +288,7 @@ export default function Terminals({ owner }) {
           ),
         );
     } finally {
-      setConnecting(false);
+      setConnectingHost(null);
     }
   }
   async function closeSession() {
@@ -615,23 +616,38 @@ export default function Terminals({ owner }) {
                       <button
                         type="button"
                         aria-label={`Connect to ${host.name}`}
-                        disabled={!ready || connecting}
+                        disabled={!ready || Boolean(connectingHost)}
+                        aria-busy={connectingHost === host.id}
                         onClick={() => connect(host)}
                         className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl bg-transparent px-4 py-4 text-left"
                       >
-                        <IconTerminal2
-                          size={19}
-                          className="shrink-0 text-muted-foreground group-hover:text-foreground"
-                        />
+                        {connectingHost === host.id ? (
+                          <IconLoader2
+                            aria-hidden
+                            size={19}
+                            className="shrink-0 motion-safe:animate-spin text-muted-foreground"
+                          />
+                        ) : (
+                          <IconTerminal2
+                            size={19}
+                            className="shrink-0 text-muted-foreground group-hover:text-foreground"
+                          />
+                        )}
                         <span className="min-w-0">
                           <span className="block truncate text-base font-semibold leading-6">
                             {host.name}
                           </span>
                           <span className="block truncate font-mono text-xs leading-5 text-muted-foreground">
-                            {host.username}@{host.host}
-                            {host.port && Number(host.port) !== 22
-                              ? `:${host.port}`
-                              : ""}
+                            {connectingHost === host.id ? (
+                              "Connecting…"
+                            ) : (
+                              <>
+                                {host.username}@{host.host}
+                                {host.port && Number(host.port) !== 22
+                                  ? `:${host.port}`
+                                  : ""}
+                              </>
+                            )}
                           </span>
                         </span>
                         <IconArrowUpRight
