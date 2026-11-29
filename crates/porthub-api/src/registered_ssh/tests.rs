@@ -601,6 +601,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
             );
             let mut rotated = req.clone();
             rotated["requestId"] = json!(Uuid::new_v4());
+            rotated["workspaceId"] = json!(Uuid::new_v4());
             rotated["trustedFingerprint"] = json!("SHA256:incorrect");
             let mismatch = create(&rotated).await?;
             ensure!(mismatch.status() == StatusCode::CONFLICT);
