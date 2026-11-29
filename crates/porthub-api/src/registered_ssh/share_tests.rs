@@ -265,6 +265,83 @@ pub(super) async fn exercise(
     let guest = Guest::join(http, &url, "Guest name supplied by participant").await?;
     let mut socket = guest.socket().await?;
     if detailed {
+        let private_link = reqwest::Url::parse(&url)?;
+        let raw_token = private_link
+            .path_segments()
+            .and_then(Iterator::last)
+            .context("share token")?;
+        let contains_secret = |body: &str| {
+            [
+                raw_token,
+                private_link.path(),
+                url.as_str(),
+                guest.token.as_str(),
+            ]
+            .iter()
+            .any(|secret| body.contains(secret))
+        };
+        for endpoint in [
+            &config,
+            &format!("{base}/api/ssh-sessions/{session}/participants"),
+        ] {
+            let anonymous = http.get(endpoint).send().await?;
+            ensure!(anonymous.status().is_client_error());
+            ensure!(!contains_secret(&anonymous.text().await?));
+            let other = http.get(endpoint).header("cookie", foreign).send().await?;
+            ensure!(other.status() == StatusCode::NOT_FOUND);
+            ensure!(!contains_secret(&other.text().await?));
+        }
+        let listing = http
+            .get(format!("{base}/api/ssh-sessions"))
+            .header("cookie", owner)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?;
+        let entries = serde_json::from_str::<Value>(&listing)?;
+        ensure!(entries["sessions"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|row| row["id"] == session)));
+        ensure!(
+            !contains_secret(&listing),
+            "ordinary session listing exposed a share credential"
+        );
+        for path in ["/s/terminal", "/s/terminal/"] {
+            let response = http
+                .get(format!("{base}{path}"))
+                .header("accept", "application/json")
+                .send()
+                .await?;
+            let status = response.status();
+            let body = response.text().await?;
+            ensure!(!contains_secret(&body));
+            if status.is_success() {
+                ensure!(
+                    serde_json::from_str::<Value>(&body).is_err(),
+                    "unexpected public list response"
+                );
+            }
+        }
+        // Use a syntactically valid, different token to exercise lookup rather
+        // than only the length check. A participant bearer from the real share
+        // cannot authorize reading via an invented share link.
+        let replacement = if raw_token.starts_with('A') { "B" } else { "A" };
+        let unknown = format!("{base}/s/terminal/{replacement}{}", &raw_token[1..]);
+        for request in [
+            http.get(&unknown).header("accept", "application/json"),
+            http.post(format!("{unknown}/join"))
+                .json(&json!({"displayName":"guest"})),
+            http.get(format!("{unknown}/output"))
+                .bearer_auth(&guest.token),
+        ] {
+            let denied = request.send().await?;
+            ensure!(denied.status() == StatusCode::NOT_FOUND);
+            ensure!(!contains_secret(&denied.text().await?));
+        }
+    }
+
+    if detailed {
         let http_guest = Guest::join(http, &url, "Fixture HTTP client").await?;
         ensure!(http_guest.id != guest.id && http_guest.token != guest.token);
         let manifest = http
