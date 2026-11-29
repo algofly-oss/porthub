@@ -23,7 +23,11 @@ with tarfile.open(archive) as t:
  members=[m for m in t.getmembers() if m.isfile()]
  assets=[];runtime=None;terminal=None
  home=next(m for m in members if m.name.removeprefix('./')=='home.html')
- assert get('/home')==t.extractfile(home).read(),'Home does not match the exported page'
+ page=get('/home')
+ # Cloudflare adds its analytics script to public HTML after the origin response.
+ if endpoint.startswith('https://'):
+  page=re.sub(rb'<script[^>]*src="https://static\.cloudflareinsights\.com/beacon\.min\.js[^"]*"[^>]*></script>\n?',b'',page)
+ assert page==t.extractfile(home).read(),'Home does not match the exported page'
  for m in members:
   if not (m.name.endswith('.js') or m.name.endswith('.css')):continue
   b=t.extractfile(m).read()
