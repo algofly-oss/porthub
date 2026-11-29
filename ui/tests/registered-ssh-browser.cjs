@@ -590,7 +590,13 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Luna", exact: true })
         .waitFor();
       await search.fill("");
-      await surface.getByText("Last seen 2h ago").waitFor();
+      const offline = surface.getByRole("img",{name:"Offline · Last seen 2h ago"});
+      await offline.waitFor();
+      assert.equal(await offline.evaluate(el=>el.textContent),"");
+      await offline.hover();
+      await page.getByRole("tooltip",{name:"Offline · Last seen 2h ago"}).waitFor();
+      await capture("offline-tooltip");
+      await page.mouse.move(0,0);
       assert.equal(saved.host, "luna.phub");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");

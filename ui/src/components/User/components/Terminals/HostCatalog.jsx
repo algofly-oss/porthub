@@ -14,6 +14,7 @@ import {
   IconSettings,
   IconLoader2,
 } from "@tabler/icons-react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { Menu } from "@/components/ui/menu";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -145,13 +146,11 @@ function AgentStatus({ row }) {
         ? "Last seen just now"
         : `Last seen ${mins < 60 ? mins + "m" : mins < 1440 ? Math.floor(mins / 60) + "h" : Math.floor(mins / 1440) + "d"} ago`;
   }
+  const description = Number.isFinite(time) ? `Offline · ${label}` : "Offline";
   return (
-    <small
-      title={Number.isFinite(time) ? new Date(time).toLocaleString() : label}
-      className="truncate text-[10px] leading-4 text-muted-foreground"
-    >
-      {label}
-    </small>
+    <Tooltip label={description} events={{ hover: true, focus: true, touch: false }}>
+      <span role="img" aria-label={description} className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+    </Tooltip>
   );
 }
 export default function HostCatalog({
