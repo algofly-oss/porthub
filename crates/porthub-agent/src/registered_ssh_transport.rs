@@ -133,6 +133,7 @@ impl Workers {
                             port,
                         )
                         .await
+                        .inspect_err(|error| tracing::debug!(%peer, %error, "Could not reach assigned virtual SSH host"))
                         .ok()
                         .map(|(s, g)| (s, Some(g)))
                     }

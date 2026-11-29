@@ -72,11 +72,21 @@ pub(crate) async fn ssh_target(
         "Virtual host assignment expired"
     );
     let mut interfaces = dir.interfaces.clone();
-    let lan = Lan::find(target, &interfaces.borrow_and_update())?;
-    let stream = lan.tcp(port).await?;
+    let sources = interfaces.borrow_and_update().clone();
+    let (stream, route_guard): (_, Option<SendPermit>) = match Lan::direct(target, &sources)? {
+        Some(lan) => (lan.tcp(port).await?, None),
+        #[cfg(target_os = "linux")]
+        None if !sources.is_empty() => {
+            let (stream, guard) = Lan::routed_ssh(target, &sources, port).await?;
+            (stream, Some(guard))
+        }
+        None => anyhow::bail!("virtual host LAN is unavailable"),
+    };
     // A change of interface generation invalidates this source-pinned connection.
     let guard = SendPermit::new(move || {
-        parent.authority().is_some() && matches!(interfaces.has_changed(), Ok(false))
+        parent.authority().is_some()
+            && matches!(interfaces.has_changed(), Ok(false))
+            && route_guard.as_ref().is_none_or(SendPermit::valid)
     });
     ensure!(
         guard.valid(),

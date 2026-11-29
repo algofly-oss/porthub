@@ -30,6 +30,10 @@ fn attached(source: Ipv4Addr, mask: Ipv4Addr, target: Ipv4Addr) -> bool {
 
 impl Lan {
     pub(super) fn find(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
+        Self::direct(target, sources)?.context("virtual host LAN is unavailable")
+    }
+
+    pub(super) fn direct(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Option<Self>> {
         let mut matches = Vec::new();
         for i in getifaddrs::getifaddrs()? {
             let (Some(std::net::IpAddr::V4(source)), Some(std::net::IpAddr::V4(mask))) =
@@ -60,17 +64,19 @@ impl Lan {
             }
         }
         matches.sort_by_key(|(bits, lan)| (std::cmp::Reverse(*bits), lan.index, lan.address));
-        let (bits, lan) = matches.first().context("virtual host LAN is unavailable")?;
+        let Some((bits, lan)) = matches.first() else {
+            return Ok(None);
+        };
         ensure!(
             !matches
                 .iter()
                 .any(|(other, candidate)| other == bits && candidate.index != lan.index),
             "virtual host LAN address is ambiguous"
         );
-        Ok(lan.clone())
+        Ok(Some(lan.clone()))
     }
 
-    fn socket(&self, ty: Type, proto: Protocol) -> Result<Socket> {
+    fn socket(&self, ty: Type, proto: Protocol, directly_attached: bool) -> Result<Socket> {
         let socket = Socket::new(Domain::IPV4, ty, Some(proto))?;
         #[cfg(target_os = "linux")]
         socket.bind_device(Some(self.name.as_bytes()))?;
@@ -79,7 +85,7 @@ impl Lan {
             std::num::NonZeroU32::new(self.index).context("missing LAN index")?,
         ))?;
         #[cfg(unix)]
-        {
+        if directly_attached {
             use std::os::fd::AsRawFd;
             let enabled: libc::c_int = 1;
             // Only connected routes can carry a virtual host socket.
@@ -121,10 +127,20 @@ impl Lan {
         Ok(socket)
     }
     pub(super) async fn tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
+        self.connect_tcp(port, true).await
+    }
+    async fn connect_tcp(
+        &self,
+        port: u16,
+        directly_attached: bool,
+    ) -> Result<tokio::net::TcpStream> {
         if port == 0 {
             bail!("invalid virtual port");
         }
-        let sock = TcpSocket::from_std_stream(self.socket(Type::STREAM, Protocol::TCP)?.into());
+        let sock = TcpSocket::from_std_stream(
+            self.socket(Type::STREAM, Protocol::TCP, directly_attached)?
+                .into(),
+        );
         Ok(tokio::time::timeout(
             std::time::Duration::from_secs(5),
             sock.connect(SocketAddrV4::new(self.target, port).into()),
@@ -133,7 +149,7 @@ impl Lan {
     }
     pub(super) async fn udp(&self, port: u16) -> Result<UdpSocket> {
         ensure!(port != 0, "invalid virtual port");
-        let sock = UdpSocket::from_std(self.socket(Type::DGRAM, Protocol::UDP)?.into())?;
+        let sock = UdpSocket::from_std(self.socket(Type::DGRAM, Protocol::UDP, true)?.into())?;
         sock.connect(SocketAddrV4::new(self.target, port)).await?;
         Ok(sock)
     }
@@ -177,3 +193,6 @@ impl Lan {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+mod routed_ssh;
