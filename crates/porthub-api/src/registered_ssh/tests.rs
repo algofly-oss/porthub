@@ -312,6 +312,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .insert_one(doc! {"_id":&foreign_token,"user_id":foreign.to_hex()})
         .await?;
     let foreign_cookie = format!("{cookie_name}={foreign_token}");
+    virtual_catalog_fixture(&app, owner, id, &http, &settings, &cookie, &foreign_cookie).await?;
     let mut saved: Option<String> = None;
     for method in ["password", "key", "certificate"] {
         let mut c = json!({"name":"Fixture SSH","host":"192.168.50.10","machineId":id.to_hex(),"username":"fixture","method":method,"port":22});
@@ -664,3 +665,54 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
 
 #[path = "route_tests.rs"]
 mod route_tests;
+
+async fn virtual_catalog_fixture(
+    app: &Arc<App>, owner: ObjectId, provider: ObjectId, http: &reqwest::Client,
+    settings: &str, cookie: &str, foreign_cookie: &str,
+) -> Result<()> {
+    let child = ObjectId::new();
+    let child_key = format!("{owner}:{child}");
+    let provider_key = format!("{owner}:{provider}");
+    let name = "office-edge";
+    let lan = "192.168.50.80";
+    let ip = "10.203.11.120";
+    let machines = app.collection("machines");
+    let peers = app.collection("private_peers");
+    machines.insert_many([
+        doc!{"_id":child,"user_id":owner,"name":name,"kind":"virtual_host","enabled":true,"virtual_parent":provider,"target_ip":lan},
+        doc!{"_id":ObjectId::new(),"user_id":owner,"name":name,"enabled":false},
+    ]).await?;
+    peers.insert_many([
+        doc!{"_id":&provider_key,"owner_id":owner,"workspace_id":owner,"machine_id":provider,"enabled":true,"credential_hash":"provider-key","virtual_host_provider":true},
+        doc!{"_id":&child_key,"owner_id":owner,"workspace_id":owner,"machine_id":child,"enabled":true,"kind":"virtual_host","virtual_parent":provider,"virtual_published":true,"target_ip":lan,"hostname":name,"ip":ip,"parent_generation":mongodb::bson::Bson::Null,"enrollment_generation":"child-gen"},
+    ]).await?;
+    let fetch = |auth: &str| http.get(settings).header("cookie", auth).send();
+    let listed = fetch(cookie).await?.error_for_status()?.json::<Value>().await?;
+    let children: Vec<_> = listed["machines"].as_array().unwrap().iter().filter(|row|row["name"]==name).collect();
+    ensure!(children.len() == 1 && children[0]["id"] == child.to_hex() && children[0]["kind"] == "virtual_host");
+    let dns = format!("{name}.phub");
+    ensure!(children[0]["privateAddresses"] == json!([dns,ip]));
+    let foreign = fetch(foreign_cookie).await?.error_for_status()?.json::<Value>().await?;
+    ensure!(!foreign["machines"].as_array().unwrap().iter().any(|row|row["id"] == child.to_hex()));
+    let mut profile = json!({"name":name,"host":lan,"machineId":child.to_hex(),"username":"u","port":22,"method":"password","password":"fixture"});
+    let post = |auth: &str, data: &Value| http.post(settings).header("cookie",auth).json(data).send();
+    ensure!(post(cookie,&profile).await?.status() == StatusCode::BAD_REQUEST);
+    profile["host"] = json!(dns);
+    ensure!(post(foreign_cookie,&profile).await?.status() == StatusCode::NOT_FOUND);
+    let saved = post(cookie,&profile).await?.error_for_status()?.json::<Value>().await?;
+    ensure!(saved["machineId"] == child.to_hex());
+    ensure!(virtuals::binding(app,owner,child).await.is_err());
+    peers.update_one(doc!{"_id":&provider_key}, doc!{"$set":{"last_seen_at":mongodb::bson::DateTime::now()}}).await?;
+    peers.update_one(doc!{"_id":&child_key},doc!{"$set":{"parent_hash":"provider-key","credential_hash":"child-key"}}).await?;
+    let b = virtuals::binding(app,owner,child).await.map_err(api_error)?;
+    ensure!(b.child == child && b.provider == provider && b.generation == "child-gen" && b.target.to_string()==lan);
+    machines.update_one(doc!{"_id":provider},doc!{"$set":{"ssh_terminal_state":"disabled"}}).await?;
+    ensure!(virtuals::binding(app,owner,child).await.is_err());
+    machines.update_one(doc!{"_id":provider},doc!{"$set":{"ssh_terminal_state":"ready"}}).await?;
+    peers.update_one(doc!{"_id":&child_key},doc!{"$set":{"virtual_deleting":true}}).await?;
+    ensure!(virtuals::binding(app,owner,child).await.is_err());
+    let hidden = fetch(cookie).await?.error_for_status()?.json::<Value>().await?;
+    ensure!(!hidden["machines"].as_array().unwrap().iter().any(|row|row["id"] == child.to_hex()));
+    http.delete(format!("{settings}/{}",saved["id"].as_str().unwrap())).header("cookie",cookie).send().await?.error_for_status()?;
+    Ok(())
+}

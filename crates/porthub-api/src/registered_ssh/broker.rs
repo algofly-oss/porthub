@@ -113,7 +113,7 @@ impl Broker {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| s.owner == owner && s.scope.machines.contains(&id))
+            .filter(|s| s.owner == owner && (s.scope.machines.contains(&id) || s.scope.virtual_hosts.iter().any(|b| b.child == id || b.provider == id)))
         {
             s.retire()
         }
@@ -364,6 +364,7 @@ mod tests {
             scope: vault::Scope {
                 profiles: vec![],
                 machines: vec![],
+                virtual_hosts: vec![],
             },
             name: "u".into(),
             machine_name: "fixture".into(),

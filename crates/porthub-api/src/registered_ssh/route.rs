@@ -27,7 +27,12 @@ pub(super) async fn connect(
     let mut current: Option<Connection> = None;
     for (position, hop) in hops.into_iter().enumerate() {
         let mut fallback = None;
-        let socket: BoxStream = if let Some(previous) = current.as_ref() {
+        let socket: BoxStream = if let Some(binding) = hop.virtual_binding.as_ref() {
+            if current.is_some() {
+                return Err(ApiError::bad_request("A virtual host connects through its assigned provider. Use it as the first SSH endpoint."));
+            }
+            Box::new(crate::registered_ssh_transport::dial_virtual(app, owner, binding, hop.port).await?)
+        } else if let Some(previous) = current.as_ref() {
             // Resolve on the jump host. Gateway DNS may not know a private name.
             let channel = tokio::time::timeout(
                 Duration::from_secs(15),

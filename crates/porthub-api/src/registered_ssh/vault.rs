@@ -171,6 +171,7 @@ pub(super) struct Hop {
     pub host: String,
     pub port: u16,
     pub machine_id: Option<ObjectId>,
+    pub virtual_binding: Option<virtuals::Binding>,
     pub revision: String,
     pub fingerprint: Option<String>,
     pub credential: Credential,
@@ -178,6 +179,7 @@ pub(super) struct Hop {
 pub(super) struct Scope {
     pub profiles: Vec<(ObjectId, String)>,
     pub machines: Vec<ObjectId>,
+    pub virtual_hosts: Vec<virtuals::Binding>,
 }
 impl Scope {
     pub async fn current(&self, app: &App, owner: ObjectId) -> ApiResult<bool> {
@@ -192,6 +194,14 @@ impl Scope {
             .await?;
         if profiles != self.profiles.len() as u64 {
             return Ok(false);
+        }
+        for expected in &self.virtual_hosts {
+            match virtuals::binding(app, owner, expected.child).await {
+                Ok(current) if &current == expected => {}
+                Ok(_) => return Ok(false),
+                Err(e) if e.status != StatusCode::INTERNAL_SERVER_ERROR => return Ok(false),
+                Err(e) => return Err(e),
+            }
         }
         if self.machines.is_empty() {
             return Ok(true);
@@ -247,8 +257,11 @@ pub(super) async fn list(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult
 }
 async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
     use futures_util::TryStreamExt;
-    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"kind":{"$ne":"virtual_host"},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"name":1,"public_ip":1,"local_ip":1,"client_os":1,"client_os_id":1,"client_os_name":1}).sort(doc!{"name":1}).await?.try_collect().await?;
-    let mut addresses = std::collections::HashMap::<ObjectId, Vec<String>>::new();
+    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"private_owner_revoked":{"$ne":true},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"kind":1,"target_ip":1,"virtual_parent":1,"name":1,"public_ip":1,"local_ip":1,"client_os":1,"client_os_id":1,"client_os_name":1}).sort(doc!{"name":1}).await?.try_collect().await?;
+    let providers: std::collections::HashSet<_> = hosts.iter()
+        .filter(|m| m.get_str("kind") != Ok("virtual_host"))
+        .filter_map(|m| m.get_object_id("_id").ok()).collect();
+    let mut records = std::collections::HashMap::new();
     let prefs = app
         .collection("private_networks")
         .find_one(doc! {"_id":o.to_hex()})
@@ -257,20 +270,12 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
     let (_, suffix) = crate::domain::enrollment::preferences(&prefs)?;
     let mut peers = app
         .collection("private_peers")
-        .find(doc! {"owner_id":o,"workspace_id":o,"enabled":true})
-        .projection(doc! {"machine_id":1,"ip":1,"hostname":1})
+        .find(doc! {"owner_id":o,"workspace_id":o,"enabled":true,"virtual_deleting":{"$ne":true}})
+        .projection(doc! {"machine_id":1,"ip":1,"hostname":1,"kind":1,"virtual_published":1,"target_ip":1,"virtual_parent":1,"credential_hash":1,"enrollment_generation":1,"parent_hash":1,"parent_generation":1})
         .await?;
     while let Some(p) = peers.try_next().await? {
         if let Ok(id) = p.get_object_id("machine_id") {
-            let ips = addresses.entry(id).or_default();
-            if let Ok(ip) = p.get_str("ip") {
-                ips.push(ip.to_owned())
-            }
-            if let Ok(host) = p.get_str("hostname") {
-                if valid_host(host) {
-                    ips.push(format!("{host}.{suffix}"))
-                }
-            }
+            records.insert(id, p);
         }
     }
     let mut machines = Vec::new();
@@ -278,7 +283,20 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
         let Ok(id) = machine.get_object_id("_id") else {
             continue;
         };
-        let mut private = addresses.remove(&id).unwrap_or_default();
+        let peer = records.get(&id);
+        let virtual_host = machine.get_str("kind") == Ok("virtual_host");
+        if virtual_host {
+            let Ok(parent) = machine.get_object_id("virtual_parent") else { continue };
+            if !providers.contains(&parent) || !peer.zip(records.get(&parent))
+                .is_some_and(|(c,p)| virtuals::assigned(&machine,c,p)) { continue; }
+        }
+        let mut private = Vec::new();
+        if let Some(p) = peer {
+            if let Ok(host) = p.get_str("hostname") {
+                if valid_host(host) { private.push(format!("{host}.{suffix}")); }
+            }
+            if let Ok(ip) = p.get_str("ip") { private.push(ip.to_owned()); }
+        }
         let ip = |field| {
             machine
                 .get_str(field)
@@ -288,7 +306,7 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
         if let Some(local) = ip("local_ip") {
             private.push(local.to_owned());
         }
-        private.sort();
+        if !virtual_host { private.sort(); }
         private.dedup();
         let os = machine
             .get_str("client_os")
@@ -304,7 +322,7 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
         });
         machines.push(json!({
-            "id":id.to_hex(), "name":store::string(&machine,"name"),
+            "id":id.to_hex(), "name":store::string(&machine,"name"), "kind":if virtual_host {"virtual_host"} else {"agent"},
             "os":os, "platform":platform, "distro":distro,
             "privateAddresses":private, "publicAddresses":ip("public_ip").into_iter().collect::<Vec<_>>()
         }));
@@ -382,7 +400,16 @@ async fn endpoint(
         }
     }
     if let Some(m) = mid {
-        machine(app, o, m).await?;
+        let row = machine(app, o, m).await?;
+        if row.get_str("kind") == Ok("virtual_host") {
+            let peer = virtuals::assignment(app,o,&row).await?;
+            let prefs = app.collection("private_networks").find_one(doc!{"_id":o.to_hex()}).await?.unwrap_or_default();
+            let (_,suffix) = crate::domain::enrollment::preferences(&prefs)?;
+            let dns = format!("{}.{}", peer.get_str("hostname").map_err(|_| missing())?, suffix);
+            if host != dns && peer.get_str("ip") != Ok(host.as_str()) {
+                return Err(ApiError::bad_request("Choose this virtual host’s private name or assigned IP."));
+            }
+        }
     }
     let same = old.is_some_and(|r| {
         r.get_str("host") == Ok(host.as_str())
@@ -467,6 +494,7 @@ pub(super) async fn resolve(
     let mut scope = Scope {
         profiles: Vec::new(),
         machines: Vec::new(),
+        virtual_hosts: Vec::new(),
     };
     for d in chain(app, o, id, d).await? {
         let pid = d.get_object_id("_id").map_err(|_| unavailable())?;
@@ -479,9 +507,14 @@ pub(super) async fn resolve(
             .chain(std::iter::once((None, &d)))
         {
             let machine_id = e.get_object_id("machine_id").ok();
+            let mut virtual_binding = None;
             if let Some(m) = machine_id {
-                machine(app, o, m).await?;
-                if !scope.machines.contains(&m) {
+                let row = machine(app, o, m).await?;
+                if row.get_str("kind") == Ok("virtual_host") {
+                    let b = virtuals::binding(app,o,m).await?;
+                    scope.virtual_hosts.push(b.clone());
+                    virtual_binding = Some(b);
+                } else if !scope.machines.contains(&m) {
                     scope.machines.push(m);
                 }
             }
@@ -492,6 +525,7 @@ pub(super) async fn resolve(
                 port: u16::try_from(e.get_i32("port").map_err(|_| unavailable())?)
                     .map_err(|_| unavailable())?,
                 machine_id,
+                virtual_binding,
                 revision: revision.into(),
                 fingerprint: e.get_str("fingerprint").ok().map(str::to_owned),
                 credential: unseal(

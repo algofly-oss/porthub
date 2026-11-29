@@ -5,6 +5,7 @@ mod groups;
 mod legacy;
 mod route;
 mod vault;
+pub(crate) mod virtuals;
 mod test_connection;
 use crate::{
     error::{ApiError, ApiResult},
@@ -71,7 +72,7 @@ fn unavailable() -> ApiError {
     )
 }
 async fn machine(app: &App, owner: ObjectId, id: ObjectId) -> ApiResult<Document> {
-    app.collection("machines").find_one(doc!{"_id":id,"user_id":owner,"kind":{"$ne":"virtual_host"},"deletion_pending":{"$ne":true},"enabled":{"$ne":false}}).projection(doc!{"name":1}).await?.ok_or_else(missing)
+    app.collection("machines").find_one(doc!{"_id":id,"user_id":owner,"private_owner_revoked":{"$ne":true},"deletion_pending":{"$ne":true},"enabled":{"$ne":false}}).projection(doc!{"name":1,"kind":1,"target_ip":1,"virtual_parent":1}).await?.ok_or_else(missing)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
