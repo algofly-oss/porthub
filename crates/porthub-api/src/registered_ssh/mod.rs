@@ -33,6 +33,7 @@ pub fn router() -> Router<Arc<App>> {
             "/api/ssh-hosts/{id}",
             get(vault::get).put(vault::put).delete(vault::remove),
         )
+        .route("/api/ssh-hosts/{id}/theme", axum::routing::patch(vault::set_theme))
         .route("/api/ssh-groups", axum::routing::post(groups::create))
         .route("/api/ssh-groups/{id}", axum::routing::patch(groups::rename).delete(groups::delete))
         .route("/api/ssh-hosts/{id}/group", axum::routing::patch(groups::assign))

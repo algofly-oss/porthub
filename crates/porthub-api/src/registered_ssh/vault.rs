@@ -131,11 +131,39 @@ pub(super) struct Endpoint {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Profile {
     name: String,
+    #[serde(default, deserialize_with = "explicit_theme")]
+    terminal_theme: Option<Option<String>>,
     jump_host_id: Option<String>,
     #[serde(default)]
     jump_hosts: Vec<Endpoint>,
     #[serde(flatten)]
     endpoint: Endpoint,
+}
+fn explicit_theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+fn check_theme(theme: Option<&str>) -> ApiResult<()> {
+    if theme.is_some_and(|v| !crate::domain::accounts::valid_terminal_theme(v)) {
+        return Err(ApiError::bad_request("Invalid terminal theme."));
+    }
+    Ok(())
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Theme {
+    #[serde(deserialize_with = "Option::deserialize")]
+    terminal_theme: Option<String>,
+}
+pub(super) async fn set_theme(
+    State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<String>, Json(theme): Json<Theme>,
+) -> ApiResult<Json<Value>> {
+    let o = owner(&app, &h).await?;
+    check_theme(theme.terminal_theme.as_deref())?;
+    let changed = app.collection(COLLECTION)
+        .update_one(doc! {"_id":parsed(&id)?,"user_id":o}, doc! {"$set":{"terminal_theme":&theme.terminal_theme}})
+        .await?;
+    if changed.matched_count == 0 { return Err(missing()); }
+    Ok(Json(json!({"terminalTheme":theme.terminal_theme})))
 }
 pub(super) struct Hop {
     pub profile_id: ObjectId,
@@ -193,6 +221,7 @@ fn embedded(d: &Document) -> impl Iterator<Item = &Document> {
 fn meta(d: &Document) -> Value {
     let mut v = metadata_endpoint(d);
     v["groupId"] = json!(d.get_object_id("group_id").ok().map(|v| v.to_hex()));
+    v["terminalTheme"] = json!(d.get_str("terminal_theme").ok());
     v["id"] = json!(store::id(d.get("_id")));
     v["name"] = json!(store::string(d, "name"));
     v["jumpHostId"] = json!(d.get_object_id("jump_host_id").ok().map(|v| v.to_hex()));
@@ -510,6 +539,10 @@ pub(super) async fn draft(
     let jump = p.jump_host_id.as_deref().map(parsed).transpose()?;
     let k = encryption_key(app, o, id).await?;
     let mut d = endpoint(app, o, id, None, p.endpoint, old.as_ref(), &k).await?;
+    if let Some(theme) = p.terminal_theme {
+        check_theme(theme.as_deref())?;
+        d.insert("terminal_theme", theme);
+    }
     let mut hops = Vec::new();
     for (i, e) in p.jump_hosts.into_iter().enumerate() {
         hops.push(
@@ -557,22 +590,16 @@ async fn save(
                 hop.get_str("fingerprint").ok(),
             );
         }
-        if let Some(group) = app
-            .collection(COLLECTION)
-            .find_one(doc! {"_id":id,"user_id":o})
-            .projection(doc! {"group_id":1})
+        // Update only profile fields so concurrent theme and group changes survive.
+        d.remove("_id");
+        let mut update = doc! {"$set":&d};
+        if !d.contains_key("fingerprint") {
+            update.insert("$unset", doc! {"fingerprint":""});
+        }
+        d = app.collection(COLLECTION).find_one_and_update(filter, update)
+            .return_document(mongodb::options::ReturnDocument::After)
             .await?
-            .and_then(|current| current.get_object_id("group_id").ok())
-        {
-            d.insert("group_id", group);
-        }
-        let result = app.collection(COLLECTION).replace_one(filter, &d).await?;
-        if result.matched_count != 1 {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "SSH profile changed. Reload and retry.",
-            ));
-        }
+            .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "SSH profile changed. Reload and retry."))?;
     }
     Ok(Json(meta(&d)))
 }

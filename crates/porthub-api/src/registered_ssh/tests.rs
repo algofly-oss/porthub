@@ -389,6 +389,21 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 .status()
                 == StatusCode::NOT_FOUND
         );
+        if method == "password" {
+            ensure!(meta["terminalTheme"].is_null());
+            let path = format!("{settings}/{profile}/theme");
+            let patch = |auth: &str, theme: Value| http.patch(&path).header("cookie", auth).json(&theme).send();
+            let amber = json!({"terminalTheme":"amber"});
+            ensure!(patch(&foreign_cookie, amber.clone()).await?.status() == StatusCode::NOT_FOUND);
+            ensure!(patch(&cookie, json!({"terminalTheme":"Invalid/theme"})).await?.status() == StatusCode::BAD_REQUEST);
+            ensure!(patch(&cookie, json!({})).await?.status().is_client_error());
+            ensure!(patch(&cookie, amber).await?.error_for_status()?.json::<Value>().await?["terminalTheme"] == "amber");
+            let same = http.put(format!("{settings}/{profile}")).header("cookie", &cookie).json(&c)
+                .send().await?.error_for_status()?.json::<Value>().await?;
+            ensure!(same["terminalTheme"] == "amber");
+            let reset = patch(&cookie, json!({"terminalTheme":null})).await?.error_for_status()?.json::<Value>().await?;
+            ensure!(reset["terminalTheme"].is_null());
+        }
         let sessions = format!("{base}/api/ssh-sessions");
         let mut req = json!({"hostId":profile,"cols":100,"rows":30,"requestId":Uuid::new_v4()});
         let create = |r: &Value| {
