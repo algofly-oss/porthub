@@ -2,7 +2,7 @@ import axios from "axios";
 import ThemeSettings from "./ThemeSettings";
 import { terminalTheme } from "./themes.mjs";
 import { useEffect, useRef, useState } from "react";
-import { Autocomplete } from "@mantine/core";
+import { Autocomplete, Switch } from "@mantine/core";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import SearchDropdown from "@/components/ui/search-dropdown";
@@ -315,6 +315,7 @@ export default function SshHostEditor({
   );
   const existing = !!profile?.id;
   const [theme, setTheme] = useState(profile?.terminalTheme ?? null);
+  const [resumeTmux, setResumeTmux] = useState(profile?.resumeTmux !== false);
   const [choosingTheme, setChoosingTheme] = useState(false);
   const themeTrigger = useRef(null);
   const [savingTheme, setSavingTheme] = useState(false);
@@ -459,7 +460,7 @@ export default function SshHostEditor({
     setError("");
     setBusy(true);
     try {
-      const payload = draftPayload();
+      const payload = { ...draftPayload(), resumeTmux };
       if (!existing && theme !== null) payload.terminalTheme = theme;
       const { data } = existing
         ? await axios.put("/api/ssh-hosts/" + profile.id, payload)
@@ -714,6 +715,29 @@ export default function SshHostEditor({
               {test.message}
             </p>
           )}
+          <div className="flex items-center justify-between gap-4 border-t border-border pt-3">
+            <div>
+              <label htmlFor="ssh-resume-tmux" className="text-sm font-medium">
+                Resume last tmux session
+              </label>
+              <p
+                id="ssh-resume-tmux-description"
+                className="mt-1 text-xs leading-5 text-muted-foreground"
+              >
+                Reattach after an interrupted connection. Detaching or exiting
+                tmux leaves a normal shell.
+              </p>
+            </div>
+            <Switch
+              id="ssh-resume-tmux"
+              role="switch"
+              className="shrink-0"
+              size="sm"
+              aria-describedby="ssh-resume-tmux-description"
+              checked={resumeTmux}
+              onChange={(event) => setResumeTmux(event.currentTarget.checked)}
+            />
+          </div>
           <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
             <span className="text-sm font-medium">Terminal theme</span>
             <Button

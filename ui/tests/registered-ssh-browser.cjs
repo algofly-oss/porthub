@@ -88,6 +88,7 @@ const { launchBrowser } = require("./browser.cjs");
         let body,
           status = 200;
         if (path === "/api/ssh-hosts/test") {
+          assert.equal(req.postDataJSON().profile.resumeTmux, undefined);
           const { profile, confirmations } = req.postDataJSON();
           assert.equal(saved, null);
           assert.equal(profile.host, "luna.phub");
@@ -182,6 +183,7 @@ const { launchBrowser } = require("./browser.cjs");
               body = {
                 id: "session-" + ++seq,
                 hostId: host.id,
+                workspaceId: data.workspaceId,
                 name: host.name,
                 username: "operator",
               };
@@ -647,6 +649,10 @@ const { launchBrowser } = require("./browser.cjs");
       await probe.click();
 
       await dialog.getByText("Connection successful.").waitFor();
+      const resumeToggle = dialog.getByRole("switch", {
+        name: "Resume last tmux session",
+      });
+      assert(await resumeToggle.isChecked());
       assert.equal(draftProbes, 3);
       assert.equal(hosts.length, 1);
       await dialog
@@ -670,6 +676,7 @@ const { launchBrowser } = require("./browser.cjs");
         .waitFor();
       await capture("offline-tooltip");
       await page.mouse.move(0, 0);
+      assert.equal(saved.resumeTmux, true);
       assert.equal(saved.host, "luna.phub");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");
@@ -1145,7 +1152,11 @@ const { launchBrowser } = require("./browser.cjs");
       const beforeRestart = await readSnapshot();
       assert.equal(beforeRestart.sessionRefs.length, 2);
       beforeRestart.sessionRefs.forEach((ref) =>
-        assert.deepEqual(Object.keys(ref).sort(), ["hostId", "id"]),
+        assert.deepEqual(Object.keys(ref).sort(), [
+          "hostId",
+          "id",
+          "workspaceId",
+        ]),
       );
       const oldIds = sessions.splice(0).map((s) => s.id);
       failInventoryOnce = true;
@@ -1168,6 +1179,18 @@ const { launchBrowser } = require("./browser.cjs");
       );
       const restored = await readSnapshot();
       assert.equal(restored.groups.length, 1);
+      assert.equal(
+        new Set(beforeRestart.sessionRefs.map((ref) => ref.workspaceId)).size,
+        2,
+      );
+      for (const old of beforeRestart.sessionRefs) {
+        assert.match(old.workspaceId, /^[a-f0-9-]{36}$/);
+        assert.equal(
+          restored.sessionRefs.find((ref) => ref.hostId === old.hostId)
+            .workspaceId,
+          old.workspaceId,
+        );
+      }
       assert.equal(restored.groups[0].title, beforeRestart.groups[0].title);
       assert.equal(restored.groups[0].axis, beforeRestart.groups[0].axis);
       assert.equal(restored.groups[0].split, beforeRestart.groups[0].split);
@@ -1293,6 +1316,7 @@ const { launchBrowser } = require("./browser.cjs");
         await target.getByLabel("Password", { exact: true }).inputValue(),
         "",
       );
+      await dialog.getByText("Resume last tmux session", { exact: true }).click();
       await dialog.getByLabel("Connection route").click();
       await page.getByRole("option", { name: "Via a saved SSH host" }).click();
       await dialog.getByLabel("Jump host", { exact: true }).click();
@@ -1300,11 +1324,13 @@ const { launchBrowser } = require("./browser.cjs");
       await dialog.getByRole("button", { name: "Save host" }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(saved.jumpHostId, "miro");
+      assert.equal(saved.resumeTmux, false);
       assert.equal(saved.password, undefined);
       async function forgetAndConfigure(name, method) {
         const beforePosts = requests.length;
         const beforeSessions = sessions.map((session) => session.id);
         await surface.getByLabel("Edit " + name).click();
+        assert.equal(await resumeToggle.isChecked(), name !== "Luna");
         const dest = dialog.getByRole("group", { name: "Destination" });
         const field = dest.getByLabel(
           method === "key" ? "Private key" : "Password",

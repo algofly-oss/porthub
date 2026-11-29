@@ -6,7 +6,9 @@ export function savedWorkspace(layout, sessions) {
       .filter(
         (session) => ids.has(session.id) && session.hostId && !session.revoked,
       )
-      .map(({ id, hostId }) => ({ id, hostId })),
+      .map(({ id, hostId, workspaceId }) =>
+        workspaceId ? { id, hostId, workspaceId } : { id, hostId },
+      ),
   };
 }
 
@@ -34,6 +36,7 @@ export function recoverSessions(saved, live, hosts) {
     lost.push({
       id: ref.id,
       hostId: host.id,
+      workspaceId: ref.workspaceId,
       name: host.name,
       recovering: true,
     });

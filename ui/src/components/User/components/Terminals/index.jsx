@@ -540,6 +540,9 @@ export default function Terminals({ owner, active }) {
     const firstUseHops = new Set();
     const payload = {
       hostId: target.id,
+      workspaceId: missingId
+        ? byId.get(missingId)?.workspaceId || requestId
+        : requestId,
       cols: 90,
       rows: 24,
       requestId,
@@ -566,7 +569,7 @@ export default function Terminals({ owner, active }) {
           else clearRecoveryTimer(missingId);
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
-            data,
+            { ...data, workspaceId: data.workspaceId || payload.workspaceId },
           ]);
           setLayout((old) =>
             missingId
