@@ -104,7 +104,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
         aria-label={`${name} terminal actions`}
         aria-haspopup="menu"
         onClick={onMenu}
-        className="mx-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 sm:h-8 sm:min-w-8"
+        className="mx-1 inline-flex h-11 w-8 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 sm:h-8"
       >
         <IconTerminal2 size={17} aria-hidden="true" />
         {people.length > 0 && (
@@ -148,7 +148,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
                   </div>
                   <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
                     <input aria-label="Shared terminal URL" readOnly value={url} onFocus={(e) => e.target.select()} className="h-9 min-w-0 flex-1 bg-transparent px-2 text-sm" />
-                    <Button size="sm" onClick={async () => {
+                    <Button size="sm" className="outline-none" onClick={async () => {
                       const ok = await writeTerminalClipboard(url);
                       setCopied(ok);
                       if (!ok) setError("Could not copy. Select the link and copy it manually.");
@@ -200,7 +200,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
               <div className={`flex gap-2 ${url ? "justify-between" : "justify-end"}`}>
                 {url ? <Button variant="ghost" className="text-red-600 hover:text-red-700 dark:text-red-400" onClick={() => { setError(""); setConfirmRevoke(true); }}>Revoke link</Button>
                   : <Button variant="secondary" onClick={onClose}>Cancel</Button>}
-                {url ? <Button variant="secondary" onClick={onClose}>Done</Button>
+                {url ? <Button variant="secondary" className="outline-none" onClick={onClose}>Done</Button>
                   : <Button disabled={busy || !share} onClick={() => change(false)}>
                     {busy && <IconLoader2 size={16} className="animate-spin" />}
                     {busy ? "Creating…" : "Create link"}
