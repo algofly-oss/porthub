@@ -3,6 +3,7 @@ import ThemeSettings from "./ThemeSettings";
 import { terminalTheme } from "./themes.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Autocomplete } from "@mantine/core";
+import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import SearchDropdown from "@/components/ui/search-dropdown";
 
@@ -297,6 +298,7 @@ export default function SshHostEditor({
   onSaved,
   preferences,
   onThemeChange,
+  onClose,
   onRemoved,
 }) {
   const options = machines.flatMap((machine) =>
@@ -311,6 +313,14 @@ export default function SshHostEditor({
   const existing = !!profile?.id;
   const [theme, setTheme] = useState(profile?.terminalTheme ?? null);
   const [choosingTheme, setChoosingTheme] = useState(false);
+  const themeTrigger = useRef(null);
+  const [savingTheme, setSavingTheme] = useState(false);
+  function backToHost() {
+    setChoosingTheme(false);
+    requestAnimationFrame(() =>
+      themeTrigger.current?.focus({ preventScroll: true }),
+    );
+  }
   async function saveTheme(id) {
     if (existing) {
       await axios.patch(
@@ -469,273 +479,299 @@ export default function SshHostEditor({
     }
   }
   return (
-    <form ref={form} onSubmit={save} className="space-y-4">
-      <fieldset disabled={busy} className="space-y-3">
-        <label className="block text-sm font-medium">
-          Host name
-          <input
-            required
-            className={field}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoComplete="off"
-            placeholder="Production server"
-          />
-        </label>
-        <div role="group" aria-label="Destination">
-          <EndpointFields
-            draft={target}
-            setDraft={setTarget}
-            original={existing ? profile : null}
-            options={options}
-          />
-        </div>
-        <div className="border-t border-border pt-3 text-sm font-medium">
-          Connection route
-          <SearchDropdown
-            aria-label="Connection route"
-            className="mt-1 w-full"
-            value={mode}
-            onChange={(e) => {
-              const m = e.target.value;
-              setMode(m);
-              if (m === "custom" && !hops.length) addHop();
-            }}
-          >
-            <option value="direct">Direct connection</option>
-            {choices.length > 0 && (
-              <option value="saved">Via a saved SSH host</option>
-            )}
-            <option value="custom">Via custom jump hosts</option>
-          </SearchDropdown>
-        </div>
-        {(mode === "saved" || (mode === "custom" && choices.length > 0)) && (
-          <div className="text-sm font-medium">
-            {mode === "custom"
-              ? "Start from a saved host (optional)"
-              : "Jump host"}
+    <Dialog
+      opened
+      title={
+        choosingTheme
+          ? "Host terminal theme"
+          : existing
+            ? "Edit SSH host"
+            : "Add SSH host"
+      }
+      closeButtonProps={{
+        "aria-label": "Close SSH settings",
+        disabled: savingTheme,
+      }}
+      closeOnEscape={!choosingTheme}
+      onClose={() => !savingTheme && onClose()}
+    >
+      <form
+        ref={form}
+        hidden={choosingTheme}
+        onSubmit={save}
+        className="space-y-4"
+      >
+        <fieldset disabled={busy} className="space-y-3">
+          <label className="block text-sm font-medium">
+            Host name
+            <input
+              required
+              className={field}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="off"
+              placeholder="Production server"
+            />
+          </label>
+          <div role="group" aria-label="Destination">
+            <EndpointFields
+              draft={target}
+              setDraft={setTarget}
+              original={existing ? profile : null}
+              options={options}
+            />
+          </div>
+          <div className="border-t border-border pt-3 text-sm font-medium">
+            Connection route
             <SearchDropdown
-              aria-label="Jump host"
+              aria-label="Connection route"
               className="mt-1 w-full"
-              value={jump || (mode === "custom" ? "direct" : "")}
-              onChange={(e) =>
-                setJump(e.target.value === "direct" ? "" : e.target.value)
-              }
+              value={mode}
+              onChange={(e) => {
+                const m = e.target.value;
+                setMode(m);
+                if (m === "custom" && !hops.length) addHop();
+              }}
             >
-              {mode === "custom" ? (
-                <option value="direct">Start directly</option>
-              ) : (
-                <option value="">Choose a saved host</option>
+              <option value="direct">Direct connection</option>
+              {choices.length > 0 && (
+                <option value="saved">Via a saved SSH host</option>
               )}
-              {choices.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
+              <option value="custom">Via custom jump hosts</option>
             </SearchDropdown>
           </div>
-        )}
-        {mode === "custom" && (
-          <div className="space-y-3">
-            {hops.map(({ key, draft }, i) => (
-              <fieldset
-                key={key}
-                className="space-y-2 rounded-lg border border-border p-3"
+          {(mode === "saved" || (mode === "custom" && choices.length > 0)) && (
+            <div className="text-sm font-medium">
+              {mode === "custom"
+                ? "Start from a saved host (optional)"
+                : "Jump host"}
+              <SearchDropdown
+                aria-label="Jump host"
+                className="mt-1 w-full"
+                value={jump || (mode === "custom" ? "direct" : "")}
+                onChange={(e) =>
+                  setJump(e.target.value === "direct" ? "" : e.target.value)
+                }
               >
-                <legend className="px-1 text-sm font-medium">
-                  Jump host {i + 1}
-                </legend>
-                <EndpointFields
-                  draft={draft}
-                  setDraft={(updated) =>
-                    setHops((old) =>
-                      old.map((h) =>
-                        h.key === key ? { ...h, draft: updated } : h,
-                      ),
-                    )
-                  }
-                  original={profile?.jumpHosts?.[i]}
-                  options={options}
-                />
-                <div className="flex flex-wrap gap-1">
-                  {hops.length > 1 && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={!i}
-                        onClick={() => reorder(i, -1)}
-                      >
-                        Move earlier
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={i === hops.length - 1}
-                        onClick={() => reorder(i, 1)}
-                      >
-                        Move later
-                      </Button>
-                    </>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setHops((old) => old.filter((h) => h.key !== key));
-                      if (hops.length === 1) setMode("direct");
-                    }}
-                  >
-                    Remove hop
-                  </Button>
-                </div>
-              </fieldset>
-            ))}
-            {hops.length < 8 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={addHop}
-              >
-                Add another jump host
-              </Button>
-            )}
-          </div>
-        )}
-        {test?.state === "trust" && (
-          <div className="space-y-2 rounded-md bg-control p-3 text-sm">
-            <p>
-              Verify the SSH host key for <strong>{test.detail.host}</strong>.
-            </p>
-            {test.detail.previousFingerprint && (
-              <p className="text-sm text-amber-700 dark:text-amber-400">
-                The host key has changed. Check its fingerprint before trusting
-                it.
+                {mode === "custom" ? (
+                  <option value="direct">Start directly</option>
+                ) : (
+                  <option value="">Choose a saved host</option>
+                )}
+                {choices.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </SearchDropdown>
+            </div>
+          )}
+          {mode === "custom" && (
+            <div className="space-y-3">
+              {hops.map(({ key, draft }, i) => (
+                <fieldset
+                  key={key}
+                  className="space-y-2 rounded-lg border border-border p-3"
+                >
+                  <legend className="px-1 text-sm font-medium">
+                    Jump host {i + 1}
+                  </legend>
+                  <EndpointFields
+                    draft={draft}
+                    setDraft={(updated) =>
+                      setHops((old) =>
+                        old.map((h) =>
+                          h.key === key ? { ...h, draft: updated } : h,
+                        ),
+                      )
+                    }
+                    original={profile?.jumpHosts?.[i]}
+                    options={options}
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {hops.length > 1 && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={!i}
+                          onClick={() => reorder(i, -1)}
+                        >
+                          Move earlier
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={i === hops.length - 1}
+                          onClick={() => reorder(i, 1)}
+                        >
+                          Move later
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setHops((old) => old.filter((h) => h.key !== key));
+                        if (hops.length === 1) setMode("direct");
+                      }}
+                    >
+                      Remove hop
+                    </Button>
+                  </div>
+                </fieldset>
+              ))}
+              {hops.length < 8 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={addHop}
+                >
+                  Add another jump host
+                </Button>
+              )}
+            </div>
+          )}
+          {test?.state === "trust" && (
+            <div className="space-y-2 rounded-md bg-control p-3 text-sm">
+              <p>
+                Verify the SSH host key for <strong>{test.detail.host}</strong>.
               </p>
-            )}
-            <p className="break-all font-mono text-xs">
-              {test.detail.algorithm} {test.detail.fingerprint}
-            </p>
-            <Button
-              size="sm"
-              type="button"
-              variant="outline"
-              onClick={() =>
-                testConnection([
-                  ...test.trustedKeys,
-                  {
-                    position: test.detail.position,
-                    host: test.detail.host,
-                    port: test.detail.port,
-                    machineId: test.detail.machineId ?? null,
-                    fingerprint: test.detail.fingerprint,
-                  },
-                ])
-              }
-            >
-              Trust for this test
-            </Button>
-          </div>
-        )}
-        {test?.state === "success" && (
-          <p
-            role="status"
-            className="text-sm text-emerald-700 dark:text-emerald-400"
-          >
-            Connection successful.
-          </p>
-        )}
-        {test?.state === "error" && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {test.message}
-          </p>
-        )}
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-          <span className="text-sm font-medium">Terminal theme</span>
-          <Button
-            size="sm"
-            variant="secondary"
-            type="button"
-            aria-label="Choose host terminal theme"
-            onClick={() => setChoosingTheme(true)}
-          >
-            {theme === null ? "Use account default" : terminalTheme(theme).name}
-          </Button>
-        </div>
-        {removing ? (
-          <div className="space-y-2">
-            <p className="text-sm">
-              Remove {profile.name} from your saved hosts?
-            </p>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" onClick={remove}>
-                Confirm removal
-              </Button>
+              {test.detail.previousFingerprint && (
+                <p className="text-sm text-amber-700 dark:text-amber-400">
+                  The host key has changed. Check its fingerprint before
+                  trusting it.
+                </p>
+              )}
+              <p className="break-all font-mono text-xs">
+                {test.detail.algorithm} {test.detail.fingerprint}
+              </p>
               <Button
-                type="button"
                 size="sm"
-                variant="ghost"
-                onClick={() => setRemoving(false)}
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  testConnection([
+                    ...test.trustedKeys,
+                    {
+                      position: test.detail.position,
+                      host: test.detail.host,
+                      port: test.detail.port,
+                      machineId: test.detail.machineId ?? null,
+                      fingerprint: test.detail.fingerprint,
+                    },
+                  ])
+                }
               >
-                Cancel
+                Trust for this test
               </Button>
             </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
+          )}
+          {test?.state === "success" && (
+            <p
+              role="status"
+              className="text-sm text-emerald-700 dark:text-emerald-400"
+            >
+              Connection successful.
+            </p>
+          )}
+          {test?.state === "error" && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {test.message}
+            </p>
+          )}
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+            <span className="text-sm font-medium">Terminal theme</span>
             <Button
-              type="button"
               size="sm"
               variant="secondary"
-              disabled={
-                test?.state === "testing" || (mode === "saved" && !jump)
-              }
-              onClick={() => testConnection()}
+              type="button"
+              ref={themeTrigger}
+              aria-label="Choose host terminal theme"
+              onClick={() => setChoosingTheme(true)}
             >
-              {test?.state === "testing"
-                ? "Testing connection…"
-                : "Test connection"}
-            </Button>
-            {existing && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setRemoving(true)}
-              >
-                Remove host
-              </Button>
-            )}
-            <Button
-              disabled={
-                test?.state === "testing" || (mode === "saved" && !jump)
-              }
-              type="submit"
-              size="sm"
-              className="ml-auto"
-            >
-              {existing ? "Save host" : "Add host"}
+              {theme === null
+                ? "Use account default"
+                : terminalTheme(theme).name}
             </Button>
           </div>
+          {removing ? (
+            <div className="space-y-2">
+              <p className="text-sm">
+                Remove {profile.name} from your saved hosts?
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" onClick={remove}>
+                  Confirm removal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRemoving(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={
+                  test?.state === "testing" || (mode === "saved" && !jump)
+                }
+                onClick={() => testConnection()}
+              >
+                {test?.state === "testing"
+                  ? "Testing connection…"
+                  : "Test connection"}
+              </Button>
+              {existing && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRemoving(true)}
+                >
+                  Remove host
+                </Button>
+              )}
+              <Button
+                disabled={
+                  test?.state === "testing" || (mode === "saved" && !jump)
+                }
+                type="submit"
+                size="sm"
+                className="ml-auto"
+              >
+                {existing ? "Save host" : "Add host"}
+              </Button>
+            </div>
+          )}
+        </fieldset>
+        {error && (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
         )}
-      </fieldset>
+      </form>
       {choosingTheme && (
         <ThemeSettings
           hostTheme={theme}
           preferences={preferences}
           onHostSave={saveTheme}
-          onClose={() => setChoosingTheme(false)}
+          onSaving={setSavingTheme}
+          onClose={backToHost}
         />
       )}
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
+    </Dialog>
   );
 }

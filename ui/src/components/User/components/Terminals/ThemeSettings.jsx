@@ -13,6 +13,7 @@ export default function ThemeSettings({
   onClose,
   hostTheme,
   onHostSave,
+  onSaving,
 }) {
   const [choice, setChoice] = useState(
     onHostSave ? (hostTheme ?? null) : preferences?.terminal_theme || "default",
@@ -30,6 +31,7 @@ export default function ThemeSettings({
   async function save() {
     if (saving) return;
     setSaving(true);
+    onSaving?.(true);
     try {
       if (onHostSave) {
         await onHostSave(choice);
@@ -49,13 +51,18 @@ export default function ThemeSettings({
       setError("Could not save your terminal theme.");
     } finally {
       setSaving(false);
+      onSaving?.(false);
     }
   }
-  return (
-    <Dialog
-      opened
-      title={onHostSave ? "Host terminal theme" : "Terminal settings"}
-      onClose={() => !saving && onClose()}
+  const content = (
+    <div
+      onKeyDown={(e) => {
+        if (onHostSave && e.key === "Escape") {
+          e.stopPropagation();
+          e.preventDefault();
+          if (!saving) onClose();
+        }
+      }}
     >
       <fieldset disabled={saving} className="space-y-2">
         <legend className="mb-2 w-full text-sm font-medium">
@@ -72,7 +79,10 @@ export default function ThemeSettings({
             className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-md bg-control px-3 text-left text-sm hover:bg-accent"
           >
             <span>
-              {" "}{choice === null ? "Use account default" : "Reset to account default"}{" "}
+              {" "}
+              {choice === null
+                ? "Use account default"
+                : "Reset to account default"}{" "}
               <span className="text-muted-foreground">· {inherited.name}</span>
             </span>
             {choice === null && <IconCheck size={14} aria-hidden />}
@@ -85,6 +95,7 @@ export default function ThemeSettings({
             className="shrink-0 text-muted-foreground"
           />
           <input
+            autoFocus={Boolean(onHostSave)}
             data-autofocus
             type="search"
             aria-label="Search themes"
@@ -151,12 +162,23 @@ export default function ThemeSettings({
           disabled={saving}
           onClick={onClose}
         >
-          Cancel
+          {onHostSave ? "Back" : "Cancel"}
         </Button>
         <Button size="sm" disabled={saving} onClick={save}>
           Save theme
         </Button>
       </div>
+    </div>
+  );
+  return onHostSave ? (
+    content
+  ) : (
+    <Dialog
+      opened
+      title="Terminal settings"
+      onClose={() => !saving && onClose()}
+    >
+      {content}
     </Dialog>
   );
 }

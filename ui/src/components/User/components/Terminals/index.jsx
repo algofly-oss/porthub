@@ -1023,13 +1023,6 @@ export default function Terminals({ owner }) {
                     <span className="min-w-0 truncate text-left">
                       {groupTitle(g)}
                     </span>
-                    {liveStreams[g.focus] && (
-                      <span
-                        data-stream-ready
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
-                      />
-                    )}
                   </span>
                   <span
                     className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-muted-foreground"
@@ -1203,6 +1196,7 @@ export default function Terminals({ owner }) {
                     <section
                       aria-label={title(id) + " terminal"}
                       data-ssh-pane={id}
+                      data-stream-state={liveStreams[id] ? "ready" : undefined}
                       onPointerDown={() => {
                         if (ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
@@ -1469,49 +1463,43 @@ export default function Terminals({ owner }) {
         </Dialog>
       )}
       {settings && (
-        <Dialog
-          opened
-          closeButtonProps={{ "aria-label": "Close SSH settings" }}
-          title={settings.id ? "Edit SSH host" : "Add SSH host"}
+        <SshHostEditor
           onClose={() => setSettings(null)}
-        >
-          <SshHostEditor
-            preferences={preferences}
-            onThemeChange={(hostId, terminalTheme) =>
-              setHosts((all) =>
-                all.map((h) => (h.id === hostId ? { ...h, terminalTheme } : h)),
-              )
-            }
-            profile={settings}
-            hosts={hosts}
-            machines={machines}
-            onSaved={async (host) => {
-              if (!settings.id && folders.some((f) => f.id === folderId)) {
-                try {
-                  await axios.patch(
-                    "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
-                    { groupId: folderId },
-                  );
-                  host = { ...host, groupId: folderId };
-                } catch (err) {
-                  setFolderId(null);
-                  setError(
-                    errorText(
-                      err,
-                      "The host was saved in All hosts. It could not be added to the group.",
-                    ),
-                  );
-                }
+          preferences={preferences}
+          onThemeChange={(hostId, terminalTheme) =>
+            setHosts((all) =>
+              all.map((h) => (h.id === hostId ? { ...h, terminalTheme } : h)),
+            )
+          }
+          profile={settings}
+          hosts={hosts}
+          machines={machines}
+          onSaved={async (host) => {
+            if (!settings.id && folders.some((f) => f.id === folderId)) {
+              try {
+                await axios.patch(
+                  "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
+                  { groupId: folderId },
+                );
+                host = { ...host, groupId: folderId };
+              } catch (err) {
+                setFolderId(null);
+                setError(
+                  errorText(
+                    err,
+                    "The host was saved in All hosts. It could not be added to the group.",
+                  ),
+                );
               }
-              setHosts((old) => [...old.filter((h) => h.id !== host.id), host]);
-              setSettings(null);
-            }}
-            onRemoved={(id) => {
-              setHosts((old) => old.filter((h) => h.id !== id));
-              setSettings(null);
-            }}
-          />
-        </Dialog>
+            }
+            setHosts((old) => [...old.filter((h) => h.id !== host.id), host]);
+            setSettings(null);
+          }}
+          onRemoved={(id) => {
+            setHosts((old) => old.filter((h) => h.id !== id));
+            setSettings(null);
+          }}
+        />
       )}
       {rename && (
         <Dialog

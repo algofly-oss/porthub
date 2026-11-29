@@ -656,10 +656,15 @@ const { launchBrowser } = require("./browser.cjs");
       } else {
         await surface.locator(".xterm-screen").first().tap();
       }
-      await surface
-        .getByRole("tab", { name: "Luna", exact: true })
-        .locator("[data-stream-ready]")
-        .waitFor();
+      async function waitForTabStream(tab) {
+        const id = await tab.getAttribute("data-ssh-group");
+        await surface
+          .locator(`[data-ssh-pane="${id}"][data-stream-state="ready"]`)
+          .waitFor({ state: "attached" });
+      }
+      await waitForTabStream(
+        surface.getByRole("tab", { name: "Luna", exact: true }),
+      );
       await capture("single-terminal");
       const streamCount = openedStreams;
       await show();
@@ -718,7 +723,7 @@ const { launchBrowser } = require("./browser.cjs");
       const tab1 = surface.getByRole("tab", { name: "Luna", exact: true }),
         tab2 = surface.getByRole("tab", { name: "Miro", exact: true });
       await tab2.waitFor();
-      await tab2.locator("[data-stream-ready]").waitFor();
+      await waitForTabStream(tab2);
       const streamsBeforeTheme = openedStreams;
       async function setHostPalette(value) {
         await show();
@@ -728,12 +733,39 @@ const { launchBrowser } = require("./browser.cjs");
           exact: true,
         });
         await editor
+          .getByLabel("Host name", { exact: true })
+          .fill("Unsaved host draft");
+        await editor
           .getByRole("button", { name: "Choose host terminal theme" })
           .click();
         const chooser = page.getByRole("dialog", {
           name: "Host terminal theme",
           exact: true,
         });
+        assert.equal(await page.getByRole("dialog").count(), 1);
+        if (value) {
+          await chooser
+            .getByRole("searchbox", { name: "Search themes" })
+            .press("Escape");
+          assert.equal(
+            await editor.getByLabel("Host name", { exact: true }).inputValue(),
+            "Unsaved host draft",
+          );
+          await page.waitForFunction(
+            () =>
+              document.activeElement?.getAttribute("aria-label") ===
+              "Choose host terminal theme",
+          );
+          await editor
+            .getByRole("button", { name: "Choose host terminal theme" })
+            .click();
+          await chooser
+            .getByRole("button", { name: "Back", exact: true })
+            .click();
+          await editor
+            .getByRole("button", { name: "Choose host terminal theme" })
+            .click();
+        }
         if (value) {
           await chooser
             .getByRole("searchbox", { name: "Search themes" })
@@ -746,7 +778,12 @@ const { launchBrowser } = require("./browser.cjs");
             .getByRole("button", { name: /Reset to account default/ })
             .click();
         }
-        if (value) await capture("host-theme-selected");
+        if (value) {
+          await chooser
+            .getByRole("searchbox", { name: "Search themes" })
+            .fill("");
+          await capture("host-theme-selected");
+        }
         await chooser.getByRole("button", { name: "Save theme" }).click();
         await chooser.waitFor({ state: "hidden" });
         await editor.getByLabel("Close SSH settings").click();
@@ -1175,16 +1212,13 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("tab", { name: "Miro (1)", exact: true })
         .waitFor();
-      const liveDot = second.locator("[data-stream-ready]");
-      await liveDot.waitFor();
-      const titleGap = await liveDot.evaluate(
-        (dot) =>
-          dot.getBoundingClientRect().left -
-          dot.previousElementSibling.getBoundingClientRect().right,
-      );
-      assert(
-        titleGap >= 0 && titleGap <= 8,
-        "connection dot should sit beside the tab title",
+      await waitForTabStream(second);
+      assert.equal(
+        await surface
+          .getByRole("tablist")
+          .locator("[data-stream-ready]")
+          .count(),
+        0,
       );
 
       await capture("duplicate-sessions");
@@ -1197,12 +1231,12 @@ const { launchBrowser } = require("./browser.cjs");
       await streams
         .get(lost.id)
         .close({ code: 1011, reason: "broker restarted" });
-      await replacement;
-      await page.waitForFunction(() =>
-        document.querySelector(
-          '[role="tab"][aria-selected="true"] [data-stream-ready]',
-        ),
-      );
+      const replacementId = (await (await replacement).json()).id;
+      await surface
+        .locator(
+          `[data-ssh-pane="${replacementId}"][data-stream-state="ready"]`,
+        )
+        .waitFor({ state: "attached" });
       await surface
         .getByRole("tab", { name: "Miro (2)", exact: true })
         .waitFor();
