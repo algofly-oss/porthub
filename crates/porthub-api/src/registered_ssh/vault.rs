@@ -133,6 +133,7 @@ pub(super) struct Profile {
     name: String,
     #[serde(default, deserialize_with = "explicit_theme")]
     terminal_theme: Option<Option<String>>,
+    resume_tmux: Option<bool>,
     jump_host_id: Option<String>,
     #[serde(default)]
     jump_hosts: Vec<Endpoint>,
@@ -164,6 +165,28 @@ pub(super) async fn set_theme(
         .await?;
     if changed.matched_count == 0 { return Err(missing()); }
     Ok(Json(json!({"terminalTheme":theme.terminal_theme})))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct TmuxPreference {
+    resume_tmux: bool,
+}
+
+pub(super) async fn set_tmux(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(pref): Json<TmuxPreference>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &h).await?;
+    let change = doc! {"$ne":[{"$ifNull":["$resume_tmux", true]}, pref.resume_tmux]};
+    let generation = doc! {"$cond":[change,Uuid::new_v4().to_string(),"$resume_tmux_generation"]};
+    let updated = app.collection(COLLECTION).update_one(
+        doc!{"_id":parsed(&id)?, "user_id":owner},
+        vec![doc!{"$set":{"resume_tmux_generation":generation, "resume_tmux":pref.resume_tmux}}],
+    ).await?;
+    if updated.matched_count == 0 { return Err(missing()); }
+    Ok(Json(json!({"resumeTmux":pref.resume_tmux})))
 }
 pub(super) struct Hop {
     pub profile_id: ObjectId,
@@ -232,6 +255,7 @@ fn meta(d: &Document) -> Value {
     let mut v = metadata_endpoint(d);
     v["groupId"] = json!(d.get_object_id("group_id").ok().map(|v| v.to_hex()));
     v["hasCredentials"] = json!(d.get_bool("credentials_forgotten") != Ok(true));
+    v["resumeTmux"] = json!(d.get_bool("resume_tmux").unwrap_or(true));
     v["terminalTheme"] = json!(d.get_str("terminal_theme").ok());
     v["id"] = json!(store::id(d.get("_id")));
     v["name"] = json!(store::string(d, "name"));
@@ -577,6 +601,13 @@ pub(super) async fn draft(
     let jump = p.jump_host_id.as_deref().map(parsed).transpose()?;
     let k = encryption_key(app, o, id).await?;
     let mut d = endpoint(app, o, id, None, p.endpoint, old.as_ref(), &k).await?;
+    if let Some(resume) = p.resume_tmux {
+        let previous = old.as_ref().and_then(|d| d.get_bool("resume_tmux").ok()).unwrap_or(true);
+        d.insert("resume_tmux", resume);
+        if previous != resume {
+            d.insert("resume_tmux_generation", Uuid::new_v4().to_string());
+        }
+    }
     if let Some(theme) = p.terminal_theme {
         check_theme(theme.as_deref())?;
         d.insert("terminal_theme", theme);
@@ -622,6 +653,9 @@ async fn save(
             .expect("existing profile checked before update");
         // A concurrent first-use confirmation or host-key change must survive a settings edit.
         let mut filter = doc! {"_id":id,"user_id":o,"revision":store::string(old,"revision"),"fingerprint":old.get_str("fingerprint").ok()};
+        if d.contains_key("resume_tmux") {
+            filter.insert("resume_tmux_generation", old.get("resume_tmux_generation"));
+        }
         // An in-flight edit must not restore credentials that were just forgotten.
         filter.insert("credentials_forgotten", old.get("credentials_forgotten"));
         for (i, hop) in embedded(old).enumerate() {

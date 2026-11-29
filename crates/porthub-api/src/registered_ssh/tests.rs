@@ -397,7 +397,20 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 == StatusCode::NOT_FOUND
         );
         if method == "password" {
-            ensure!(meta["terminalTheme"].is_null());
+            ensure!(meta["terminalTheme"].is_null() && meta["resumeTmux"] == true);
+            let edit = |v: &Value| http.put(format!("{settings}/{profile}")).header("cookie", &cookie).json(v).send();
+            let mut opt = c.clone();
+            opt["resumeTmux"] = json!(false);
+            ensure!(edit(&opt).await?.error_for_status()?.json::<Value>().await?["resumeTmux"] == false);
+            let oid = ObjectId::parse_str(&profile)?;
+            let collection = app.collection(vault::COLLECTION);
+            let generation = || collection.find_one(doc!{"_id":oid});
+            let off = generation().await?.context("persisted host")?.get_str("resume_tmux_generation")?.to_owned();
+            ensure!(edit(&c).await?.error_for_status()?.json::<Value>().await?["resumeTmux"] == false);
+            ensure!(generation().await?.unwrap().get_str("resume_tmux_generation")? == off);
+            opt["resumeTmux"] = json!(true);
+            ensure!(edit(&opt).await?.error_for_status()?.json::<Value>().await?["resumeTmux"] == true);
+            ensure!(generation().await?.unwrap().get_str("resume_tmux_generation")? != off);
             let path = format!("{settings}/{profile}/theme");
             let patch = |auth: &str, theme: Value| http.patch(&path).header("cookie", auth).json(&theme).send();
             let amber = json!({"terminalTheme":"amber"});
@@ -419,6 +432,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 .json(r)
                 .send()
         };
+        req["workspaceId"] = json!(Uuid::new_v4());
         let original = create(&req).await?;
         let opened = if original.status() == StatusCode::CONFLICT {
             let reason = original.json::<Value>().await?;
@@ -433,6 +447,10 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         let response = opened.json::<Value>().await?;
         ensure!(code.is_success(), "SSH {method}: {code} {response}");
         let session = response["id"].as_str().context("missing session")?;
+        ensure!(response["workspaceId"] == req["workspaceId"]);
+        let mut same_workspace = req.clone();
+        same_workspace["requestId"] = json!(Uuid::new_v4());
+        ensure!(create(&same_workspace).await?.json::<Value>().await?["id"] == session);
         ensure!(create(&req).await?.json::<Value>().await?["id"] == session);
         ensure!(
             http.delete(format!("{sessions}/{session}"))
@@ -443,6 +461,20 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 == StatusCode::NO_CONTENT
         );
         if method == "password" {
+            let tmux_url = format!("{settings}/{profile}/tmux");
+            let patch = |auth: &str, enabled| http.patch(&tmux_url).header("cookie",auth).json(&json!({"resumeTmux":enabled})).send();
+            ensure!(patch(&foreign_cookie,false).await?.status() == StatusCode::NOT_FOUND);
+            let oid = ObjectId::parse_str(&profile)?;
+            let profile_row = || vault::row(&app, owner, oid);
+            let before = profile_row().await.map_err(api_error)?.unwrap();
+            ensure!(patch(&cookie,false).await?.error_for_status()?.json::<Value>().await?["resumeTmux"] == false);
+            let off = profile_row().await.map_err(api_error)?.unwrap();
+            ensure!(off.get("revision") == before.get("revision"));
+            ensure!(off.get("resume_tmux_generation") != before.get("resume_tmux_generation"));
+            ensure!(patch(&cookie,false).await?.status() == StatusCode::OK);
+            ensure!(profile_row().await.map_err(api_error)?.unwrap() == off);
+            ensure!(patch(&cookie,true).await?.status() == StatusCode::OK);
+            ensure!(create(&req).await?.json::<Value>().await?["id"] == session);
             let mut reuse = c.clone();
             reuse.as_object_mut().unwrap().remove("password");
             let before = vault::row(&app, owner, ObjectId::parse_str(&profile)?)

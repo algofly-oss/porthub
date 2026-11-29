@@ -29,11 +29,12 @@ pub(super) async fn open(
     owner: ObjectId,
     route: Vec<vault::Hop>,
     req: &Create,
+    namespace: Option<String>,
 ) -> ApiResult<Process> {
     tokio::time::timeout(Duration::from_secs(90), async {
         let (ssh, parents) =
             super::route::connect(app, owner, route, test_connection::Trust::Saved(req)).await?;
-        shell(ssh, parents, req).await
+        shell(ssh, parents, req, namespace.as_deref()).await
     })
     .await
     .map_err(|_| unavailable())?
@@ -196,35 +197,124 @@ pub(super) async fn open_shell_channel(
     cols: u16,
     rows: u16,
 ) -> ApiResult<(russh::Channel<client::Msg>, Vec<u8>)> {
+    open_pty(ssh, cols, rows, None).await
+}
+async fn open_pty(
+    ssh: &client::Handle<Verify>,
+    cols: u16,
+    rows: u16,
+    bootstrap: Option<&str>,
+) -> ApiResult<(russh::Channel<client::Msg>, Vec<u8>)> {
     let mut ch = ssh
         .channel_open_session()
         .await
         .map_err(|_| unavailable())?;
-    ch.request_pty(true, "xterm-256color", cols.into(), rows.into(), 0, 0, &[])
+    let setup = async {
+        ch.request_pty(true, "xterm-256color", cols.into(), rows.into(), 0, 0, &[])
+            .await
+            .map_err(|_| unavailable())?;
+        let mut early_output = Vec::new();
+        await_request_reply(
+            &mut ch,
+            &mut early_output,
+            "The SSH server declined the PTY.",
+        )
+        .await?;
+        if let Some(script) = bootstrap {
+            ch.exec(true, script).await.map_err(|_| unavailable())?;
+        } else {
+            ch.request_shell(true).await.map_err(|_| unavailable())?;
+        }
+        await_request_reply(
+            &mut ch,
+            &mut early_output,
+            "The SSH server declined the shell.",
+        )
+        .await?;
+        Ok(early_output)
+    };
+    match setup.await {
+        Ok(output) => Ok((ch, output)),
+        Err(error) => {
+            let _ = tokio::time::timeout(Duration::from_millis(200), ch.close()).await;
+            Err(error)
+        }
+    }
+}
+fn tmux_bootstrap(namespace: &str) -> String {
+    let script = include_str!("tmux-bootstrap.sh")
+        .replace("PH_NAMESPACE", namespace)
+        .replace("PH_WRAPPER", include_str!("tmux-wrapper.sh"));
+    format!("sh -c '{}'", script.replace('\'', "'\\''"))
+}
+fn supported_tmux(version: &[u8]) -> bool {
+    let Some((major, minor)) = std::str::from_utf8(version)
+        .ok()
+        .and_then(|v| v.trim().strip_prefix("tmux "))
+        .and_then(|v| v.split_once('.'))
+    else {
+        return false;
+    };
+    let digits = minor.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    matches!((major.parse::<u16>(), digits.parse::<u16>()), (Ok(a),Ok(b)) if (a,b) >= (3,4))
+}
+#[cfg(test)]
+#[test]
+fn tmux_capability_requires_supported_version() {
+    assert!(supported_tmux(b"tmux 3.4\n"));
+    assert!(supported_tmux(b"tmux 3.7c\n"));
+    assert!(!supported_tmux(b"tmux 3.1c\n"));
+    assert!(!supported_tmux(b"bash: tmux: command not found"));
+}
+
+async fn has_tmux(ssh: &client::Handle<Verify>) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let Ok(Ok(mut channel)) = tokio::time::timeout_at(deadline, ssh.channel_open_session()).await
+    else {
+        return false;
+    };
+    let probe = async {
+        channel.exec(true, r#"sh -c 'for t in tmux /opt/homebrew/bin/tmux /usr/local/bin/tmux; do command -v "$t" >/dev/null && exec "$t" -V; done; exit 1'"#).await.ok()?;
+        let mut answer = Vec::new();
+        let mut success = false;
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } if answer.len() + data.len() <= 64 => {
+                    answer.extend_from_slice(&data)
+                }
+                ChannelMsg::Data { .. } | ChannelMsg::Failure => return None,
+                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Some(success && supported_tmux(&answer))
+    };
+    let result = tokio::time::timeout_at(deadline, probe)
         .await
-        .map_err(|_| unavailable())?;
-    let mut early_output = Vec::new();
-    await_request_reply(
-        &mut ch,
-        &mut early_output,
-        "The SSH server declined the PTY.",
-    )
-    .await?;
-    ch.request_shell(true).await.map_err(|_| unavailable())?;
-    await_request_reply(
-        &mut ch,
-        &mut early_output,
-        "The SSH server declined the shell.",
-    )
-    .await?;
-    Ok((ch, early_output))
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
+    result
 }
 async fn shell(
     ssh: client::Handle<Verify>,
     parents: Vec<client::Handle<Verify>>,
     req: &Create,
+    namespace: Option<&str>,
 ) -> ApiResult<Process> {
-    let (mut ch, early_output) = open_shell_channel(&ssh, req.cols, req.rows).await?;
+    let bootstrap = match namespace {
+        Some(namespace) if has_tmux(&ssh).await => Some(tmux_bootstrap(namespace)),
+        _ => None,
+    };
+    let (mut ch, early_output) = match bootstrap {
+        Some(command) => match open_pty(&ssh, req.cols, req.rows, Some(&command)).await {
+            Ok(channel) => channel,
+            Err(_) => open_shell_channel(&ssh, req.cols, req.rows).await?,
+        },
+        None => open_shell_channel(&ssh, req.cols, req.rows).await?,
+    };
     let (tx, mut inputs) = mpsc::channel(64);
     let (outputs, rx) = mpsc::channel(32);
     let cancel = CancellationToken::new();
@@ -298,7 +388,7 @@ async fn openssh_interactive_shell() -> anyhow::Result<()> {
         .await?;
     anyhow::ensure!(auth.success(), "test account authentication failed");
     let req: Create = serde_json::from_value(json!({"hostId":"test","cols":80,"rows":24}))?;
-    let mut process = shell(ssh, Vec::new(), &req)
+    let mut process = shell(ssh, Vec::new(), &req, None)
         .await
         .map_err(|e| anyhow::anyhow!("{}", e.detail))?;
     let command = match std::env::var("PORTHUB_TEST_OPENSSH_SHELL").as_deref() {

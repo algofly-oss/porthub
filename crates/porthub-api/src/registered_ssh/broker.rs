@@ -35,6 +35,7 @@ struct Session {
     machine_name: String,
     created: i64,
     request: Option<Uuid>,
+    workspace: Uuid,
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
     revoked: AtomicBool,
@@ -66,7 +67,7 @@ impl Session {
         }
     }
     fn info(&self) -> Value {
-        json!({"id":self.id,"hostId":self.profile.to_hex(),"machineId":self.machine.map(|i|i.to_hex()),"username":self.name,"name":self.machine_name,"machineName":self.machine_name,"kind":"ssh","createdAt":store::datetime(self.created)})
+        json!({"id":self.id,"workspaceId":self.workspace,"hostId":self.profile.to_hex(),"machineId":self.machine.map(|i|i.to_hex()),"username":self.name,"name":self.machine_name,"machineName":self.machine_name,"kind":"ssh","createdAt":store::datetime(self.created)})
     }
     fn append(&self, bytes: &[u8]) {
         let mut h = self.history.lock().unwrap();
@@ -81,6 +82,7 @@ impl Session {
 pub struct Broker {
     sessions: Mutex<HashMap<Uuid, Arc<Session>>>,
     starts: [AsyncMutex<()>; 32],
+    workspace_starts: [AsyncMutex<()>;32],
     slots: Arc<Semaphore>,
 }
 impl Default for Broker {
@@ -88,6 +90,7 @@ impl Default for Broker {
         Self {
             sessions: Default::default(),
             starts: Default::default(),
+            workspace_starts: Default::default(),
             slots: Arc::new(Semaphore::new(
                 std::env::var("PORTHUB_TERMINAL_MAX_SESSIONS")
                     .ok()
@@ -163,6 +166,7 @@ pub(super) async fn start(
     scope: vault::Scope,
     login_token: String,
     request: Option<Uuid>,
+    workspace: Uuid,
     cols: u16,
     rows: u16,
     provider: impl Future<Output = ApiResult<Process>>,
@@ -173,23 +177,16 @@ pub(super) async fn start(
     let broker = &app.registered_shells;
     let stripe = request.unwrap_or_else(Uuid::new_v4).as_bytes()[0] as usize % broker.starts.len();
     let _guard = broker.starts[stripe].lock().await;
-    if let Some(request) = request {
-        if let Some(old) = broker
-            .sessions
-            .lock()
-            .unwrap()
-            .values()
-            .find(|s| s.owner == owner && s.request == Some(request))
-            .cloned()
-        {
-            if old.profile != profile {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "Session request already belongs to another host.",
-                ));
-            }
-            return Ok(Json(old.info()));
+    let ws_stripe = workspace.as_bytes()[0] as usize % broker.workspace_starts.len();
+    let _workspace_guard = broker.workspace_starts[ws_stripe].lock().await;
+    if let Some(old) = broker.sessions.lock().unwrap().values().find(|s| {
+        s.owner == owner && !s.cancel.is_cancelled() &&
+        ((request.is_some() && s.request == request) || (s.workspace == workspace && s.profile == profile))
+    }).cloned() {
+        if old.profile != profile || old.workspace != workspace {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Session request already belongs to another SSH workspace."));
         }
+        return Ok(Json(old.info()));
     }
     let slot = broker.acquire_slot()?;
     let process = provider.await?;
@@ -214,6 +211,7 @@ pub(super) async fn start(
         machine_name,
         created: chrono::Utc::now().timestamp_millis(),
         request,
+        workspace,
         input: process.input,
         cancel: process.cancel,
         exited: process.exited,
@@ -370,6 +368,7 @@ mod tests {
             machine_name: "fixture".into(),
             created: 0,
             request: None,
+            workspace: Uuid::new_v4(),
             input,
             cancel: CancellationToken::new(),
             exited: Arc::default(),

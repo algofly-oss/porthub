@@ -35,6 +35,7 @@ pub fn router() -> Router<Arc<App>> {
             get(vault::get).put(vault::put).delete(vault::remove),
         )
         .route("/api/ssh-hosts/{id}/credentials", axum::routing::delete(vault::forget_credentials))
+        .route("/api/ssh-hosts/{id}/tmux", axum::routing::patch(vault::set_tmux))
         .route("/api/ssh-hosts/{id}/theme", axum::routing::patch(vault::set_theme))
         .route("/api/ssh-groups", axum::routing::post(groups::create))
         .route("/api/ssh-groups/{id}", axum::routing::patch(groups::rename).delete(groups::delete))
@@ -85,6 +86,7 @@ struct Create {
     rows: u16,
     trusted_fingerprint: Option<String>,
     request_id: Option<Uuid>,
+    workspace_id: Option<Uuid>,
 }
 async fn create(
     State(app): State<Arc<App>>,
@@ -94,6 +96,12 @@ async fn create(
     let owner = owner(&app, &h).await?;
     let id = ObjectId::parse_str(&req.host_id).map_err(|_| missing())?;
     let row = vault::row(&app, owner, id).await?.ok_or_else(missing)?;
+    let workspace = req.workspace_id.or(req.request_id).unwrap_or_else(Uuid::new_v4);
+    let tmux_namespace = row.get_bool("resume_tmux").unwrap_or(true).then(|| {
+        let generation = row.get_str("resume_tmux_generation").ok()
+            .and_then(|s| Uuid::parse_str(s).ok()).unwrap_or(Uuid::nil());
+        format!("{}-{}-{workspace}-{generation}", owner.to_hex(), id.to_hex())
+    });
     let machine_id = row.get_object_id("machine_id").ok();
     let name = store::string(&row, "name").to_owned();
     let username = store::string(&row, "username").to_owned();
@@ -108,9 +116,10 @@ async fn create(
         scope,
         crate::auth::token(&h, &app),
         req.request_id,
+        workspace,
         req.cols,
         req.rows,
-        client::open(&app, owner, hops, &req),
+        client::open(&app, owner, hops, &req, tmux_namespace),
     )
     .await
 }
