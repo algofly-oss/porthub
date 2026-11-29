@@ -29,6 +29,7 @@ fn admission() -> (
         base_authority,
     );
     let spec = Spec {
+        ssh_revision:String::new(),
         peer_id: "a".into(),
         target_ip: "192.168.1.8".parse().unwrap(),
         token: "t".repeat(48),

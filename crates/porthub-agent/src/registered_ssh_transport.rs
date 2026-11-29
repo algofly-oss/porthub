@@ -23,6 +23,39 @@ use tokio_tungstenite::tungstenite::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+type RouteGuard = porthub_mesh::udp::SendPermit;
+struct Offer {
+    ticket: Uuid,
+    port: u16,
+    child: Option<(String, String)>,
+}
+fn parse_offer(value: &str) -> Option<Offer> {
+    let mut fields = value.split('/');
+    let ticket = fields.next()?.parse().ok()?;
+    let port = fields.next()?.parse::<u16>().ok().filter(|p| *p != 0)?;
+    let child = match fields.next() {
+        None => None,
+        Some(revision) => {
+            let peer = fields.next()?;
+            let (owner, id) = peer.split_once(':')?;
+            if fields.next().is_some()
+                || [owner, id]
+                    .iter()
+                    .any(|s| s.len() != 24 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+                || revision.len() != 64
+                || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return None;
+            }
+            Some((peer.to_owned(), revision.to_owned()))
+        }
+    };
+    Some(Offer {
+        ticket,
+        port,
+        child,
+    })
+}
 pub(crate) struct Workers {
     jobs: JoinSet<()>,
     limit: usize,
@@ -50,42 +83,61 @@ impl Workers {
             return;
         }
         while self.jobs.try_join_next().is_some() {}
-        let Some((ticket, port)) = reply
+        let Some(Offer {
+            ticket,
+            port,
+            child,
+        }) = reply
             .headers
             .get("x-porthub-ssh-dial")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|text| text.split_once('/'))
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_offer)
         else {
             return;
         };
-        let (Ok(ticket), Ok(port)) = (ticket.parse::<Uuid>(), port.parse::<u16>()) else {
-            return;
-        };
-        if port == 0 || self.jobs.len() >= self.limit {
+        if self.jobs.len() >= self.limit {
             return;
         }
         let control = control.clone();
         let mut policy = policy.clone();
         let stop = stop.clone();
         self.jobs.spawn(async move {
-            let enabled = policy.borrow_and_update().enabled(Feature::SshTerminal);
+            let allowed = |p: &Policy| {
+                p.enabled(Feature::SshTerminal)
+                    && (child.is_none() || p.enabled(Feature::PrivateNetwork))
+            };
+            let enabled = allowed(&policy.borrow_and_update());
             let disabled = async {
                 loop {
-                    if policy.changed().await.is_err()
-                        || !policy.borrow_and_update().enabled(Feature::SshTerminal)
-                    {
+                    if policy.changed().await.is_err() || !allowed(&policy.borrow_and_update()) {
                         break;
                     }
                 }
             };
             let run = async {
-                let local = if enabled {
-                    tokio::time::timeout(Duration::from_secs(3), connect_loopback(port))
+                let local = match (&child, enabled) {
+                    (_, false) => None,
+                    (None, true) => {
+                        tokio::time::timeout(Duration::from_secs(3), connect_loopback(port))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .map(|s| (s, None))
+                    }
+                    #[cfg(all(feature = "private-stream", feature = "private-sparse"))]
+                    (Some((peer, revision)), true) => {
+                        crate::private_network::virtual_hosts::ssh_target(
+                            control.profile(),
+                            peer,
+                            revision,
+                            port,
+                        )
                         .await
                         .ok()
-                        .and_then(Result::ok)
-                } else {
-                    None
+                        .map(|(s, g)| (s, Some(g)))
+                    }
+                    #[cfg(not(all(feature = "private-stream", feature = "private-sparse")))]
+                    (Some(_), true) => None,
                 };
                 let error = if !enabled {
                     Some("disabled")
@@ -95,8 +147,8 @@ impl Workers {
                     None
                 };
                 let socket = open(&control, ticket, error).await?;
-                if let Some(local) = local {
-                    bridge(socket, local).await?;
+                if let Some((local, guard)) = local {
+                    bridge(socket, local, guard).await?;
                 }
                 anyhow::Ok(())
             };
@@ -157,7 +209,14 @@ async fn open(control: &Control, ticket: Uuid, error: Option<&str>) -> Result<So
     }
     anyhow::bail!("SSH gateway unavailable")
 }
-async fn bridge(socket: Socket, stream: TcpStream) -> Result<()> {
+async fn bridge(socket: Socket, stream: TcpStream, guard: Option<RouteGuard>) -> Result<()> {
+    let allowed = || -> Result<()> {
+        anyhow::ensure!(
+            guard.as_ref().is_none_or(RouteGuard::valid),
+            "Virtual SSH assignment expired"
+        );
+        Ok(())
+    };
     stream.set_nodelay(true)?;
     let (mut tx, mut rx) = socket.split();
     let (mut reader, mut writer) = stream.into_split();
@@ -169,13 +228,17 @@ async fn bridge(socket: Socket, stream: TcpStream) -> Result<()> {
                 tx.send(Message::Text("eof".into())).await?;
                 return anyhow::Ok(());
             }
+            allowed()?;
             tx.send(Message::Binary(bytes[..n].to_vec().into())).await?;
         }
     };
     let down = async {
         while let Some(frame) = rx.next().await {
             match frame? {
-                Message::Binary(bytes) => writer.write_all(&bytes).await?,
+                Message::Binary(bytes) => {
+                    allowed()?;
+                    writer.write_all(&bytes).await?;
+                }
                 Message::Text(text) if text == "eof" => {
                     writer.shutdown().await?;
                     return Ok(());
@@ -186,12 +249,42 @@ async fn bridge(socket: Socket, stream: TcpStream) -> Result<()> {
         }
         anyhow::bail!("SSH gateway closed")
     };
-    tokio::select! { r=up=>r, r=down=>r }
+    let expired = async {
+        loop {
+            if let Err(err) = allowed() {
+                return Err(err);
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::select! { r=up=>r, r=down=>r, r=expired, if guard.is_some()=>r }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn virtual_offer_accepts_only_peer_ids_and_exact_assignment_revisions() {
+        let ticket = Uuid::new_v4();
+        let peer = "ab".repeat(12);
+        let revision = "76".repeat(32);
+        let offer = format!("{ticket}/22/{revision}/{peer}:{peer}");
+        let child = parse_offer(&offer).unwrap().child.unwrap();
+        assert_eq!(child, (format!("{peer}:{peer}"), revision.clone()));
+        for bad in [
+            format!("{ticket}/22/192.168.0.5"),
+            format!("{ticket}/22/{revision}/192.168.0.5"),
+            format!("{offer}/extra"),
+            format!("{ticket}/0"),
+            format!("{ticket}/22/secret/{peer}:{peer}"),
+        ] {
+            assert!(parse_offer(&bad).is_none());
+        }
+        assert!(parse_offer(&format!("{ticket}/22"))
+            .unwrap()
+            .child
+            .is_none());
+    }
     #[tokio::test]
     async fn carries_raw_loopback_ssh_bytes_and_releases_socket_at_disconnect() -> Result<()> {
         let sshd = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -205,7 +298,7 @@ mod tests {
         });
         let (client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await?;
         let mut server = remote.await??;
-        let bridge = tokio::spawn(bridge(client, local));
+        let bridge = tokio::spawn(bridge(client, local, None));
         sshd.write_all(b"SSH-2.0-test\r\n").await?;
         assert_eq!(
             server.next().await.unwrap()?.into_data().as_ref(),

@@ -139,7 +139,7 @@ mod native_resolver_lifecycle_fixture;
 mod native_owner;
 
 #[cfg(all(feature = "private-stream", feature = "private-sparse"))]
-mod virtual_hosts;
+pub(crate) mod virtual_hosts;
 
 mod sleep_generation;
 

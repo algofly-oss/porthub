@@ -368,7 +368,7 @@ pub(crate) async fn assignments(
             }
         }
         result.push(
-            json!({"peer_id":cid,"target_ip":store::string(&child,"target_ip"),"token":token}),
+            json!({"peer_id":cid,"target_ip":store::string(&child,"target_ip"),"ssh_revision":crate::registered_ssh_transport::assignment_revision(generation,store::string(&child,"target_ip").parse().map_err(|_|missing())?),"token":token}),
         );
     }
     Ok(result)

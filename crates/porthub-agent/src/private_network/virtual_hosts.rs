@@ -25,11 +25,15 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 mod flows;
+mod ssh;
+pub(crate) use ssh::ssh_target;
 mod lan;
 use lan::Lan;
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Spec {
+    #[serde(default)]
+    ssh_revision: String,
     pub(super) peer_id: String,
     pub(super) target_ip: Ipv4Addr,
     pub(super) token: String,
@@ -92,6 +96,7 @@ pub(super) async fn manage(
     mut lists: Assignments,
     stop: CancellationToken,
 ) -> Result<()> {
+    let _ssh_directory=ssh::publish(&parent, interfaces.clone(), lists.clone(),stop.clone());
     let mut running: HashMap<String, (Arc<Spec>, CancellationToken)> = HashMap::new();
     let mut tasks = JoinSet::new();
     let mut identities = HashMap::new();

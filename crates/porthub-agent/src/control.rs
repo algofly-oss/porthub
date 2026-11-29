@@ -499,6 +499,8 @@ impl Control {
                 .timeout(deadline.saturating_duration_since(Instant::now()).min(attempt));
             if matches!(path, "machines/client/sync" | "machines/client/changes.toml") {
                 let enabled = self.ssh_terminal_enabled.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(all(feature="private-stream",feature="private-sparse"))]
+                { request=request.header("x-porthub-virtual-ssh","1"); }
                 request = request.header("x-porthub-ssh-capable", if enabled { "1" } else { "disabled" });
             }
             if let Some((bytes, size, digest, _)) = &image {

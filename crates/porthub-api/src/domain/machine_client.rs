@@ -558,6 +558,7 @@ async fn sync_inner(
         _ => "upgrade_required",
     };
     set.insert("ssh_terminal_state",ssh_state);
+    set.insert("ssh_virtual_host_capable",!legacy && headers.get("x-porthub-virtual-ssh").is_some_and(|v|v=="1"));
     if let Some(country) = headers
         .get("cf-ipcountry")
         .and_then(|value| value.to_str().ok())

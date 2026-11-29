@@ -32,7 +32,20 @@ use uuid::Uuid;
 pub const HEADER: &str = "x-porthub-ssh-dial";
 const WAIT: Duration = Duration::from_secs(20);
 const OFFER_LEASE: Duration = Duration::from_secs(2);
+pub(crate) fn assignment_revision(generation: &str, target: std::net::Ipv4Addr) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"porthub-virtual-ssh-v1\0");
+    hash.update(generation.as_bytes());
+    hash.update(target.octets());
+    format!("{:x}", hash.finalize())
+}
+struct Child {
+    id: ObjectId,
+    revision: String,
+}
 struct Pending {
+    child: Option<Child>,
     owner: ObjectId,
     machine: ObjectId,
     port: u16,
@@ -73,10 +86,16 @@ impl Hub {
             .filter(|(_, p)| p.eligible(machine, Instant::now()))
             .min_by_key(|(_, p)| *p.redeliver_at.borrow())
         {
+            let offer = match &p.child {
+                Some(child) => format!(
+                    "{ticket}/{}/{}/{}:{}",
+                    p.port, child.revision, p.owner, child.id
+                ),
+                None => format!("{ticket}/{}", p.port),
+            };
             headers.insert(
                 HEADER,
-                HeaderValue::from_str(&format!("{ticket}/{}", p.port))
-                    .expect("UUID and port are valid header text"),
+                HeaderValue::from_str(&offer).expect("UUID and port are valid header text"),
             );
             p.redeliver_at
                 .send_replace(Some(Instant::now() + OFFER_LEASE));
@@ -94,6 +113,43 @@ pub async fn dial(
     owner: ObjectId,
     machine: ObjectId,
     port: u16,
+) -> ApiResult<DuplexStream> {
+    dial_target(app, owner, machine, port, None).await
+}
+pub(crate) async fn dial_virtual(
+    app: &Arc<App>,
+    owner: ObjectId,
+    expected: &crate::registered_ssh::virtuals::Binding,
+    port: u16,
+) -> ApiResult<DuplexStream> {
+    let child = Child {
+        id: expected.child,
+        revision: assignment_revision(&expected.generation, expected.target),
+    };
+    verify_child(app, owner, expected.provider, &child).await?;
+    dial_target(app, owner, expected.provider, port, Some(child)).await
+}
+async fn verify_child(
+    app: &App,
+    owner: ObjectId,
+    provider: ObjectId,
+    child: &Child,
+) -> ApiResult<()> {
+    let b = crate::registered_ssh::virtuals::binding(app, owner, child.id).await?;
+    if b.provider != provider || assignment_revision(&b.generation, b.target) != child.revision {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Virtual host assignment changed.",
+        ));
+    }
+    Ok(())
+}
+async fn dial_target(
+    app: &Arc<App>,
+    owner: ObjectId,
+    machine: ObjectId,
+    port: u16,
+    child: Option<Child>,
 ) -> ApiResult<DuplexStream> {
     if port == 0 {
         return Err(ApiError::bad_request("Invalid SSH port"));
@@ -120,6 +176,12 @@ pub async fn dial(
             ))
         }
     }
+    if child.is_some() && record.get_bool("ssh_virtual_host_capable") != Ok(true) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Update the provider's PortHub agent to connect to virtual hosts over SSH.",
+        ));
+    }
     let ticket = Uuid::new_v4();
     let (ready, rx) = oneshot::channel();
     let (redeliver_at, mut offers) = watch::channel(None);
@@ -134,6 +196,7 @@ pub async fn dial(
         entries.insert(
             ticket,
             Pending {
+                child,
                 owner,
                 machine,
                 port,
@@ -214,9 +277,31 @@ async fn claim(
         }
         entries.remove(&ticket).expect("locked entry")
     };
+    if let Some(child) = &pending.child {
+        let validation = if machine.get_str("ssh_terminal_state") != Ok("ready")
+            || machine.get_bool("ssh_virtual_host_capable") != Ok(true)
+        {
+            Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Virtual host SSH disabled on provider.",
+            ))
+        } else {
+            verify_child(&app, pending.owner, pending.machine, child).await
+        };
+        if let Err(error) = validation {
+            let status = error.status;
+            let _ = pending.ready.send(Err(error));
+            return Err(ApiError::new(
+                status,
+                "Virtual host SSH assignment unavailable.",
+            ));
+        }
+    }
     if let Some(reason) = headers.get("x-porthub-ssh-error") {
         let error = if reason == "disabled" {
             "SSH terminal access is disabled on this machine"
+        } else if pending.child.is_some() {
+            "The provider could not connect to the assigned virtual host SSH service"
         } else {
             "Could not connect to the machine's local SSH service"
         };
@@ -281,6 +366,7 @@ mod tests {
         hub.0.lock().unwrap().insert(
             ticket,
             Pending {
+                child: None,
                 owner: ObjectId::new(),
                 machine,
                 port: 2202,
