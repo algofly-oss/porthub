@@ -139,6 +139,22 @@ const { launchBrowser } = require("./browser.cjs");
         guestUrl,
       );
       await capture(page, "share-owner");
+      await dialog.locator(".mantine-Modal-close").click();
+      const actions = page.getByRole("button", { name: "Miro terminal actions" });
+      const badge = actions.getByLabel("2 guests connected");
+      await badge.waitFor();
+      if (width === 402) {
+        const label = await tab.locator("span.truncate").evaluate(el => ({ width: el.clientWidth, needed: el.scrollWidth }));
+        assert(label.width >= label.needed, "The host name remains readable next to the guest count");
+      }
+      const badgeBounds = await badge.boundingBox();
+      const actionBounds = await actions.boundingBox();
+      assert(badgeBounds.x >= actionBounds.x && badgeBounds.x + badgeBounds.width <= actionBounds.x + actionBounds.width);
+      await actions.click();
+      assert.equal(await actions.getAttribute("aria-expanded"), "true");
+      await capture(page, "share-presence-menu");
+      await page.getByRole("menuitem", { name: "Share terminal" }).click();
+
       const guest = await context.newPage();
       await guest.route("**" + guestPath, async (route) => {
         if (route.request().resourceType() === "document")

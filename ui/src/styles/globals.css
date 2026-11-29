@@ -277,3 +277,12 @@ html:not(.dark) .compound-field input { border: 0 !important; background: transp
 .workspace-drawer-header { padding-left:calc(20px + var(--safe-left)); padding-right:calc(20px + var(--safe-right)); }
 .workspace-drawer-body { padding-left:calc(20px + var(--safe-left)); padding-right:calc(20px + var(--safe-right)); }
 @media(max-width:767px) { .workspace-drawer-body { padding-left:calc(16px + var(--safe-left)); padding-right:calc(16px + var(--safe-right)); } }
+
+/* Keep the host label readable beside the touch drag handle and guest count. */
+@media (max-width: 767px) {
+  [data-tab-slot]:has([data-terminal-guests]) {
+    min-width: 12rem;
+    max-width: 12rem;
+    flex-basis: 12rem;
+  }
+}

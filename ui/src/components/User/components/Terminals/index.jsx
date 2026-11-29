@@ -1169,6 +1169,7 @@ export default function Terminals({ owner, active }) {
                     id={g.focus}
                     name={title(g.focus)}
                     open={sharingId === g.focus}
+                    menuOpen={menu?.id === g.id}
                     onClose={() => setSharingId(null)}
                     onMenu={(event) => {
                       const trigger = event.currentTarget;

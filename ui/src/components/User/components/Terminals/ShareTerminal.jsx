@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { writeTerminalClipboard } from "./clipboard.mjs";
 
-export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
+export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpen }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
   const [share, setShare] = useState(null);
   const [people, setPeople] = useState([]);
@@ -103,13 +103,19 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
         type="button"
         aria-label={`${name} terminal actions`}
         aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={people.length ? `Terminal actions · ${people.length} guests connected` : "Terminal actions"}
         onClick={onMenu}
-        className="mx-1 inline-flex h-11 w-8 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 sm:h-8"
+        className="group/actions mx-1 inline-flex h-11 min-w-[2rem] shrink-0 items-center justify-center bg-transparent outline-none sm:h-8"
       >
-        <IconTerminal2 size={17} aria-hidden="true" />
-        {people.length > 0 && (
-          <span aria-label={`${people.length} guests connected`} className="text-xs tabular-nums">{people.length}</span>
-        )}
+        <span className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-md px-1.5 transition-colors group-hover/actions:bg-accent group-focus-visible/actions:bg-accent ${menuOpen ? "bg-accent" : ""}`}>
+          <IconTerminal2 size={16} aria-hidden="true" className="shrink-0 text-blue-600 dark:text-blue-400" />
+          {people.length > 0 && (
+            <span data-terminal-guests aria-label={`${people.length} guests connected`} className="inline-flex h-4 min-w-[1rem] shrink-0 items-center justify-center rounded bg-control px-1 text-[10px] font-medium leading-none tabular-nums text-muted-foreground">
+              {people.length > 99 ? "99+" : people.length}
+            </span>
+          )}
+        </span>
       </button>
       {open && (
         <Dialog
