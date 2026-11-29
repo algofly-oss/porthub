@@ -741,7 +741,7 @@ export default function SshHostEditor({
                 className="mt-1 text-xs leading-5 text-muted-foreground"
               >
                 Reattach after an interrupted connection. Detaching or exiting
-                tmux leaves a normal shell.
+                tmux leaves a normal shell. Requires tmux 3.4 or newer.
               </p>
             </div>
             <Switch
