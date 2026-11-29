@@ -227,12 +227,52 @@ async fn landing(
         let (parts, _) = req.into_parts();
         req = Request::from_parts(parts, Body::empty());
         *req.uri_mut() = "/shared-terminal".parse().unwrap();
-        return Ok(crate::fallback(State(app), req).await);
+        // The exported app hydrates client-side. Supply the protocol in the
+        // initial document as well, so non-JavaScript agents need no discovery hop.
+        req.headers_mut().remove(header::ACCEPT_ENCODING);
+        let discovery = shared(&app, &token)
+            .map(|(s, share)| description(&s, &share, &token).to_string())
+            .unwrap_or_else(|_| {
+                "This terminal share is unavailable. Ask the owner for a new link.".into()
+            });
+        let discovery = discovery
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let response = crate::fallback(State(app), req).await;
+        let (mut parts, body) = response.into_parts();
+        let body = axum::body::to_bytes(body, 2 * 1024 * 1024)
+            .await
+            .map_err(|_| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not load the shared terminal.",
+                )
+            })?;
+        let html = String::from_utf8(body.to_vec()).map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not load the shared terminal.",
+            )
+        })?;
+        let guide = format!("<noscript><h1>Shared terminal</h1><p>Automated clients can use this protocol directly. A plain GET of this URL or ?format=json returns JSON.</p><pre>{discovery}</pre></noscript>");
+        let html = if html.contains("</body>") {
+            html.replacen("</body>", &format!("{guide}</body>"), 1)
+        } else {
+            format!("{html}{guide}")
+        };
+        parts.headers.remove(header::CONTENT_LENGTH);
+        parts.headers.remove(header::ETAG);
+        parts.headers.remove(header::LAST_MODIFIED);
+        return Ok(Response::from_parts(parts, Body::from(html)));
     }
     let (s, share) = shared(&app, &token)?;
+    Ok(Json(description(&s, &share, &token)).into_response())
+}
+fn description(s: &Session, share: &Share, token: &str) -> Value {
     let (cols, rows) = *s.dimensions.borrow();
     let base = format!("/s/terminal/{token}");
-    Ok(Json(json!({
+    json!({
         "protocol":"porthub-terminal-v1", "name":"Shared terminal", "permission":share.permission,
         "cols":cols,"rows":rows,"join":format!("{base}/join"),"output":format!("{base}/output"),
         "input":format!("{base}/input"),"leave":format!("{base}/leave"),"stream":format!("{base}/stream"),
@@ -244,7 +284,7 @@ async fn landing(
             "POST leave with no body when finished; this disconnects only you, not the shared shell. The owner can revoke access immediately. A 404 means the link or terminal ended; a 401 means rejoin with this link. After rejoining, inspect output before retrying any unacknowledged command from the old participant. A link never opens a replacement shell after a gateway restart.",
             "Browser clients may connect stream as WebSocket and send {\"type\":\"join\",\"clientToken\":\"...\"} first. Binary frames are terminal output and, with control permission, input. ready/size JSON frames set the owner's terminal geometry; guests must not resize the shared PTY."
         ]
-    })).into_response())
+    })
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
