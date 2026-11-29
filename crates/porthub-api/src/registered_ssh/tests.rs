@@ -157,8 +157,13 @@ async fn registered_shell_browser_fixture() -> Result<()> {
     let db = mongodb::Client::with_uri_str(std::env::var("PORTHUB_TEST_MONGO_URI")?)
         .await?
         .database(&format!("ph_ssh_term_{}", Uuid::new_v4().simple()));
+    let static_ui = dir.path().join("ui");
+    std::fs::create_dir(&static_ui)?;
+    std::fs::write(static_ui.join("index.html"), "<title>Fixture dashboard</title>")?;
+    std::fs::write(static_ui.join("shared-terminal.html"), "<title>Guest terminal fixture</title>")?;
     let app = Arc::new(App::new(
         crate::config::Config {
+            ui_root: static_ui.to_string_lossy().into_owned(),
             machine_online_ttl_millis: 600_000,
             ..Default::default()
         },
@@ -649,6 +654,10 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 && String::from_utf8_lossy(&buffer).contains("FIRST_READY")
                 && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
         );
+        let last_guest = share_tests::exercise(
+            &http, &base, session, &cookie, &foreign_cookie, &password,
+            method == "password", &mut next,
+        ).await?;
         {
             let expected_code = if method == "password" {
                 next.send(Message::Binary(b"exit\n".to_vec().into()))
@@ -680,6 +689,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 "unexpected exit code {:?}",
                 close.code
             );
+            last_guest.expect_closed(&http).await?;
             let listed = http
                 .get(&sessions)
                 .header("cookie", &cookie)
@@ -717,6 +727,8 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
 
 #[path = "route_tests.rs"]
 mod route_tests;
+#[path = "share_tests.rs"]
+mod share_tests;
 
 async fn virtual_catalog_fixture(
     app: &Arc<App>,

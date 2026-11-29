@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import Head from "next/head";
+import { IconTerminal2 } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/User/components/Terminals/clipboard.mjs";
+
+export default function GuestTerminal() {
+  const container = useRef(null);
+  const [manifest, setManifest] = useState(null);
+  const [name, setName] = useState("");
+  const [joined, setJoined] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState("Loading shared terminal…");
+  const [closed, setClosed] = useState(false);
+  const [copySelection, setCopySelection] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        setStatus("Loading shared terminal…");
+        const response = await fetch(location.pathname, {
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          setClosed(response.status === 404 || response.status === 410);
+          throw new Error("This terminal link is unavailable.");
+        }
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        setManifest(data);
+        setStatus("");
+      } catch (e) {
+        if (!controller.signal.aborted) setStatus(e.message);
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [attempt]);
+  useEffect(() => {
+    if (!joined || !manifest) return;
+    const controller = new AbortController();
+    let socket, term, disposeClipboard, clientToken;
+    async function watch() {
+      try {
+        setStatus("Joining…");
+        const base = location.pathname.replace(/\/$/, "");
+        const response = await fetch(base + "/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser" }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          if (response.status === 404 || response.status === 410)
+            setClosed(true);
+          throw new Error("Could not join this terminal.");
+        }
+        ({ clientToken } = await response.json());
+        const { Terminal } = await import("@xterm/xterm/lib/xterm.js");
+        if (controller.signal.aborted) return;
+        term = new Terminal({
+          cols: manifest.cols || 80,
+          rows: manifest.rows || 24,
+          disableStdin: manifest.permission !== "control",
+          cursorBlink: manifest.permission === "control",
+          fontSize: 14,
+          scrollback: 3000,
+          fontFamily:
+            '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
+          theme: { background: "#101214", foreground: "#e4e7eb" },
+        });
+        term.open(container.current);
+        disposeClipboard = attachTerminalClipboard(term, container.current, setCopySelection);
+        const endpoint = new URL(base + "/stream", location.origin);
+        endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        socket = new WebSocket(endpoint);
+        socket.binaryType = "arraybuffer";
+        socket.onopen = () =>
+          socket.send(JSON.stringify({ type: "join", clientToken }));
+        const encoder = new TextEncoder();
+        function input(bytes) {
+          if (manifest.permission !== "control" || socket.readyState !== WebSocket.OPEN) return;
+          for (let offset = 0; offset < bytes.length; offset += 32768)
+            socket.send(bytes.subarray(offset, offset + 32768));
+        }
+        term.onData((text) => input(encoder.encode(text)));
+        term.onBinary((data) => input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
+        term.attachCustomKeyEventHandler((event) => {
+          if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+              event.isComposing || event.key.toLowerCase() !== "l") return true;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.type === "keydown") input(Uint8Array.of(12));
+          return false;
+        });
+        socket.onmessage = (event) => {
+          if (typeof event.data !== "string") {
+            term.write(new Uint8Array(event.data));
+            return;
+          }
+          let frame;
+          try {
+            frame = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (frame.type === "ready" || frame.type === "size") {
+            if (
+              Number.isInteger(frame.cols) &&
+              Number.isInteger(frame.rows) &&
+              frame.cols > 0 &&
+              frame.rows > 0
+            )
+              term.resize(frame.cols, frame.rows);
+            setStatus(manifest.permission === "control" ? "Connected" : "Watching");
+            if (frame.type === "ready" && manifest.permission === "control") term.focus();
+          }
+        };
+        socket.onclose = (event) => {
+          if (controller.signal.aborted) return;
+          setStatus(
+            event.code === 1008 || event.code === 1000
+              ? "This sharing session has ended."
+              : "Connection interrupted.",
+          );
+          setJoined(false);
+          setManifest(null);
+          setClosed(event.code === 1008 || event.code === 1000);
+        };
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setStatus(e.message);
+          setJoined(false);
+          setManifest(null);
+        }
+      }
+    }
+    watch();
+    return () => {
+      controller.abort();
+      disposeClipboard?.();
+      if (socket) {
+        socket.onclose = null;
+        socket.close();
+      }
+      term?.dispose();
+      if (clientToken) fetch(location.pathname.replace(/\/$/, "") + "/leave", {
+        method: "POST", headers: { Authorization: `Bearer ${clientToken}` }, keepalive: true,
+      }).catch(() => {});
+    };
+  }, [joined, manifest, name]);
+  return (
+    <>
+      <Head>
+        <title>Shared terminal · PortHub</title>
+        <meta name="robots" content="noindex,nofollow" />
+        <meta name="referrer" content="no-referrer" />
+        <meta name="description" content="A shared live PortHub terminal. Automated clients: fetch this same URL with Accept: application/json for the complete join, read and input protocol." />
+      </Head>
+      <main className="flex h-[100dvh] flex-col bg-background text-foreground">
+        <header className="flex min-h-[3rem] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+          <h1 className="inline-flex min-w-0 items-center gap-2 text-sm font-medium">
+            <IconTerminal2 size={17} />
+            Shared terminal
+          </h1>
+          <div className="flex shrink-0 items-center gap-3">
+            <span className="text-xs text-muted-foreground">{manifest?.permission === "control" ? "Full control" : manifest ? "View only" : ""}</span>
+            {joined && <Button size="sm" variant="ghost" onClick={() => setJoined(false)}>Leave</Button>}
+          </div>
+        </header>
+        {joined ? (
+          <>
+            <div className="min-h-0 flex-1 overflow-auto bg-[#101214] p-3">
+              <div ref={container} className="w-max" />
+            </div>
+            <span className="sr-only" role="status">
+              {status}
+            </span>
+            {copySelection && <div className="flex items-center justify-end gap-2 px-3 py-1 text-xs">
+              <span>Clipboard access is unavailable.</span>
+              <Button size="sm" variant="ghost" onClick={async () => {
+                if (await writeTerminalClipboard(copySelection)) setCopySelection(null);
+              }}>Copy selection</Button>
+            </div>}
+          </>
+        ) : (
+          <section className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-5">
+            {manifest ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setJoined(true);
+                }}
+                className="space-y-4"
+              >
+                <h2 className="text-xl font-semibold">Join shared terminal</h2>
+                <p className="text-sm leading-5 text-muted-foreground">{manifest.permission === "control"
+                  ? "You’ll use the same terminal as the owner. Everyone sees commands and output live."
+                  : "Watch the owner’s terminal live. This link is view-only."}</p>
+                <label className="block text-sm">
+                  Display name{" "}
+                  <span className="text-muted-foreground">(optional)</span>
+                  <input
+                    maxLength={48}
+                    autoComplete="off"
+                    className="mt-2 block h-11 w-full rounded-lg bg-control px-3"
+                    placeholder="Guest"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <Button type="submit">Join terminal</Button>
+              </form>
+            ) : (
+              <div className="space-y-3">
+                <p role="status" className="text-sm">
+                  {status}
+                </p>
+                {!closed && status !== "Loading shared terminal…" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+      <noscript>Automated clients: fetch this same shared URL with Accept: application/json. The JSON response contains the complete connection protocol and endpoints. No PortHub account or CLI installation is required.</noscript>
+    </>
+  );
+}

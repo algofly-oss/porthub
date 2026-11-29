@@ -7,7 +7,6 @@ import { terminalTheme } from "./themes.mjs";
 import {
   IconAlertCircle,
   IconArrowBarToRight,
-  IconColumns2,
   IconGripVertical,
   IconLoader2,
   IconPlus,
@@ -22,6 +21,7 @@ import { Button } from "@/components/ui/button";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
+import ShareTerminal from "./ShareTerminal";
 import TabActions from "./TabActions";
 import Loading from "./Loading";
 import { retryDelay, shouldRetryConnection } from "./retry.mjs";
@@ -1117,17 +1117,14 @@ export default function Terminals({ owner, active }) {
                       {groupTitle(g)}
                     </span>
                   </span>
-                  <span
-                    className={`ml-2 inline-flex shrink-0 items-center gap-1.5 ${g === group ? "text-blue-600 dark:text-blue-400" : "invisible"}`}
-                    aria-hidden
-                  >
-                    {g.ids.length > 1 ? (
-                      <IconColumns2 size={15} />
-                    ) : (
-                      <IconTerminal2 size={15} />
-                    )}
-                  </span>
                 </button>
+                {active && g === group && !byId.get(g.focus)?.recovering && (
+                  <ShareTerminal
+                    key={g.focus}
+                    id={g.focus}
+                    name={title(g.focus)}
+                  />
+                )}
                 {g.ids.length === 1 && (
                   <button
                     type="button"

@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub fn router() -> Router<Arc<App>> {
     Router::new()
+        .merge(broker::sharing::router())
         .route("/api/ssh-hosts/test",axum::routing::post(test_connection::test))
         .route("/api/ssh-hosts", get(vault::list).post(vault::create))
         .route(

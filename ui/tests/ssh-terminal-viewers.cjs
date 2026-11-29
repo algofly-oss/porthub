@@ -1,0 +1,196 @@
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { launchBrowser } = require("./browser.cjs");
+(async () => {
+  const base = new URL(process.env.PORTHUB_TEST_UI_URL);
+  assert(["127.0.0.1", "localhost"].includes(base.hostname));
+  const browser = await launchBrowser();
+  const { makeDemoData, handleDemoRequest } = await import(
+    "../src/shared/demo/data.mjs"
+  );
+  try {
+    for (const [width, permission] of [[1440,"read"],[402,"read"],[1440,"control"],[402,"control"]]) {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        serviceWorkers: "block",
+      });
+      await context.addInitScript(() => {
+        delete Object.getPrototypeOf(navigator).serviceWorker;
+      });
+      const page = await context.newPage();
+      const capture = async (p, label) => {
+        if (process.env.PORTHUB_TEST_SCREENSHOT_DIR)
+          await p.screenshot({
+            path: path.join(
+              process.env.PORTHUB_TEST_SCREENSHOT_DIR,
+              label + "-" + width + "-" + permission + ".png",
+            ),
+          });
+      };
+      const host = {
+        id: "miro",
+        name: "Miro",
+        host: "miro.test",
+        port: 22,
+        username: "tester",
+      };
+      const guestPath = "/s/terminal/test-capability";
+      const guestUrl = new URL(guestPath, base).href;
+      const state = makeDemoData();
+      let share = false;
+      let guestStream;
+      await page.route("**/api/**", async (route) => {
+        const req = route.request(),
+          url = new URL(req.url());
+        let json;
+        if (url.pathname === "/api/ssh-hosts")
+          json = { hosts: [host], machines: [], groups: [] };
+        else if (url.pathname === "/api/ssh-sessions")
+          json =
+            req.method() === "GET"
+              ? { sessions: [] }
+              : {
+                  id: "session",
+                  hostId: host.id,
+                  name: host.name,
+                  username: host.username,
+                };
+        else if (url.pathname.endsWith("/share")) {
+          if (req.method() === "POST") {
+            assert.equal(req.postDataJSON().permission, permission);
+            share = true;
+          }
+          if (req.method() === "DELETE") share = false;
+          json = {
+            active: share,
+            url: share ? guestUrl : null,
+            permission,
+          };
+        } else if (url.pathname.endsWith("/participants"))
+          json = {
+            count: 2,
+            participants: [
+              { id: "person", displayName: "Alex", kind: "browser" },
+              { id: "agent", displayName: "Review agent", kind: "agent" },
+            ],
+          };
+        else {
+          try {
+            json = handleDemoRequest(
+              state,
+              req.method().toLowerCase(),
+              req.url(),
+              req.postDataJSON() || {},
+            );
+          } catch {
+            json = {};
+          }
+        }
+        await route.fulfill({ json: json ?? {} });
+      });
+      await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
+        ws.onMessage(() => {});
+        ws.send(JSON.stringify({ type: "ready" }));
+        ws.send(Buffer.from("Ready $ "));
+      });
+      await page.goto(new URL("home?view=terminals", base).href);
+      await page.getByRole("button", { name: "Connect to Miro" }).click();
+      const button = page.getByRole("button", { name: "Share Miro terminal" });
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: "Share terminal" });
+      assert(await dialog.getByLabel("Allow control").isChecked());
+      await capture(page, "share-options");
+      if (permission === "read") await dialog.getByText("Allow control", { exact: true }).click();
+      assert.equal(await dialog.getByLabel("Allow control").isChecked(), permission === "control");
+      await dialog.getByRole("button", { name: "Create share link" }).click();
+      await dialog.getByText("Review agent").waitFor();
+      assert.equal(
+        await dialog.getByLabel("Shared terminal URL").inputValue(),
+        guestUrl,
+      );
+      await capture(page, "share-owner");
+      const guest = await context.newPage();
+      await guest.route("**" + guestPath, async (route) => {
+        if (route.request().resourceType() === "document")
+          return route.fulfill({
+            response: await context.request.get(
+              new URL("shared-terminal.html", base).href,
+            ),
+          });
+        return route.fulfill({
+          json: {
+            name: "Shared terminal",
+            permission,
+            cols: 90,
+            rows: 24,
+          },
+        });
+      });
+      await guest.route("**" + guestPath + "/join", (route) => {
+        assert.equal(route.request().postDataJSON().displayName, "Alex");
+        return route.fulfill({
+          json: { participantId: "person", clientToken: "ephemeral-test" },
+        });
+      });
+      let inputs = 0;
+      await guest.routeWebSocket("**" + guestPath + "/stream", (ws) => {
+        guestStream = ws;
+        ws.onMessage((m) => {
+          if (typeof m !== "string" || !m.startsWith("{")) {
+            inputs++;
+            return;
+          }
+          assert.deepEqual(JSON.parse(m), {
+            type: "join",
+            clientToken: "ephemeral-test",
+          });
+          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24 }));
+          ws.send(Buffer.from("Live terminal output"));
+        });
+      });
+      await guest.goto(guestUrl);
+      await guest
+        .getByRole("heading", { name: "Join shared terminal" })
+        .waitFor();
+      await guest.getByText(permission === "read" ? "View only" : "Full control", { exact: true }).waitFor();
+      const guestGeometry = await guest.evaluate(() => ({
+        height: document.querySelector("main").clientHeight,
+        header: document.querySelector("header").offsetHeight,
+      }));
+      assert.deepEqual(guestGeometry, { height: 900, header: 48 });
+      await capture(guest, "share-guest-landing");
+      await guest.getByLabel("Display name").fill("Alex");
+      await guest.getByRole("button", { name: "Join terminal" }).click();
+      await guest
+        .locator(".xterm-rows")
+        .getByText("Live terminal output")
+        .waitFor();
+      await guest.locator(".xterm-screen").click();
+      await guest.keyboard.type("viewer");
+      if (permission === "read") assert.equal(inputs, 0);
+      else {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert(inputs >= 6, "Control guest forwards typed characters into the terminal socket");
+      }
+      assert.equal(
+        await guest.evaluate(() => document.documentElement.scrollWidth),
+        width,
+      );
+      await capture(guest, "share-viewer");
+      await dialog.getByRole("button", { name: "Revoke link" }).click();
+      await dialog.getByRole("button", { name: "Create share link" }).waitFor();
+      await guestStream.close({ code: 1008, reason: "Revoked" });
+      await guest.getByText("This sharing session has ended.").waitFor();
+      await context.close();
+      console.log(
+        "PASS guest input policy, presence and revoke", permission,
+        width,
+      );
+    }
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

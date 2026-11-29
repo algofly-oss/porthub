@@ -14,6 +14,8 @@ use std::{
 };
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
 use tokio_util::sync::CancellationToken;
+#[path = "sharing.rs"]
+pub(super) mod sharing;
 const REPLAY: usize = 1024 * 1024;
 pub enum Input {
     Bytes(Vec<u8>),
@@ -36,6 +38,8 @@ struct Session {
     created: i64,
     request: Option<Uuid>,
     workspace: Uuid,
+    share: Mutex<Option<Arc<sharing::Share>>>,
+    dimensions: watch::Sender<(u16,u16)>,
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
     revoked: AtomicBool,
@@ -217,6 +221,8 @@ pub(super) async fn start(
         created: chrono::Utc::now().timestamp_millis(),
         request,
         workspace,
+        share: Mutex::default(),
+        dimensions: watch::channel((cols,rows)).0,
         input: process.input,
         cancel: process.cancel,
         exited: process.exited,
@@ -345,7 +351,7 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             frame=ws.recv()=>match frame {
                 Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break},
                 Some(Ok(Message::Text(t)))=>{#[derive(Deserialize)]struct Resize{r#type:String,cols:u16,rows:u16}
-                    let Ok(r)=serde_json::from_str::<Resize>(&t)else{break};if r.r#type!="resize"||!size(r.cols,r.rows)||s.input.try_send(Input::Resize(r.cols,r.rows)).is_err(){break}},
+                    let Ok(r)=serde_json::from_str::<Resize>(&t)else{break};if r.r#type!="resize"||!size(r.cols,r.rows)||s.input.try_send(Input::Resize(r.cols,r.rows)).is_err(){break} s.dimensions.send_replace((r.cols,r.rows));},
                 Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},_=>break
             }
         }
@@ -374,6 +380,8 @@ mod tests {
             created: 0,
             request: None,
             workspace: Uuid::new_v4(),
+            share: Mutex::default(),
+            dimensions: watch::channel((80,24)).0,
             input,
             cancel: CancellationToken::new(),
             exited: Arc::default(),

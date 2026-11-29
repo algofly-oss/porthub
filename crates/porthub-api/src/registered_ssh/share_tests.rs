@@ -1,0 +1,530 @@
+//! Public guest calls deliberately use a client with no cookie store. Only owner
+//! and isolation checks supply a fixture cookie explicitly.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use tokio::net::TcpStream;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Guest {
+    url: String,
+    token: String,
+    id: String,
+}
+
+impl Guest {
+    async fn join(http: &reqwest::Client, url: &str, label: &str) -> Result<Self> {
+        let body: Value = http
+            .post(format!("{url}/join"))
+            .json(&json!({"displayName":label, "kind":"agent"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(Self {
+            url: url.to_owned(),
+            token: body["clientToken"]
+                .as_str()
+                .context("participant bearer")?
+                .into(),
+            id: body["participantId"]
+                .as_str()
+                .context("participant ID")?
+                .into(),
+        })
+    }
+
+    fn output(&self, http: &reqwest::Client, cursor: u64, wait: u64) -> reqwest::RequestBuilder {
+        http.get(format!("{}/output", self.url))
+            .bearer_auth(&self.token)
+            .query(&[("cursor", cursor), ("waitMs", wait)])
+    }
+
+    async fn socket(&self) -> Result<Socket> {
+        let url = self.url.replacen("http://", "ws://", 1);
+        let (mut socket, _) = connect_async(format!("{url}/stream")).await?;
+        socket
+            .send(Message::Text(
+                json!({"type":"join","clientToken":self.token})
+                    .to_string()
+                    .into(),
+            ))
+            .await?;
+        let ready = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await?
+            .context("missing public stream acknowledgement")??;
+        let value: Value = serde_json::from_str(ready.to_text()?)?;
+        ensure!(value["type"] == "ready");
+        Ok(socket)
+    }
+}
+
+pub(super) struct ActiveGuest {
+    guest: Guest,
+    socket: Socket,
+}
+
+impl ActiveGuest {
+    pub(super) async fn expect_closed(mut self, http: &reqwest::Client) -> Result<()> {
+        let response = self.guest.output(http, 0, 0).send().await?;
+        ensure!(
+            response.status() == StatusCode::NOT_FOUND,
+            "revoked participant read: {}",
+            response.status()
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(message) = self.socket.next().await {
+                if matches!(message?, Message::Close(_)) {
+                    return anyhow::Ok(());
+                }
+            }
+            Ok(())
+        })
+        .await??;
+        Ok(())
+    }
+}
+
+async fn share(
+    http: &reqwest::Client,
+    base: &str,
+    config: &str,
+    owner: &str,
+    permission: &str,
+) -> Result<String> {
+    let result: Value = http
+        .post(config)
+        .header("cookie", owner)
+        .json(&json!({"permission":permission}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(result["active"] == true && result["permission"] == permission);
+    let url =
+        reqwest::Url::parse(base)?.join(result["url"].as_str().context("public link URL")?)?;
+    // Follow the generated public path through the fixture's local HTTP listener.
+    Ok(format!("{base}{}", url.path()))
+}
+
+async fn read_marker(socket: &mut Socket, marker: &str) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut bytes = Vec::new();
+        while let Some(message) = socket.next().await {
+            if let Message::Binary(data) = message? {
+                bytes.extend_from_slice(&data);
+                if bytes.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+                    return Ok(());
+                }
+                let discard = bytes.len().saturating_sub(marker.len() - 1);
+                bytes.drain(..discard);
+            }
+        }
+        anyhow::bail!("socket closed before fixture marker")
+    })
+    .await?
+}
+
+pub(super) async fn exercise(
+    http: &reqwest::Client,
+    base: &str,
+    session: &str,
+    owner: &str,
+    foreign: &str,
+    password: &str,
+    detailed: bool,
+    owner_stream: &mut Socket,
+) -> Result<ActiveGuest> {
+    let config = format!("{base}/api/ssh-sessions/{session}/share");
+    if detailed {
+        for request in [
+            http.post(&config).json(&json!({"permission":"read"})),
+            http.delete(&config),
+        ] {
+            ensure!(
+                request.header("cookie", foreign).send().await?.status() == StatusCode::NOT_FOUND
+            );
+        }
+        let bogus = format!("{base}/s/terminal/{}", Uuid::new_v4().simple());
+        ensure!(
+            http.get(bogus)
+                .header("accept", "application/json")
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+    }
+    if detailed {
+        let default: Value = http
+            .post(&config)
+            .header("cookie", owner)
+            .json(&json!({}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(default["permission"] == "control");
+        let same: Value = http
+            .post(&config)
+            .header("cookie", owner)
+            .json(&json!({"permission":"control"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(default["url"] == same["url"]);
+    }
+    let url = share(http, base, &config, owner, "read").await?;
+    if detailed {
+        let again = share(http, base, &config, owner, "read").await?;
+        ensure!(again == url);
+        let reopened: Value = http
+            .get(&config)
+            .header("cookie", owner)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(reopened["url"].as_str().is_some_and(|p| url.ends_with(p)));
+        let manifest: Value = http
+            .get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        for field in ["join", "stream", "output", "leave", "instructions"] {
+            ensure!(manifest.get(field).is_some(), "manifest missing {field}");
+        }
+    }
+    if detailed {
+        let html = http
+            .get(&url)
+            .header("accept", "text/html")
+            .send()
+            .await?
+            .error_for_status()?;
+        ensure!(
+            html.headers()
+                .get("referrer-policy")
+                .and_then(|v| v.to_str().ok())
+                == Some("no-referrer")
+        );
+        ensure!(html.text().await?.contains("Guest terminal fixture"));
+        let manifest = http
+            .get(&url)
+            .header("accept", "application/json")
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?;
+        ensure!(manifest["permission"] == "read" && manifest["join"].as_str().is_some());
+        ensure!(!manifest.to_string().contains(password));
+    }
+    let guest = Guest::join(http, &url, "Guest name supplied by participant").await?;
+    let mut socket = guest.socket().await?;
+    if detailed {
+        let http_guest = Guest::join(http, &url, "Fixture HTTP client").await?;
+        ensure!(http_guest.id != guest.id && http_guest.token != guest.token);
+        let manifest = http
+            .get(&url)
+            .header("accept", "application/json")
+            .send()
+            .await?
+            .error_for_status()?;
+        ensure!(manifest.headers()["content-type"]
+            .to_str()?
+            .starts_with("application/json"));
+        let public = manifest.text().await?;
+        ensure!(
+            !public.contains(password) && !public.contains(owner) && !public.contains(&guest.token)
+        );
+        ensure!(!public.contains("privateKey") && !public.contains("passphrase"));
+
+        let capture: Value = http_guest
+            .output(http, 0, 0)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let before = capture["nextCursor"]
+            .as_u64()
+            .context("public output cursor")?;
+        owner_stream
+            .send(Message::Binary(
+                b"printf 'PUBLIC-%s\\n' OUTPUT\n".to_vec().into(),
+            ))
+            .await?;
+        read_marker(&mut socket, "PUBLIC-OUTPUT").await?;
+        let page: Value = http_guest
+            .output(http, before, 1000)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let bytes = STANDARD.decode(page["data"].as_str().context("base64 terminal bytes")?)?;
+        ensure!(String::from_utf8_lossy(&bytes).contains("PUBLIC-OUTPUT"));
+        let after = page["nextCursor"].as_u64().context("next output cursor")?;
+        ensure!(after > before && page["from"] == before);
+        let replay: Value = http_guest
+            .output(http, before, 0)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(
+            replay["data"] == page["data"],
+            "same cursor must replay the same unchanged terminal bytes"
+        );
+
+        let participants: Value = http
+            .get(format!("{base}/api/ssh-sessions/{session}/participants"))
+            .header("cookie", owner)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let members = participants["participants"]
+            .as_array()
+            .context("participant list")?;
+        ensure!(
+            members.iter().any(|p| p["id"] == guest.id)
+                && members.iter().any(|p| p["id"] == http_guest.id)
+        );
+        ensure!(participants["count"].as_u64() == Some(members.len() as u64));
+        ensure!(!participants.to_string().contains(&guest.token));
+        ensure!(members.iter().all(|m| m["nameVerified"] == false));
+        let lease_guest = Guest::join(http, &url, "Idle guest").await?;
+        lease_guest
+            .output(http, 0, 0)
+            .send()
+            .await?
+            .error_for_status()?;
+        let invalid_cursor = guest.output(http, u64::MAX, 0).send().await?;
+        ensure!(invalid_cursor.status() == StatusCode::BAD_REQUEST);
+        let silent = Guest::join(http, &url, "Silent browser").await?;
+        let _unread = silent.socket().await?;
+        // The idle HTTP lease and a socket that never reads/responds both expire.
+        // Preserve the active browser by flushing tungstenite's automatic Pong.
+        for _ in 0..4 {
+            tokio::time::timeout(Duration::from_secs(14), async {
+                while let Some(frame) = socket.next().await {
+                    if let Message::Ping(_) = frame? {
+                        socket.flush().await?;
+                        return anyhow::Ok(());
+                    }
+                }
+                anyhow::bail!("active guest closed before heartbeat")
+            })
+            .await??;
+            http_guest
+                .output(http, after, 0)
+                .send()
+                .await?
+                .error_for_status()?;
+        }
+        let view: Value = http
+            .get(format!("{base}/api/ssh-sessions/{session}/participants"))
+            .header("cookie", owner)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let active_ids = view["participants"]
+            .as_array()
+            .context("participant refresh")?;
+        ensure!(active_ids.len() == 2 && active_ids.iter().all(|m| m["id"] != lease_guest.id));
+        ensure!(lease_guest.output(http, 0, 0).send().await?.status() == StatusCode::UNAUTHORIZED);
+
+        // Keystrokes on a read-only socket must close it before reaching SSH.
+        socket
+            .send(Message::Binary(b"readonly-leak".to_vec().into()))
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(frame) = socket.next().await {
+                if let Message::Close(Some(close)) = frame? {
+                    ensure!(u16::from(close.code) == 1008);
+                    return anyhow::Ok(());
+                }
+            }
+            anyhow::bail!("read-only client did not receive a policy close")
+        })
+        .await??;
+        let denied = http
+            .post(format!("{url}/input"))
+            .bearer_auth(&http_guest.token)
+            .json(&json!({"sequence":1,"text":"guest-readonly-must-not-run\n"}))
+            .send()
+            .await?;
+        ensure!(denied.status() == StatusCode::FORBIDDEN);
+        ensure!(
+            http_guest.output(http, u64::MAX, 0).send().await?.status() == StatusCode::BAD_REQUEST
+        );
+        let active = ActiveGuest {
+            socket: http_guest.socket().await?,
+            guest: http_guest,
+        };
+        let reading = active.guest.output(http, after, 20_000);
+        let waiting = tokio::spawn(async move { reading.send().await });
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        ensure!(
+            !waiting.is_finished(),
+            "long poll did not wait at the current cursor"
+        );
+        http.delete(&config)
+            .header("cookie", owner)
+            .send()
+            .await?
+            .error_for_status()?;
+        ensure!(
+            tokio::time::timeout(Duration::from_secs(2), waiting)
+                .await???
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+        active.expect_closed(http).await?;
+        ensure!(
+            http.get(&url)
+                .header("accept", "application/json")
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+        ensure!(http
+            .get(&url)
+            .header("accept", "text/html")
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await?
+            .contains("Guest terminal fixture"));
+        let next = share(http, base, &config, owner, "read").await?;
+        ensure!(next != url, "replacement shares need fresh bearer links");
+        let control = share(http, base, &config, owner, "control").await?;
+        ensure!(
+            control != next,
+            "changing share permission must rotate its bearer"
+        );
+        ensure!(
+            http.get(&next)
+                .header("accept", "application/json")
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND
+        );
+        let guest = Guest::join(http, &control, "Terminal API fixture").await?;
+        verify_control(http, &control, &guest, owner_stream).await?;
+        return Ok(ActiveGuest {
+            socket: guest.socket().await?,
+            guest,
+        });
+    }
+    Ok(ActiveGuest { guest, socket })
+}
+
+async fn verify_control(
+    http: &reqwest::Client,
+    url: &str,
+    agent: &Guest,
+    owner: &mut Socket,
+) -> Result<()> {
+    let browser = Guest::join(http, url, "Unverified browser label").await?;
+    let mut ws = browser.socket().await?;
+    ws.send(Message::Binary(
+        b"printf 'BROWSER-%s\\n' SHARED\n".to_vec().into(),
+    ))
+    .await?;
+    read_marker(owner, "BROWSER-SHARED").await?;
+    let text =
+        "PH_SHARE_COUNT=$((${PH_SHARE_COUNT:-0}+1)); printf 'COUNT-%s\\n' \"$PH_SHARE_COUNT\"\n";
+    let input = |sequence: u64, text: &str| {
+        http.post(format!("{url}/input"))
+            .bearer_auth(&agent.token)
+            .json(&json!({"sequence":sequence,"text":text}))
+            .send()
+    };
+    let accepted: Value = input(1, text).await?.error_for_status()?.json().await?;
+    ensure!(
+        accepted["accepted"] == true
+            && accepted["duplicate"] == false
+            && accepted["nextSequence"] == 2
+    );
+    read_marker(owner, "COUNT-1").await?;
+    read_marker(&mut ws, "COUNT-1").await?;
+    let duplicate: Value = input(1, text).await?.error_for_status()?.json().await?;
+    ensure!(duplicate["duplicate"] == true && duplicate["nextSequence"] == 2);
+    ensure!(input(1, "other").await?.status() == StatusCode::CONFLICT);
+    ensure!(input(3, "out-of-order").await?.status() == StatusCode::CONFLICT);
+    let oversized = input(2, &"A".repeat(32769)).await?.status();
+    ensure!(oversized == StatusCode::PAYLOAD_TOO_LARGE || oversized == StatusCode::BAD_REQUEST);
+    input(2, "printf 'UNCHANGED-%s\\n' \"$PH_SHARE_COUNT\"\n")
+        .await?
+        .error_for_status()?;
+    read_marker(owner, "UNCHANGED-1").await?;
+    read_marker(&mut ws, "UNCHANGED-1").await?;
+    // Leave the browser unread while output exceeds the replay window. The
+    // owner must still receive the end marker and a stale HTTP cursor must
+    // recover from a bounded page with an explicit truncation indication.
+    owner
+        .send(Message::Binary(
+            b"head -c 1114112 /dev/zero | tr '\\000' z; printf 'FLOOD-%s\\n' DONE\n"
+                .to_vec()
+                .into(),
+        ))
+        .await?;
+    read_marker(owner, "FLOOD-DONE").await?;
+    let mut cursor = 0;
+    let mut bytes = Vec::new();
+    for page in 0..40 {
+        let r: Value = agent
+            .output(http, cursor, 0)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let start = r["from"].as_u64().context("page start")?;
+        if page == 0 {
+            ensure!(r["truncated"] == true && start > 0);
+        } else {
+            ensure!(start == cursor);
+        }
+        let chunk = STANDARD.decode(r["data"].as_str().context("page bytes")?)?;
+        ensure!(chunk.len() <= 32768);
+        cursor = r["nextCursor"].as_u64().context("page end")?;
+        ensure!(cursor == start + chunk.len() as u64);
+        if chunk.is_empty() {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    ensure!(bytes.windows(10).any(|w| w == b"FLOOD-DONE"));
+    http.post(format!("{url}/leave"))
+        .bearer_auth(&browser.token)
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(!browser
+        .output(http, 0, 0)
+        .send()
+        .await?
+        .status()
+        .is_success());
+    Ok(())
+}
