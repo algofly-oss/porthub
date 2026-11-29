@@ -394,6 +394,7 @@ export default function SshHostEditor({
           : [],
     };
   }
+  const [originalPayload] = useState(() => JSON.stringify(draftPayload()));
   async function testConnection(trustedKeys = []) {
     if (testRequest.current || !form.current?.reportValidity()) return;
     const controller = new AbortController();
@@ -460,7 +461,22 @@ export default function SshHostEditor({
     setError("");
     setBusy(true);
     try {
-      const payload = { ...draftPayload(), resumeTmux };
+      const draft = draftPayload();
+      if (existing && JSON.stringify(draft) === originalPayload) {
+        const enabled = profile.resumeTmux !== false;
+        const saved =
+          resumeTmux === enabled
+            ? enabled
+            : (
+                await axios.patch(
+                  "/api/ssh-hosts/" + encodeURIComponent(profile.id) + "/tmux",
+                  { resumeTmux },
+                )
+              ).data.resumeTmux;
+        onSaved({ ...profile, terminalTheme: theme, resumeTmux: saved });
+        return;
+      }
+      const payload = { ...draft, resumeTmux };
       if (!existing && theme !== null) payload.terminalTheme = theme;
       const { data } = existing
         ? await axios.put("/api/ssh-hosts/" + profile.id, payload)

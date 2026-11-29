@@ -35,7 +35,9 @@ const { launchBrowser } = require("./browser.cjs");
       let forgetGate;
       let inventoryResponse = "empty";
       let releaseInventory;
-      let draftProbes = 0;
+      let draftProbes = 0,
+        profileWrites = 0,
+        tmuxWrites = 0;
       const standalone = {
         id: "condor",
         name: "Condor",
@@ -291,6 +293,13 @@ const { launchBrowser } = require("./browser.cjs");
           const host = hosts.find((h) => h.id === path.split("/").at(-2));
           Object.assign(host, { username: "", hasCredentials: false });
           body = host;
+        } else if (path.endsWith("/tmux") && method === "PATCH") {
+          const update = req.postDataJSON();
+          assert.deepEqual(Object.keys(update), ["resumeTmux"]);
+          hosts.find((h) => h.id === path.split("/").at(-2)).resumeTmux =
+            update.resumeTmux;
+          tmuxWrites++;
+          body = update;
         } else if (path.endsWith("/theme") && method === "PATCH") {
           const input = req.postDataJSON();
           assert.deepEqual(Object.keys(input), ["terminalTheme"]);
@@ -305,6 +314,7 @@ const { launchBrowser } = require("./browser.cjs");
           path.startsWith("/api/ssh-hosts") &&
           ["POST", "PUT"].includes(method)
         ) {
+          profileWrites++;
           saved = req.postDataJSON();
           const metadata = ({
             password,
@@ -835,6 +845,24 @@ const { launchBrowser } = require("./browser.cjs");
       await tab2.waitFor();
       await waitForTabStream(tab2);
       const streamsBeforeTheme = openedStreams;
+      const writesBeforeToggle = profileWrites;
+      for (const expected of [false, true]) {
+        await show();
+        await surface.getByLabel("Edit Miro").click();
+        const editor = page.getByRole("dialog", { name: "Edit SSH host" });
+        await editor
+          .getByText("Resume last tmux session", { exact: true })
+          .click();
+        await editor.getByRole("button", { name: "Save host" }).click();
+        await editor.waitFor({ state: "hidden" });
+        assert.equal(
+          hosts.find((host) => host.id === "miro").resumeTmux,
+          expected,
+        );
+      }
+      assert.equal(tmuxWrites, 2);
+      assert.equal(profileWrites, writesBeforeToggle);
+      assert.equal(openedStreams, streamsBeforeTheme);
       async function setHostPalette(value) {
         await show();
         await surface.getByLabel("Edit Miro").click();
@@ -1316,7 +1344,9 @@ const { launchBrowser } = require("./browser.cjs");
         await target.getByLabel("Password", { exact: true }).inputValue(),
         "",
       );
-      await dialog.getByText("Resume last tmux session", { exact: true }).click();
+      await dialog
+        .getByText("Resume last tmux session", { exact: true })
+        .click();
       await dialog.getByLabel("Connection route").click();
       await page.getByRole("option", { name: "Via a saved SSH host" }).click();
       await dialog.getByLabel("Jump host", { exact: true }).click();
