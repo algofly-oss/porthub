@@ -676,7 +676,7 @@ const { launchBrowser } = require("./browser.cjs");
             .isVisible())
         )
           await page.getByRole("button", { name: "More navigation" }).click();
-        await page.getByRole("button", { name: label, exact: true }).click();
+        await page.locator(`button[aria-label="${label}"]:visible`).click();
       }
       await navigate("Hosted images");
       await surface.waitFor({ state: "hidden" });
