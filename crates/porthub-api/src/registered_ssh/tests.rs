@@ -187,7 +187,14 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .insert_one(doc! {"_id":&token,"user_id":owner.to_hex()})
         .await?;
     app.collection("machines").insert_one(doc!{"_id":id,"user_id":owner,"name":"SSH fixture","client_os":"linux","client_os_id":"ubuntu","client_os_name":"Ubuntu 24.04","local_ip":"192.168.50.10","token":&agent,"last_seen_at":mongodb::bson::DateTime::now(),"ssh_terminal_state":"ready"}).await?;
-    let pem = keypair(dir, "user")?;
+    let cert_key = keypair(dir, "user")?;
+    ensure!(std::process::Command::new("ssh-keygen")
+        .args(["-q", "-N", "", "-t", "rsa", "-b", "2048", "-m", "PEM", "-f"])
+        .arg(dir.join("ec2"))
+        .status()?
+        .success());
+    let pem = std::fs::read_to_string(dir.join("ec2"))?;
+    ensure!(pem.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
     let host = keypair(dir, "host")?;
     keypair(dir, "ca")?;
     ensure!(std::process::Command::new("ssh-keygen")
@@ -197,7 +204,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .success());
     let cert_text = std::fs::read_to_string(dir.join("user-cert.pub"))?;
     let cert = Certificate::from_openssh(cert_text.trim())?;
-    let key = PrivateKey::from_openssh(&pem)?.public_key().clone();
+    let key = PublicKey::from_openssh(&std::fs::read_to_string(dir.join("ec2.pub"))?)?;
     let host = PrivateKey::from_openssh(host)?;
     let cfg = Arc::new(server::Config {
         keys: vec![host],
@@ -311,7 +318,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         if method == "password" {
             c["password"] = json!(password)
         } else {
-            c["privateKey"] = json!(pem);
+            c["privateKey"] = json!(if method == "certificate" { &cert_key } else { &pem });
             if method == "certificate" {
                 c["certificate"] = json!(cert_text)
             }
