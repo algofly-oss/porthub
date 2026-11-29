@@ -132,7 +132,7 @@ async function run() {
       "starting a new app on an empty shell injected an unnecessary resize",
     );
     console.log("Initial", widths, (await rows()).includes("Help"));
-    await page.getByRole("tab", { name: "My machines", exact: true }).click();
+    await page.getByRole("tab", { name: "All Hosts", exact: true }).click();
     truncated = true;
     await page.reload();
     await waitStreams(2);

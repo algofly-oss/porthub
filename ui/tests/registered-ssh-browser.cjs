@@ -344,7 +344,7 @@ const { launchBrowser } = require("./browser.cjs");
         exact: true,
       });
       const catalog = surface.getByRole("tab", {
-        name: "My machines",
+        name: "All Hosts",
         exact: true,
       });
       async function show() {
@@ -444,7 +444,7 @@ const { launchBrowser } = require("./browser.cjs");
         .getByLabel("Close SSH settings")
         .click();
       await surface
-        .getByRole("button", { name: "All hosts", exact: true })
+        .getByRole("button", { name: "All Hosts", exact: true })
         .click();
       await surface.getByRole("button", { name: "Host actions" }).click();
       await page.getByRole("menuitem", { name: "New group" }).click();
@@ -472,7 +472,7 @@ const { launchBrowser } = require("./browser.cjs");
       await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
       await capture("folder-breadcrumb");
       await surface
-        .getByRole("button", { name: "All hosts", exact: true })
+        .getByRole("button", { name: "All Hosts", exact: true })
         .click();
       await page.reload();
       await lab.waitFor();
@@ -714,6 +714,19 @@ const { launchBrowser } = require("./browser.cjs");
       }
       await waitForTabStream(
         surface.getByRole("tab", { name: "Luna", exact: true }),
+      );
+      const initialWidths = await surface
+        .getByRole("tablist")
+        .evaluate((el) =>
+          [
+            el.querySelector('[role="tab"]'),
+            el.querySelector("[data-tab-slot]"),
+          ].map((tab) => tab.getBoundingClientRect().width),
+        );
+      assert.equal(
+        initialWidths[0],
+        initialWidths[1],
+        "All Hosts and a single SSH tab should have equal widths",
       );
       await capture("single-terminal");
       const streamCount = openedStreams;
@@ -1424,7 +1437,7 @@ const { launchBrowser } = require("./browser.cjs");
             tab: el.querySelector("[data-tab-slot]").clientWidth,
           }));
           assert.equal(dimensions.overflow, false);
-          assert(dimensions.tab >= 134 && dimensions.tab < 224);
+          assert(dimensions.tab >= 134 && dimensions.tab <= initialWidths[1]);
         }
         if (i < 7) await show();
       }

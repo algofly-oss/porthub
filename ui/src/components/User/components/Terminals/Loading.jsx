@@ -10,10 +10,10 @@ export default function TerminalWorkspaceLoading() {
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground"
     >
       <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-4">
-        <span className="inline-flex h-11 items-center gap-2 rounded-xl bg-control px-3 text-sm sm:h-9 sm:w-40">
-          <IconServer size={16} aria-hidden="true" /> My machines
+        <span className="inline-flex h-11 w-40 items-center gap-2 rounded-lg bg-control px-3 text-sm sm:h-9">
+          <IconServer size={16} aria-hidden="true" /> All Hosts
         </span>
-        <span aria-hidden="true" className="hidden h-9 w-52 rounded-xl bg-surface sm:block" />
+        <span aria-hidden="true" className="hidden h-9 w-40 rounded-lg bg-surface sm:block" />
       </div>
       <div className="space-y-5 overflow-hidden px-3 pt-3 sm:px-5">
         <div aria-hidden="true" className="space-y-2 motion-safe:animate-pulse">

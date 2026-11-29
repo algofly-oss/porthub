@@ -252,7 +252,7 @@ export default function HostCatalog({
   const visibleFolders = catalogFolders.filter((f) =>
     f.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const moveChoices = [{ id: null, name: "All hosts" }, ...folders].filter(
+  const moveChoices = [{ id: null, name: "All Hosts" }, ...folders].filter(
     (f) => f.name.toLowerCase().includes(folderSearch.trim().toLowerCase()),
   );
   function countLabel(group) {
@@ -323,7 +323,7 @@ export default function HostCatalog({
       {" "}
       <div
         role="tabpanel"
-        aria-label="My machines"
+        aria-label="All Hosts"
         className="min-h-0 flex-1 overflow-y-auto bg-background text-foreground"
       >
         <header className="space-y-2 px-3 pt-3 sm:px-5">
@@ -402,7 +402,7 @@ export default function HostCatalog({
                 }}
                 className="font-medium text-primary"
               >
-                All hosts
+                All Hosts
               </button>
               <IconChevronRight size={15} />
               <span className="truncate">{folder.name}</span>
@@ -633,7 +633,7 @@ export default function HostCatalog({
           >
             {deleting ? (
               <p className="text-sm">
-                Delete {editor.name}? Its hosts will return to All hosts.
+                Delete {editor.name}? Its hosts will return to All Hosts.
               </p>
             ) : (
               <label className="block text-sm">

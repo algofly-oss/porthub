@@ -871,15 +871,15 @@ export default function Terminals({ owner, active }) {
                     ?.focus();
                 }
               }}
-              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 sm:w-40 ${tabSurface(!group)}`}
+              className={`inline-flex h-11 w-40 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 ${tabSurface(!group)}`}
             >
-              <IconServer size={16} /> <span>My machines</span>
+              <IconServer size={16} /> <span>All Hosts</span>
             </button>
             {layout.groups.map((g) => (
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`flex h-11 w-44 min-w-[10rem] max-w-[11rem] basis-44 shrink items-center rounded-lg border sm:h-9 sm:min-w-[8.5rem] sm:w-56 sm:max-w-[15rem] sm:basis-56 lg:w-60 lg:basis-60 ${tabSurface(g === group)}`}
+                className={`flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border sm:h-9 ${tabSurface(g === group)}`}
               >
                 <button
                   data-ssh-group={g.id}
@@ -1501,7 +1501,7 @@ export default function Terminals({ owner, active }) {
                 setError(
                   errorText(
                     err,
-                    "The host was saved in All hosts. It could not be added to the group.",
+                    "The host was saved in All Hosts. It could not be added to the group.",
                   ),
                 );
               }
