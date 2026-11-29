@@ -179,14 +179,19 @@ pub(super) async fn start(
     let _guard = broker.starts[stripe].lock().await;
     let ws_stripe = workspace.as_bytes()[0] as usize % broker.workspace_starts.len();
     let _workspace_guard = broker.workspace_starts[ws_stripe].lock().await;
-    if let Some(old) = broker.sessions.lock().unwrap().values().find(|s| {
+    let existing = broker.sessions.lock().unwrap().values().find(|s| {
         s.owner == owner && !s.cancel.is_cancelled() &&
         ((request.is_some() && s.request == request) || (s.workspace == workspace && s.profile == profile))
-    }).cloned() {
+    }).cloned();
+    if let Some(old) = existing {
         if old.profile != profile || old.workspace != workspace {
             return Err(ApiError::new(StatusCode::CONFLICT, "Session request already belongs to another SSH workspace."));
         }
-        return Ok(Json(old.info()));
+        if old.scope.current(app, owner).await? {
+            return Ok(Json(old.info()));
+        }
+        // PUT can rotate the profile before the broker's periodic check runs.
+        old.retire();
     }
     let slot = broker.acquire_slot()?;
     let process = provider.await?;

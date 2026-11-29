@@ -693,6 +693,19 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 .iter()
                 .any(|s| s["id"] == session));
         }
+        if method == "password" {
+            let old = create(&req).await?.error_for_status()?.json::<Value>().await?;
+            let mut changed = c.clone();
+            changed["password"] = json!("invalid");
+            http.put(format!("{settings}/{profile}")).header("cookie",&cookie).json(&changed)
+                .send().await?.error_for_status()?;
+            ensure!(
+                create(&same_workspace).await?.status() == StatusCode::FORBIDDEN,
+                "stale workspace reused an SSH profile with superseded credentials"
+            );
+            http.delete(format!("{sessions}/{}",old["id"].as_str().unwrap()))
+                .header("cookie",&cookie).send().await?.error_for_status()?;
+        }
         http.delete(format!("{sessions}/{session}"))
             .header("cookie", &cookie)
             .send()
