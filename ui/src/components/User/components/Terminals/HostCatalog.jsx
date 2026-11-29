@@ -497,7 +497,7 @@ export default function HostCatalog({
                   <button
                     type="button"
                     aria-label={
-                      host.machine
+                      host.machine || host.hasCredentials === false
                         ? `Set up SSH for ${host.name}`
                         : `Connect to ${host.name}`
                     }

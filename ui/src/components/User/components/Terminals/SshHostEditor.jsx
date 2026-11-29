@@ -150,6 +150,7 @@ function EndpointFields({ draft, setDraft, original, options }) {
   const value = endpointValue(draft, options);
   const canRetain =
     original &&
+    original.hasCredentials !== false &&
     original.method === draft.method &&
     original.host === value.host &&
     original.port === value.port &&
@@ -299,6 +300,7 @@ export default function SshHostEditor({
   onSaved,
   preferences,
   onThemeChange,
+  onCredentialsForgotten,
   onClose,
   onRemoved,
 }) {
@@ -348,6 +350,7 @@ export default function SshHostEditor({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [removing, setRemoving] = useState(false);
+  const [confirmForget, setConfirmForget] = useState(false);
   const choices = hosts.filter((host) => {
     const seen = new Set([profile?.id]);
     for (
@@ -452,6 +455,7 @@ export default function SshHostEditor({
   }
   async function save(e) {
     e.preventDefault();
+    if (confirmForget || busy) return;
     setError("");
     setBusy(true);
     try {
@@ -463,6 +467,29 @@ export default function SshHostEditor({
       onSaved(typeof data.host === "object" ? data.host : data);
     } catch (err) {
       setError(errorText(err, "Could not save the host."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function forgetCredentials() {
+    setError("");
+    setBusy(true);
+    try {
+      const { data } = await axios.delete(
+        "/api/ssh-hosts/" + encodeURIComponent(profile.id) + "/credentials",
+      );
+      setTarget((draft) => ({
+        ...draft,
+        username: "",
+        password: "",
+        privateKey: "",
+        passphrase: "",
+        certificate: "",
+      }));
+      setConfirmForget(false);
+      onCredentialsForgotten(data);
+    } catch (err) {
+      setError(errorText(err, "Could not forget the credentials."));
     } finally {
       setBusy(false);
     }
@@ -491,10 +518,10 @@ export default function SshHostEditor({
       }
       closeButtonProps={{
         "aria-label": "Close SSH settings",
-        disabled: savingTheme,
+        disabled: savingTheme || busy,
       }}
       closeOnEscape={!choosingTheme}
-      onClose={() => !savingTheme && onClose()}
+      onClose={() => !busy && !savingTheme && onClose()}
     >
       <form
         ref={form}
@@ -518,6 +545,7 @@ export default function SshHostEditor({
             <EndpointFields
               draft={target}
               setDraft={setTarget}
+              key={profile?.hasCredentials === false ? "empty" : "configured"}
               original={existing ? profile : null}
               options={options}
             />
@@ -701,7 +729,38 @@ export default function SshHostEditor({
                 : terminalTheme(theme).name}
             </Button>
           </div>
-          {removing ? (
+          {confirmForget ? (
+            <div className="space-y-3 rounded-lg bg-control p-3">
+              <p className="text-sm font-medium">
+                Forget credentials for {profile.name}?
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Clear the saved username, password, private key, passphrase and
+                certificate for this destination. Existing sessions stay open.
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setConfirmForget(false);
+                    setError("");
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={forgetCredentials}
+                >
+                  {busy ? "Forgetting…" : "Confirm forget"}
+                </Button>
+              </div>
+            </div>
+          ) : removing ? (
             <div className="space-y-2">
               <p className="text-sm">
                 Remove {profile.name} from your saved hosts?
@@ -735,6 +794,20 @@ export default function SshHostEditor({
                   ? "Testing connection…"
                   : "Test connection"}
               </Button>
+              {existing && profile.hasCredentials !== false && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={test?.state === "testing"}
+                  onClick={() => {
+                    setConfirmForget(true);
+                    setError("");
+                  }}
+                >
+                  Forget credentials
+                </Button>
+              )}
               {existing && (
                 <Button
                   type="button"

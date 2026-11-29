@@ -32,6 +32,7 @@ const { launchBrowser } = require("./browser.cjs");
           publicAddresses: ["203.0.113.5"],
         },
       ];
+      let forgetGate;
       let inventoryResponse = "empty";
       let releaseInventory;
       let draftProbes = 0;
@@ -268,6 +269,18 @@ const { launchBrowser } = require("./browser.cjs");
             });
             status = 204;
           }
+        } else if (path.endsWith("/credentials") && method === "DELETE") {
+          if (forgetGate) {
+            await forgetGate;
+            forgetGate = null;
+            return route.fulfill({
+              status: 503,
+              json: { detail: "Could not clear saved credentials" },
+            });
+          }
+          const host = hosts.find((h) => h.id === path.split("/").at(-2));
+          Object.assign(host, { username: "", hasCredentials: false });
+          body = host;
         } else if (path.endsWith("/theme") && method === "PATCH") {
           const input = req.postDataJSON();
           assert.deepEqual(Object.keys(input), ["terminalTheme"]);
@@ -293,6 +306,7 @@ const { launchBrowser } = require("./browser.cjs");
           const id = method === "POST" ? "luna" : path.split("/").pop();
           body = {
             ...metadata(saved),
+            hasCredentials: true,
             id,
             jumpHosts: saved.jumpHosts.map(metadata),
           };
@@ -1218,11 +1232,72 @@ const { launchBrowser } = require("./browser.cjs");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.password, undefined);
+      async function forgetAndConfigure(name, method) {
+        const beforePosts = requests.length;
+        const beforeSessions = sessions.map((session) => session.id);
+        await surface.getByLabel("Edit " + name).click();
+        const dest = dialog.getByRole("group", { name: "Destination" });
+        const field = dest.getByLabel(
+          method === "key" ? "Private key" : "Password",
+          { exact: true },
+        );
+        await field.fill("unsaved-test-credential");
+        if (method === "key")
+          await dest.getByLabel("Key passphrase (optional)").fill("draft-test");
+        await dialog
+          .getByRole("button", { name: "Forget credentials", exact: true })
+          .click();
+        if (method === "password") {
+          let finish;
+          forgetGate = new Promise((resolve) => {
+            finish = resolve;
+          });
+          await dialog.getByRole("button", { name: "Confirm forget" }).click();
+          assert(
+            await dialog
+              .getByRole("button", { name: "Forgetting…" })
+              .isDisabled(),
+          );
+          finish();
+          await dialog
+            .getByRole("alert")
+            .getByText("Could not clear saved credentials")
+            .waitFor();
+          assert.equal(await field.inputValue(), "unsaved-test-credential");
+        }
+        await dialog.getByRole("button", { name: "Confirm forget" }).click();
+        await dialog.getByRole("button", { name: "Test connection" }).waitFor();
+        assert.equal(await dest.getByLabel("Username").inputValue(), "");
+        assert.equal(await field.inputValue(), "");
+        if (method === "key")
+          assert.equal(
+            await dest.getByLabel("Key passphrase (optional)").inputValue(),
+            "",
+          );
+        await dialog.getByLabel("Close SSH settings").click();
+        await surface
+          .getByRole("button", { name: "Set up SSH for " + name })
+          .click();
+        assert.equal(requests.length, beforePosts);
+        assert.deepEqual(
+          sessions.map((s) => s.id),
+          beforeSessions,
+        );
+        await dest.getByLabel("Username").fill("operator");
+        await field.fill("test-only");
+        await dialog.getByRole("button", { name: "Save host" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        await surface
+          .getByRole("button", { name: "Connect to " + name })
+          .waitFor();
+      }
+      await forgetAndConfigure("Luna", "password");
       await surface.getByLabel("Edit Luna").click();
       await dialog.getByRole("button", { name: "Remove host" }).click();
       await dialog.getByRole("button", { name: "Confirm removal" }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(hosts.length, 1);
+      await forgetAndConfigure("Miro", "key");
       const live = sessions[0].id;
       await surface
         .getByRole("tab", { name: "Production logs", exact: true })

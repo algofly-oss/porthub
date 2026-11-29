@@ -472,6 +472,11 @@ export default function Terminals({ owner, active }) {
     missingId = null,
   ) {
     if (activeConnection.current || !ready) return;
+    if (target.hasCredentials === false) {
+      if (missingId) sessionEnded(missingId);
+      chooseHost(target);
+      return;
+    }
     const controller = new AbortController();
     controller.missingId = missingId;
     activeConnection.current = controller;
@@ -1469,6 +1474,12 @@ export default function Terminals({ owner, active }) {
           opened={active}
           onClose={() => setSettings(null)}
           preferences={preferences}
+          onCredentialsForgotten={(profile) => {
+            setHosts((all) =>
+              all.map((host) => (host.id === profile.id ? profile : host)),
+            );
+            setSettings(profile);
+          }}
           onThemeChange={(hostId, terminalTheme) =>
             setHosts((all) =>
               all.map((h) => (h.id === hostId ? { ...h, terminalTheme } : h)),
