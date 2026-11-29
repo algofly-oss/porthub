@@ -181,7 +181,14 @@ export default function HostCatalog({
   reportError,
   errorNotice,
 }) {
-  const agentStatus = useAgentStatus(active ? [...machines.keys()].sort().join(",") : "");
+  const agentIds = active
+    ? [...machines.values()]
+        .filter((machine) => machine.kind !== "virtual_host")
+        .map((machine) => machine.id)
+        .sort()
+        .join(",")
+    : "";
+  const agentStatus = useAgentStatus(agentIds);
   const [dropFolder, setDropFolder] = useState(null),
     [editor, editFolder] = useState(null),
     [deleting, setDeleting] = useState(false),
@@ -510,7 +517,9 @@ export default function HostCatalog({
                         <span className="truncate text-sm font-semibold leading-5">
                           {host.name}
                         </span>
-                        <AgentStatus row={agentStatus[host.machineId]} />
+                        {machines.get(host.machineId)?.kind !== "virtual_host" && (
+                          <AgentStatus row={agentStatus[host.machineId]} />
+                        )}
                       </span>
                       <span className="block truncate text-xs leading-5 text-muted-foreground">
                         {connectingHost === host.id ? (

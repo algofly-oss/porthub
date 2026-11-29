@@ -287,7 +287,7 @@ export default function Terminals({ owner, active }) {
   useEffect(() => {
     const ctl = new AbortController();
     async function getMemberships() {
-      const params = { options: true, agents_only: true, page_size: 100 };
+      const params = { options: true, page_size: 100 };
       const page = (n) =>
         axios.get("/api/inventory/machines", {
           signal: ctl.signal,
@@ -1540,7 +1540,11 @@ export default function Terminals({ owner, active }) {
         </Dialog>
       )}
       {challenge && (
-        <Dialog opened={active} title="Verify SSH host key" onClose={cancelTrust}>
+        <Dialog
+          opened={active}
+          title="Verify SSH host key"
+          onClose={cancelTrust}
+        >
           <p className="mb-2 text-sm">
             Verify this fingerprint with the administrator of{" "}
             {challenge.host || challenge.target?.host} before connecting.
@@ -1576,6 +1580,20 @@ export default function Terminals({ owner, active }) {
         <Dialog
           opened={active}
           title="Close terminal session?"
+          onKeyDownCapture={(event) => {
+            if (
+              event.key !== "Enter" ||
+              event.nativeEvent.isComposing ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!closing && !event.repeat) closeSession();
+          }}
           size="sm"
           onClose={() => {
             if (!closing) setEnding(null);

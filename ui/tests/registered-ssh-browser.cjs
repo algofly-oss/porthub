@@ -41,6 +41,13 @@ const { launchBrowser } = require("./browser.cjs");
         privateAddresses: ["condor.phub"],
         publicAddresses: [],
       };
+      const virtual = {
+        id: "virtual-edge",
+        kind: "virtual_host",
+        name: "Edge box",
+        privateAddresses: ["otsi-intel-edge-box.phub", "10.203.0.42"],
+        publicAddresses: [],
+      };
       const folders = [];
       const hosts = [
         {
@@ -53,7 +60,8 @@ const { launchBrowser } = require("./browser.cjs");
           jumpHosts: [],
         },
       ];
-      let failFirstClose;
+      let failFirstClose,
+        deleteRequests = 0;
       let slowSessions;
       let failFirstConnection;
       const requests = [];
@@ -175,6 +183,7 @@ const { launchBrowser } = require("./browser.cjs");
           path.startsWith("/api/ssh-sessions/") &&
           method === "DELETE"
         ) {
+          deleteRequests++;
           if (failFirstClose) {
             await failFirstClose;
             failFirstClose = null;
@@ -189,6 +198,7 @@ const { launchBrowser } = require("./browser.cjs");
           );
           status = 204;
         } else if (path === "/api/inventory/status") {
+          assert(!url.searchParams.get("ids").split(",").includes(virtual.id));
           body = {
             data: [
               { _id: "condor", connection_status: "online", is_active: true },
@@ -214,6 +224,9 @@ const { launchBrowser } = require("./browser.cjs");
           body = {
             data: [
               { _id: "condor", group_ids: ["site"] },
+              ...(url.searchParams.get("agents_only") === "true"
+                ? []
+                : [{ _id: virtual.id, group_ids: ["site"] }]),
               { _id: "machine1", group_ids: ["site"] },
             ],
             pagination: { pages: 1 },
@@ -232,9 +245,9 @@ const { launchBrowser } = require("./browser.cjs");
               machines:
                 inventoryResponse === "empty"
                   ? hosts.length
-                    ? [standalone]
+                    ? [standalone, virtual]
                     : []
-                  : [standalone, ...machines],
+                  : [standalone, virtual, ...machines],
               groups: folders,
             };
         } else if (path.startsWith("/api/ssh-groups")) {
@@ -386,6 +399,29 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Open machine group Datacenter" })
         .click();
       await surface.getByRole("img", { name: "Agent online" }).waitFor();
+      const virtualCard = surface.getByRole("button", {
+        name: "Set up SSH for Edge box",
+      });
+      await virtualCard.waitFor();
+      assert.equal(
+        await virtualCard
+          .getByRole("img", { name: /Agent online|Offline/ })
+          .count(),
+        0,
+      );
+      await virtualCard.click();
+      const virtualEditor = page.getByRole("dialog", { name: "Add SSH host" });
+      assert.equal(
+        await virtualEditor
+          .getByLabel("Host name", { exact: true })
+          .inputValue(),
+        virtual.name,
+      );
+      assert.equal(
+        await virtualEditor.getByLabel("Address", { exact: true }).inputValue(),
+        `${virtual.name} · private · ${virtual.privateAddresses[0]}`,
+      );
+      await virtualEditor.getByLabel("Close SSH settings").click();
       await surface
         .getByRole("button", { name: "Set up SSH for Condor" })
         .click();
@@ -1121,13 +1157,22 @@ const { launchBrowser } = require("./browser.cjs");
       );
       await surface.getByRole("button", { name: "Close Miro session" }).click();
       await capture("close-dialog");
+      const initialDeletes = deleteRequests;
+      await page
+        .getByRole("button", { name: "Keep open", exact: true })
+        .press("Escape");
+      await page
+        .getByRole("dialog", { name: "Close terminal session?" })
+        .waitFor({ state: "hidden" });
+      assert.equal(deleteRequests, initialDeletes);
+      await surface.getByRole("button", { name: "Close Miro session" }).click();
       let releaseClose;
       failFirstClose = new Promise((resolve) => {
         releaseClose = resolve;
       });
       await page
-        .getByRole("button", { name: "End session", exact: true })
-        .click();
+        .getByRole("button", { name: "Keep open", exact: true })
+        .press("Enter");
       assert.equal(
         await page.getByRole("button", { name: "Ending…" }).isDisabled(),
         true,
@@ -1136,6 +1181,8 @@ const { launchBrowser } = require("./browser.cjs");
       await page
         .getByRole("dialog", { name: "Close terminal session?" })
         .waitFor();
+      await page.keyboard.press("Enter");
+      assert.equal(deleteRequests, initialDeletes + 1);
       releaseClose();
       await page.getByRole("alert").getByText("Close failed").waitFor();
       await page
