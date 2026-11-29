@@ -1018,7 +1018,7 @@ export default function Terminals({ owner, active }) {
                   role="tab"
                   aria-selected={g === group}
                   draggable
-                  aria-keyshortcuts="F2 Shift+F10"
+                  aria-keyshortcuts="Shift+F10"
                   aria-haspopup="menu"
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -1074,11 +1074,6 @@ export default function Terminals({ owner, active }) {
                       });
                       return;
                     }
-                    if (e.key === "F2") {
-                      e.preventDefault();
-                      startRename(g);
-                      return;
-                    }
                     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
                     const delta = e.key === "ArrowLeft" ? -1 : 1,
                       neighbor =
@@ -1110,7 +1105,7 @@ export default function Terminals({ owner, active }) {
                         [layout.groups.indexOf(neighbor) + 1]?.focus();
                     }
                   }}
-                  title={`${groupTitle(g)} · Press F2 to rename. Alt + Left or Right moves this tab.`}
+                  title={`${groupTitle(g)} · Alt + Left or Right moves this tab.`}
                   onDragStart={(e) => {
                     cancelHold();
                     dismissMenu();
