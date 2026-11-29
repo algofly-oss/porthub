@@ -9,6 +9,7 @@ if [ "${PH_TMUX_RECORD:-}" = 1 ]; then
     case "$7" in /*) ;; *) exit 0 ;; esac
     case "$2$7" in *'|'*|*'
 '*) exit 0 ;; esac
+    trap 'rm -f "$directory/state.$$.tmp"' EXIT
     umask 077
     printf '%s|%s|%s|%s|%s|%s\n' "$2" "$3" "$4" "$5" "$6" "$7" >"$directory/state.$$.tmp" &&
         mv -f "$directory/state.$$.tmp" "$directory/state" &&
@@ -70,9 +71,9 @@ cleanup="if-shell -F '#{==:#{hook_client},${PH_TMUX_TTY}}' { set-hook -gu '$chan
 trap 'rm -f "$PH_TMUX_RUN/observed.$$"; exit 129' HUP TERM
 "$PH_TMUX_BIN" "$@" ';' set-option -g "$key" "$PH_TMUX_RUN/tmux" \
     ';' set-option -gF "${key}_client" '#{client_pid}' \
-    ';' run-shell "$capture" \
-    ';' set-hook -g "$changed" "$change" \
-    ';' set-hook -g "$detached" "$cleanup"
+    ';' if-shell -F "#{||:#{!=:#{${changed}},},#{!=:#{${detached}},}}" \
+        "set-option -gu '$key' ; set-option -gu '${key}_client'" \
+        "set-hook -g '$changed' { $change } ; set-hook -g '$detached' { $cleanup } ; run-shell '$capture'"
 status=$?
 if [ "$status" = 0 ] && { [ -f "$PH_TMUX_RUN/observed.$$" ] || [ "${PH_TMUX_REATTACH:-}" = 1 ]; }; then
     rm -f "$PH_TMUX_RUN/state"
