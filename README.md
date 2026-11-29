@@ -2,7 +2,7 @@
 
 PortHub is a self-hosted dashboard for connecting to and managing your machines. Use it to reach services on your private network, open an SSH terminal in your browser, or publish a specific service when someone needs access.
 
-![PortHub dashboard showing machine status and network traffic with sample data](docs/screenshots/dashboard-overview.jpg)
+![PortHub dashboard showing machine status and network traffic with sample data](docs/screenshots/dashboard-workspace.jpg)
 
 ## What you can do
 
@@ -17,8 +17,8 @@ PortHub is a self-hosted dashboard for connecting to and managing your machines.
 2. Run `./deploy.sh` and open the dashboard at your configured address.
 3. Go to **Machines → Create machine**. Run the setup command PortHub gives you on the machine you want to connect.
 
-![PortHub Machines page showing a searchable list of sample machines, their connection details, and traffic](docs/screenshots/machines-overview.jpg)
+![PortHub Machines page showing a searchable list of sample machines, their connection details, and traffic](docs/screenshots/machines-workspace.jpg)
 
-The screenshots use sample data.
+The screenshots show the signed-in workspace with fictional machine and account details.
 
 For more detail, see the [operations guide](docs/operations-guide.md), [supported agent platforms](docs/agent-platforms.md), and [deployment notes](docs/deployment-isolation.md).
