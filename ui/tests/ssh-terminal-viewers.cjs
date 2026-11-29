@@ -102,6 +102,19 @@ const { launchBrowser } = require("./browser.cjs");
       await page.getByRole("button", { name: "Connect to Miro", exact: true }).click();
       const tab = page.getByRole("tab", { name: "Miro", exact: true });
       await tab.click();
+      const dragPreview = await tab.evaluate(el => {
+        const dataTransfer = new DataTransfer();
+        let preview;
+        dataTransfer.setDragImage = node => { preview = {
+          wholeTab: node.hasAttribute("data-tab-slot"),
+          hasClose: !!node.querySelector('button[aria-label^="Close "]'),
+          hasActions: !!node.querySelector('button[aria-label$="terminal actions"]'),
+        }; };
+        el.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+        el.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+        return preview;
+      });
+      assert.deepEqual(dragPreview, { wholeTab: true, hasClose: true, hasActions: true });
       assert.equal(await page.getByRole("dialog", { name: "Share terminal" }).count(), 0);
       assert.equal(await page.getByRole("button", { name: "Share Miro terminal" }).count(), 0);
       if (width === 402) {
