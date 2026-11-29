@@ -11,9 +11,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { Switch } from "@mantine/core";
 import { writeTerminalClipboard } from "./clipboard.mjs";
 
-export default function ShareTerminal({ id, name }) {
+export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
-  const [open, setOpen] = useState(false);
   const [share, setShare] = useState(null);
   const [people, setPeople] = useState([]);
   const [error, setError] = useState("");
@@ -96,23 +95,29 @@ export default function ShareTerminal({ id, name }) {
       : "";
   return (
     <>
-      <button
-        aria-label={`Share ${name} terminal`}
-        title={
-          people.length
-            ? `Share terminal · ${people.length} connected`
-            : "Share terminal"
-        }
-        onClick={() => setOpen(true)}
-        className="mr-1 inline-flex h-11 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 sm:h-8"
+      <span
+        title={people.length ? `${people.length} guests connected` : undefined}
+        className="mr-1 hidden h-8 min-w-8 shrink-0 items-center justify-center gap-1 text-blue-600 dark:text-blue-400 md:inline-flex"
       >
-        <IconTerminal2 size={15} />
+        <IconTerminal2 size={15} aria-hidden="true" />
         {people.length > 0 && (
-          <span className="text-xs tabular-nums">{people.length}</span>
+          <span aria-label={`${people.length} guests connected`} className="text-xs tabular-nums">{people.length}</span>
+        )}
+      </span>
+      <button
+        type="button"
+        aria-label={`${name} terminal actions`}
+        aria-haspopup="menu"
+        onClick={onMenu}
+        className="mr-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 md:hidden"
+      >
+        <IconTerminal2 size={17} aria-hidden="true" />
+        {people.length > 0 && (
+          <span aria-label={`${people.length} guests connected`} className="text-xs tabular-nums">{people.length}</span>
         )}
       </button>
       {open && (
-        <Dialog opened title="Share terminal" onClose={() => setOpen(false)}>
+        <Dialog opened title="Share terminal" onClose={onClose}>
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <IconTerminal2 size={16} />

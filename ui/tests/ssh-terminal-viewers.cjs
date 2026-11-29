@@ -37,6 +37,9 @@ const { launchBrowser } = require("./browser.cjs");
       const guestPath = "/s/terminal/test-capability";
       const guestUrl = new URL(guestPath, base).href;
       const state = makeDemoData();
+      let virtualPresent = true;
+      const virtualProfile = { ...host, id: "virtual-profile", name: "miro-via-luna", machineId: "virtual-machine" };
+      const virtualMachine = { id: "virtual-machine", name: "miro-via-luna", kind: "virtual_host", privateAddresses: ["miro-via-luna.phub"] };
       let share = false;
       let guestStream;
       await page.route("**/api/**", async (route) => {
@@ -44,7 +47,7 @@ const { launchBrowser } = require("./browser.cjs");
           url = new URL(req.url());
         let json;
         if (url.pathname === "/api/ssh-hosts")
-          json = { hosts: [host], machines: [], groups: [] };
+          json = { hosts: [host, virtualProfile], machines: virtualPresent ? [virtualMachine] : [], groups: [] };
         else if (url.pathname === "/api/ssh-sessions")
           json =
             req.method() === "GET"
@@ -94,9 +97,17 @@ const { launchBrowser } = require("./browser.cjs");
         ws.send(Buffer.from("Ready $ "));
       });
       await page.goto(new URL("home?view=terminals", base).href);
-      await page.getByRole("button", { name: "Connect to Miro" }).click();
-      const button = page.getByRole("button", { name: "Share Miro terminal" });
-      await button.click();
+      await page.getByRole("button", { name: "Connect to miro-via-luna", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Connect to Miro", exact: true }).click();
+      const tab = page.getByRole("tab", { name: "Miro", exact: true });
+      await tab.click();
+      assert.equal(await page.getByRole("dialog", { name: "Share terminal" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Share Miro terminal" }).count(), 0);
+      if (width === 402) {
+        await page.getByRole("button", { name: "Miro terminal actions" }).click();
+      } else await tab.click({ button: "right" });
+      await capture(page, "share-context-menu");
+      await page.getByRole("menuitem", { name: "Share terminal" }).click();
       const dialog = page.getByRole("dialog", { name: "Share terminal" });
       assert(await dialog.getByLabel("Allow control").isChecked());
       await capture(page, "share-options");
@@ -181,6 +192,13 @@ const { launchBrowser } = require("./browser.cjs");
       await dialog.getByRole("button", { name: "Create share link" }).waitFor();
       await guestStream.close({ code: 1008, reason: "Revoked" });
       await guest.getByText("This sharing session has ended.").waitFor();
+      await page.bringToFront();
+      await dialog.locator(".mantine-Modal-close").click();
+      virtualPresent = false;
+      await page.getByRole("tab", { name: "All Hosts", exact: true }).click();
+      await page.getByRole("button", { name: "Connect to miro-via-luna", exact: true }).waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "Connect to Miro", exact: true }).waitFor();
+      assert.equal(await page.getByRole("tab", { name: "Miro", exact: true }).count(), 1, "Catalog refresh preserves the open terminal");
       await context.close();
       console.log(
         "PASS guest input policy, presence and revoke", permission,

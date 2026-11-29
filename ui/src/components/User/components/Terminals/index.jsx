@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSelector } from "react-redux";
+import { SocketContext } from "@/shared/contexts/socket";
 import { authSelector } from "@/redux/features/authSlice";
 import ThemeSettings from "./ThemeSettings";
 import { terminalTheme } from "./themes.mjs";
@@ -89,6 +90,7 @@ function IconButton({ label, children, ...props }) {
 }
 export default function Terminals({ owner, active }) {
   const preferences = useSelector(authSelector)?.preferences;
+  const socket = useContext(SocketContext);
 
   const [themeSettings, setThemeSettings] = useState(false);
   const key = owner && "porthub:ssh-layout:" + owner;
@@ -180,7 +182,7 @@ export default function Terminals({ owner, active }) {
       : [];
   }
   const filteredHosts = hosts.filter((host) =>
-    matches([
+    (!host.machineId || machineById.has(host.machineId)) && matches([
       host.name,
       host.host,
       host.username,
@@ -361,6 +363,7 @@ export default function Terminals({ owner, active }) {
     [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
   const [menu, setMenu] = useState(null);
+  const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
   function cancelHold() {
@@ -415,6 +418,43 @@ export default function Terminals({ owner, active }) {
         );
     } catch {}
   }, [ready, key, layout, sessions]);
+  // Catalog changes must not recreate live terminal sessions or reset their layout.
+  useEffect(() => {
+    if (!active || !ready) return;
+    const controller = new AbortController();
+    let loading = false;
+    async function refreshCatalog() {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const { data } = await axios.get("/api/ssh-hosts", {
+          signal: controller.signal,
+          headers: { "Cache-Control": "no-cache" },
+        });
+        if (!controller.signal.aborted && Array.isArray(data.hosts) && Array.isArray(data.machines)) {
+          setHosts(data.hosts);
+          setMachines(data.machines);
+          setFolders(data.groups || []);
+        }
+      } catch {
+        // Retain the last successful catalog during a transient network failure.
+      } finally {
+        loading = false;
+      }
+    }
+    refreshCatalog();
+    const timer = layout.active === "catalog" ? setInterval(refreshCatalog, 60000) : null;
+    document.addEventListener("visibilitychange", refreshCatalog);
+    window.addEventListener("focus", refreshCatalog);
+    socket?.on("/stc/machines/config-changed", refreshCatalog);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshCatalog);
+      window.removeEventListener("focus", refreshCatalog);
+      socket?.off("/stc/machines/config-changed", refreshCatalog);
+    };
+  }, [active, ready, owner, layout.active, socket]);
   const group = layout.groups.find((g) => g.id === layout.active);
   useEffect(() => {
     if (!active) return;
@@ -1123,6 +1163,13 @@ export default function Terminals({ owner, active }) {
                     key={g.focus}
                     id={g.focus}
                     name={title(g.focus)}
+                    open={sharingId === g.focus}
+                    onClose={() => setSharingId(null)}
+                    onMenu={(event) => {
+                      const trigger = event.currentTarget;
+                      const rect = trigger.getBoundingClientRect();
+                      setMenu({ id: g.id, x: rect.left, y: rect.bottom, trigger });
+                    }}
                   />
                 )}
                 {g.ids.length === 1 && (
@@ -1480,6 +1527,11 @@ export default function Terminals({ owner, active }) {
           menu={menu}
           group={menuGroup}
           canDuplicate={Boolean(duplicateHost) && !connectingHost}
+          canShare={Boolean(byId.get(menuGroup.focus)) && !byId.get(menuGroup.focus)?.recovering}
+          onShare={() => {
+            setLayout((old) => ({ ...old, active: menuGroup.id }));
+            setSharingId(menuGroup.focus);
+          }}
           onDismiss={dismissMenu}
           onRename={() => startRename(menuGroup)}
           onDuplicate={() => connect(duplicateHost)}
