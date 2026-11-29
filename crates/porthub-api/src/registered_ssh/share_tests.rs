@@ -260,6 +260,15 @@ pub(super) async fn exercise(
             .json::<Value>()
             .await?;
         ensure!(manifest["permission"] == "read" && manifest["join"].as_str().is_some());
+        ensure!(manifest["terminalTheme"] == "default");
+        let sessions: Value = http.get(format!("{base}/api/ssh-sessions")).header("cookie", owner).send().await?.error_for_status()?.json().await?;
+        let profile = sessions["sessions"].as_array().context("sessions")?.iter().find(|s| s["id"] == session).context("shared session")?["hostId"].as_str().context("host profile")?;
+        let theme_url = format!("{base}/api/ssh-hosts/{profile}/theme");
+        http.patch(&theme_url).header("cookie", owner).json(&json!({"terminalTheme":"ubuntu"})).send().await?.error_for_status()?;
+        let themed: Value = http.get(&url).send().await?.error_for_status()?.json().await?;
+        ensure!(themed["terminalTheme"] == "ubuntu", "guest must inherit host override");
+        http.patch(&theme_url).header("cookie", owner).json(&json!({"terminalTheme":null})).send().await?.error_for_status()?;
+
         ensure!(!manifest.to_string().contains(password));
     }
     let guest = Guest::join(http, &url, "Guest name supplied by participant").await?;

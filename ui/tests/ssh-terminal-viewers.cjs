@@ -33,6 +33,7 @@ const { launchBrowser } = require("./browser.cjs");
         host: "miro.test",
         port: 22,
         username: "tester",
+        terminalTheme: permission === "read" ? "ubuntu" : "default",
       };
       const guestPath = "/s/terminal/test-capability";
       const guestUrl = new URL(guestPath, base).href;
@@ -105,15 +106,20 @@ const { launchBrowser } = require("./browser.cjs");
       assert.equal(await page.getByRole("button", { name: "Share Miro terminal" }).count(), 0);
       if (width === 402) {
         await page.getByRole("button", { name: "Miro terminal actions" }).click();
-      } else await tab.click({ button: "right" });
+      } else {
+        await tab.click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Share terminal" }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Miro terminal actions" }).click();
+      }
       await capture(page, "share-context-menu");
       await page.getByRole("menuitem", { name: "Share terminal" }).click();
       const dialog = page.getByRole("dialog", { name: "Share terminal" });
-      assert(await dialog.getByLabel("Allow control").isChecked());
+      assert.equal(await dialog.getByRole("radio", { name: "Can control" }).getAttribute("aria-checked"), "true");
       await capture(page, "share-options");
-      if (permission === "read") await dialog.getByText("Allow control", { exact: true }).click();
-      assert.equal(await dialog.getByLabel("Allow control").isChecked(), permission === "control");
-      await dialog.getByRole("button", { name: "Create share link" }).click();
+      if (permission === "read") await dialog.getByRole("radio", { name: "View only" }).click();
+      assert.equal(await dialog.getByRole("radio", { name: "Can control" }).getAttribute("aria-checked"), String(permission === "control"));
+      await dialog.getByRole("button", { name: "Create link" }).click();
       await dialog.getByText("Review agent").waitFor();
       assert.equal(
         await dialog.getByLabel("Shared terminal URL").inputValue(),
@@ -132,6 +138,7 @@ const { launchBrowser } = require("./browser.cjs");
           json: {
             name: "Shared terminal",
             permission,
+            terminalTheme: host.terminalTheme,
             cols: 90,
             rows: 24,
           },
@@ -187,9 +194,17 @@ const { launchBrowser } = require("./browser.cjs");
         await guest.evaluate(() => document.documentElement.scrollWidth),
         width,
       );
+      const appearance = (p) => p.locator(".xterm-viewport").evaluate(el => ({ background: getComputedStyle(el).backgroundColor, font: getComputedStyle(el.closest(".xterm")).fontFamily }));
+      assert.deepEqual(await appearance(guest), await appearance(page), "Guest uses the owner terminal palette and font");
       await capture(guest, "share-viewer");
       await dialog.getByRole("button", { name: "Revoke link" }).click();
-      await dialog.getByRole("button", { name: "Create share link" }).waitFor();
+      const confirmation = page.getByRole("dialog", { name: "Revoke link?", exact: true });
+      await confirmation.getByRole("button", { name: "Cancel" }).click();
+      assert(share, "Cancelling revocation keeps the link active");
+      await dialog.getByRole("button", { name: "Revoke link" }).click();
+      await capture(page, "share-revoke-confirmation");
+      await confirmation.getByRole("button", { name: "Revoke link", exact: true }).click();
+      await dialog.getByRole("button", { name: "Create link" }).waitFor();
       await guestStream.close({ code: 1008, reason: "Revoked" });
       await guest.getByText("This sharing session has ended.").waitFor();
       await page.bringToFront();

@@ -1006,7 +1006,7 @@ export default function Terminals({ owner, active }) {
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border sm:h-9 ${tabSurface(g === group)}`}
+                className={`flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border px-1 sm:h-9 ${tabSurface(g === group)}`}
               >
                 <button
                   data-ssh-group={g.id}
@@ -1111,6 +1111,11 @@ export default function Terminals({ owner, active }) {
                     cancelHold();
                     dismissMenu();
                     draggedGroup.current = g.id;
+                    const tab = e.currentTarget.closest("[data-tab-slot]");
+                    if (tab) {
+                      const rect = tab.getBoundingClientRect();
+                      e.dataTransfer.setDragImage(tab, e.clientX - rect.left, e.clientY - rect.top);
+                    }
                     e.dataTransfer.setData("application/x-porthub-tab", g.id);
                     e.dataTransfer.effectAllowed = "move";
                   }}

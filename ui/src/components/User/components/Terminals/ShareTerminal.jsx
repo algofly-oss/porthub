@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   IconCopy,
+  IconCheck,
+  IconEye,
+  IconLoader2,
   IconRobot,
   IconTerminal2,
   IconUser,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Switch } from "@mantine/core";
 import { writeTerminalClipboard } from "./clipboard.mjs";
 
 export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
@@ -17,6 +19,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
   const [people, setPeople] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [copied, setCopied] = useState(false);
   const [allowControl, setAllowControl] = useState(true);
   const running = useRef(true);
@@ -80,6 +83,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
       setShare(revoke ? { active: false } : data);
       setPeople([]);
       setCopied(false);
+      setConfirmRevoke(false);
     } catch {
       if (running.current)
         setError(
@@ -95,21 +99,12 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
       : "";
   return (
     <>
-      <span
-        title={people.length ? `${people.length} guests connected` : undefined}
-        className="mr-1 hidden h-8 min-w-8 shrink-0 items-center justify-center gap-1 text-blue-600 dark:text-blue-400 md:inline-flex"
-      >
-        <IconTerminal2 size={15} aria-hidden="true" />
-        {people.length > 0 && (
-          <span aria-label={`${people.length} guests connected`} className="text-xs tabular-nums">{people.length}</span>
-        )}
-      </span>
       <button
         type="button"
         aria-label={`${name} terminal actions`}
         aria-haspopup="menu"
         onClick={onMenu}
-        className="mr-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 md:hidden"
+        className="mx-1 inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-md text-blue-600 hover:bg-accent dark:text-blue-400 sm:h-8 sm:min-w-8"
       >
         <IconTerminal2 size={17} aria-hidden="true" />
         {people.length > 0 && (
@@ -117,100 +112,102 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu }) {
         )}
       </button>
       {open && (
-        <Dialog opened title="Share terminal" onClose={onClose}>
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <IconTerminal2 size={16} />
-              <span className="truncate text-sm font-medium">{name}</span>
-            </div>
-            <p className="text-sm leading-5 text-muted-foreground">
-              {(share?.active ? share.permission === "read" : !allowControl)
-                ? "Anyone with this link can watch the live terminal."
-                : "Anyone with this link can use the same live terminal, including AI agents."}
-            </p>
-            {error && (
-              <p
-                role="alert"
-                className="text-sm text-red-600 dark:text-red-400"
-              >
-                {error}
+        <Dialog
+          opened title={confirmRevoke ? "Revoke link?" : "Share terminal"}
+          onClose={() => { setConfirmRevoke(false); onClose(); }}
+          closeButtonProps={{ "aria-label": "Close sharing settings" }}
+        >
+          {confirmRevoke ? (
+            <div className="space-y-5">
+              <p className="text-sm leading-6 text-muted-foreground">
+                Everyone using this link will be disconnected. Your terminal stays open.
               </p>
-            )}
-            {url && (
-              <>
-                <div className="flex gap-2">
-                  <input
-                    aria-label="Shared terminal URL"
-                    readOnly
-                    value={url}
-                    onFocus={(e) => e.target.select()}
-                    className="min-w-0 flex-1 rounded-lg bg-control px-3 text-sm"
-                  />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={async () =>
-                      setCopied(await writeTerminalClipboard(url))
-                    }
-                  >
-                    <IconCopy size={15} />
-                    {copied ? "Copied" : "Copy"}
-                  </Button>
-                </div>
-                <div>
-                  <h3 className="text-sm font-medium">
-                    Connected guests ({people.length})
-                  </h3>
-                  {people.length ? (
-                    <ul className="mt-2 max-h-40 space-y-2 overflow-auto">
-                      {people.map((p) => (
-                        <li
-                          key={p.id}
-                          className="flex items-center gap-2 text-sm"
-                        >
-                          {p.kind === "agent" ? (
-                            <IconRobot size={16} />
-                          ) : (
-                            <IconUser size={16} />
-                          )}
-                          <span className="truncate">
-                            {p.displayName ||
-                              (p.kind === "agent" ? "Agent" : "Guest")}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      No guests connected.
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-            {!url && (
-              <Switch
-                label="Allow control"
-                description="Guests can type and run commands. Turn off to share a view-only link."
-                checked={allowControl}
-                onChange={(event) => setAllowControl(event.currentTarget.checked)}
-                disabled={busy}
-              />
-            )}
-            {url && <p className="text-xs leading-5 text-muted-foreground">
-              {share.permission === "control" ? "Full control" : "View only"} · Revoke disconnects all guests. Your terminal stays open.
-            </p>}
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant={url ? "secondary" : "default"}
-                disabled={busy || !share}
-                onClick={() => change(Boolean(url))}
-              >
-                {busy ? "Saving…" : url ? "Revoke link" : "Create share link"}
-              </Button>
+              {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" disabled={busy} onClick={() => setConfirmRevoke(false)}>Cancel</Button>
+                <Button variant="destructive" disabled={busy} onClick={() => change(true)}>
+                  {busy && <IconLoader2 size={16} className="animate-spin" />}
+                  {busy ? "Revoking…" : "Revoke link"}
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-control text-muted-foreground"><IconTerminal2 size={20} /></span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{name}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{url ? "Sharing is active" : "Share this live session"}</p>
+                </div>
+              </div>
+              {url ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium">Shared link</span>
+                    <span className="text-muted-foreground">{share.permission === "control" ? "Can control" : "View only"}</span>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
+                    <input aria-label="Shared terminal URL" readOnly value={url} onFocus={(e) => e.target.select()} className="h-9 min-w-0 flex-1 bg-transparent px-2 text-sm" />
+                    <Button size="sm" onClick={async () => {
+                      const ok = await writeTerminalClipboard(url);
+                      setCopied(ok);
+                      if (!ok) setError("Could not copy. Select the link and copy it manually.");
+                    }}>
+                      {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                      {copied ? "Copied" : "Copy link"}
+                    </Button>
+                  </div>
+                  <p className="text-xs leading-5 text-muted-foreground">Anyone with this link can join. No account needed.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">Guest access</p>
+                  <div role="radiogroup" aria-label="Guest access" className="flex gap-1 rounded-lg bg-control p-1">
+                    {[[true, "Can control", IconTerminal2], [false, "View only", IconEye]].map(([control, label, Icon]) => (
+                      <button key={label} type="button" role="radio" aria-checked={allowControl === control}
+                        tabIndex={allowControl === control ? 0 : -1} disabled={busy}
+                        onClick={() => setAllowControl(control)}
+                        onKeyDown={(e) => {
+                          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+                            e.preventDefault();
+                            const next = e.key === "Home" ? true : e.key === "End" ? false : !control;
+                            setAllowControl(next);
+                            e.currentTarget.parentElement.children[next ? 0 : 1].focus();
+                          }
+                        }}
+                        className={`flex min-h-[2.75rem] flex-1 items-center justify-center gap-2 rounded-md px-2 text-sm transition-colors ${allowControl === control ? "bg-surface font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                        <Icon size={16} />{label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="min-h-[2.5rem] text-xs leading-5 text-muted-foreground">
+                    {allowControl ? "Anyone with the link can type and run commands in this terminal." : "Anyone with the link can watch. Only you can type and run commands."}
+                  </p>
+                </div>
+              )}
+              {url && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs"><span className="font-medium">Connected guests</span><span className="tabular-nums text-muted-foreground">{people.length}</span></div>
+                  {people.length ? <ul className="max-h-36 space-y-2 overflow-auto">
+                    {people.map((p) => <li key={p.id} className="flex items-center gap-2 text-sm">
+                      {p.kind === "agent" ? <IconRobot size={16} className="text-muted-foreground" /> : <IconUser size={16} className="text-muted-foreground" />}
+                      <span className="truncate">{p.displayName || (p.kind === "agent" ? "Agent" : "Guest")}</span>
+                    </li>)}
+                  </ul> : <p className="text-xs text-muted-foreground">No guests yet.</p>}
+                </div>
+              )}
+              {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+              <div className={`flex gap-2 ${url ? "justify-between" : "justify-end"}`}>
+                {url ? <Button variant="ghost" className="text-red-600 hover:text-red-700 dark:text-red-400" onClick={() => { setError(""); setConfirmRevoke(true); }}>Revoke link</Button>
+                  : <Button variant="secondary" onClick={onClose}>Cancel</Button>}
+                {url ? <Button variant="secondary" onClick={onClose}>Done</Button>
+                  : <Button disabled={busy || !share} onClick={() => change(false)}>
+                    {busy && <IconLoader2 size={16} className="animate-spin" />}
+                    {busy ? "Creating…" : "Create link"}
+                  </Button>}
+              </div>
+            </div>
+          )}
         </Dialog>
       )}
     </>

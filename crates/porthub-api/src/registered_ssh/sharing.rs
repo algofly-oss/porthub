@@ -14,7 +14,7 @@ use base64::{
 use futures_util::{SinkExt, StreamExt};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use std::time::Instant;
+use std::{future::IntoFuture, time::Instant};
 
 const LEASE: Duration = Duration::from_secs(30);
 const MAX_CLIENTS: usize = 32;
@@ -230,11 +230,10 @@ async fn landing(
         // The exported app hydrates client-side. Supply the protocol in the
         // initial document as well, so non-JavaScript agents need no discovery hop.
         req.headers_mut().remove(header::ACCEPT_ENCODING);
-        let discovery = shared(&app, &token)
-            .map(|(s, share)| description(&s, &share, &token).to_string())
-            .unwrap_or_else(|_| {
-                "This terminal share is unavailable. Ask the owner for a new link.".into()
-            });
+        let discovery = match shared(&app, &token) {
+            Ok((s, share)) => themed_description(&app, &s, &share, &token).await?.to_string(),
+            Err(_) => "This terminal share is unavailable. Ask the owner for a new link.".into(),
+        };
         let discovery = discovery
             .replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -267,7 +266,25 @@ async fn landing(
         return Ok(Response::from_parts(parts, Body::from(html)));
     }
     let (s, share) = shared(&app, &token)?;
-    Ok(Json(description(&s, &share, &token)).into_response())
+    Ok(Json(themed_description(&app, &s, &share, &token).await?).into_response())
+}
+async fn themed_description(app: &App, s: &Session, share: &Share, token: &str) -> ApiResult<Value> {
+    // Only expose the effective theme name, never the profile or account record.
+    let profiles = app.collection(vault::COLLECTION);
+    let users = app.collection("users");
+    let (profile, user) = tokio::try_join!(
+        profiles.find_one(doc! {"_id":s.profile,"user_id":s.owner}).projection(doc! {"terminal_theme":1}).into_future(),
+        users.find_one(doc! {"_id":s.owner}).projection(doc! {"preferences.terminal_theme":1}).into_future(),
+    )?;
+    let profile = profile.unwrap_or_default();
+    let user = user.unwrap_or_default();
+    let preferences = crate::domain::accounts::preferences(&user);
+    let theme = profile.get_str("terminal_theme").ok()
+        .filter(|theme| crate::domain::accounts::valid_terminal_theme(theme))
+        .unwrap_or_else(|| preferences["terminal_theme"].as_str().unwrap_or("default"));
+    let mut value = description(s, share, token);
+    value["terminalTheme"] = json!(theme);
+    Ok(value)
 }
 fn description(s: &Session, share: &Share, token: &str) -> Value {
     let (cols, rows) = *s.dimensions.borrow();

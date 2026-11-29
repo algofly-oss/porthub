@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
 import { IconTerminal2 } from "@tabler/icons-react";
+import { terminalTheme } from "@/components/User/components/Terminals/themes.mjs";
 import { Button } from "@/components/ui/button";
 import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/User/components/Terminals/clipboard.mjs";
 
@@ -66,10 +67,11 @@ export default function GuestTerminal() {
           disableStdin: manifest.permission !== "control",
           cursorBlink: manifest.permission === "control",
           fontSize: 14,
-          scrollback: 3000,
-          fontFamily:
-            '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
-          theme: { background: "#101214", foreground: "#e4e7eb" },
+          scrollback: 4000,
+          scrollSensitivity: 1.4,
+          smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          theme: terminalTheme(manifest.terminalTheme).colors,
         });
         term.open(container.current);
         disposeClipboard = attachTerminalClipboard(term, container.current, setCopySelection);
@@ -172,7 +174,7 @@ export default function GuestTerminal() {
         </header>
         {joined ? (
           <>
-            <div className="min-h-0 flex-1 overflow-auto bg-[#101214] p-3">
+            <div className="min-h-0 flex-1 overflow-auto p-3" style={{ backgroundColor: terminalTheme(manifest.terminalTheme).colors.background }}>
               <div ref={container} className="w-max" />
             </div>
             <span className="sr-only" role="status">
