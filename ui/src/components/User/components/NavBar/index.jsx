@@ -36,7 +36,7 @@ export default function UserNavBar({
     ["Access", "Rules", IconRoute],
     ["Proxy", "Proxies", IconWorld],
     ["Traffic", "Traffic", IconActivity],
-    ["Images", "Hosted images", IconPhoto],
+    ["Images", "Screenshots", IconPhoto],
     ["Boards", "Boards", IconLayoutBoard],
     ...(!demo ? [["Transfers", "Transfers", IconArrowsLeftRight]] : []),
     ...(!demo ? [["VKeyboard", "VKeyboard", IconKeyboard]] : []),

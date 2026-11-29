@@ -151,8 +151,8 @@ assert(base, "An isolated local UI URL is required");
       assert.equal(await page.getByRole("table",{name:"Hosted images"}).getByRole("row").count(),11);
       if (width < 768) {
         await page.getByRole("button",{name:"More navigation"}).click();
-        await page.getByRole("button",{name:"Hosted images",exact:true}).waitFor();
-      } else await page.getByRole("button",{name:"Hosted images",exact:true}).waitFor();
+        await page.getByRole("button",{name:"Screenshots",exact:true}).waitFor();
+      } else await page.getByRole("button",{name:"Screenshots",exact:true}).waitFor();
       assert.deepEqual(errors,[]);
       await context.close();
     }

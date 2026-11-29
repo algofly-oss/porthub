@@ -766,7 +766,7 @@ const { launchBrowser } = require("./browser.cjs");
           await page.getByRole("button", { name: "More navigation" }).click();
         await page.locator(`button[aria-label="${label}"]:visible`).click();
       }
-      await navigate("Hosted images");
+      await navigate("Screenshots");
       await surface.waitFor({ state: "hidden" });
       streams.get(sessions[0].id).send(Buffer.from("background output"));
       assert(
