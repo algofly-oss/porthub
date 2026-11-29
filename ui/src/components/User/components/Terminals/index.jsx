@@ -1535,7 +1535,7 @@ export default function Terminals({ owner, active }) {
                 className="mt-1 block w-full rounded-md border border-input bg-control px-3 py-2 text-base sm:text-sm"
               />
             </label>
-            <div className="flex gap-2">
+            <div className="flex justify-end gap-2">
               <Button type="submit" disabled={!rename.value.trim()}>
                 Save title
               </Button>
