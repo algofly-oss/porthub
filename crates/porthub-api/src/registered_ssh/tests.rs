@@ -313,6 +313,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .await?;
     let foreign_cookie = format!("{cookie_name}={foreign_token}");
     virtual_catalog_fixture(&app, owner, id, &http, &settings, &cookie, &foreign_cookie).await?;
+    forget_credentials_fixture(&app, owner, &http, &settings, &cookie, &foreign_cookie).await?;
     let mut saved: Option<String> = None;
     for method in ["password", "key", "certificate"] {
         let mut c = json!({"name":"Fixture SSH","host":"192.168.50.10","machineId":id.to_hex(),"username":"fixture","method":method,"port":22});
@@ -714,5 +715,27 @@ async fn virtual_catalog_fixture(
     let hidden = fetch(cookie).await?.error_for_status()?.json::<Value>().await?;
     ensure!(!hidden["machines"].as_array().unwrap().iter().any(|row|row["id"] == child.to_hex()));
     http.delete(format!("{settings}/{}",saved["id"].as_str().unwrap())).header("cookie",cookie).send().await?.error_for_status()?;
+    Ok(())
+}
+
+async fn forget_credentials_fixture(app:&Arc<App>, owner:ObjectId, http:&reqwest::Client, settings:&str, cookie:&str, foreign_cookie:&str) -> Result<()> {
+    let profile = json!({"name":"forget fixture","host":"example.invalid","port":22,"username":"u","method":"password","password":"test","terminalTheme":"amber","jumpHosts":[{"host":"jump.invalid","port":22,"username":"j","method":"password","password":"hop-secret"}]});
+    let saved = http.post(settings).header("cookie",cookie).json(&profile).send().await?.error_for_status()?.json::<Value>().await?;
+    ensure!(saved["hasCredentials"] == true);
+    let id = ObjectId::parse_str(saved["id"].as_str().unwrap())?;
+    let address = format!("{settings}/{}",id.to_hex());
+    let forget = |auth:&str| http.delete(format!("{address}/credentials")).header("cookie",auth).send();
+    ensure!(forget(foreign_cookie).await?.status()==StatusCode::NOT_FOUND);
+    let original = vault::row(app,owner,id).await.map_err(api_error)?.unwrap();
+    let forgotten = forget(cookie).await?.error_for_status()?.json::<Value>().await?;
+    ensure!(forgotten["username"]=="" && forgotten["hasCredentials"]==false && forgotten["terminalTheme"]=="amber" && forgotten["host"]=="example.invalid");
+    let after = vault::row(app,owner,id).await.map_err(api_error)?.unwrap();
+    ensure!(!after.contains_key("sealed") && !after.contains_key("username"));
+    ensure!(after.get("hops")==original.get("hops") && after.get("revision")==original.get("revision"));
+    ensure!(matches!(vault::resolve(app,owner,id,after).await,Err(e) if e.status==StatusCode::BAD_REQUEST));
+    ensure!(forget(cookie).await?.status().is_success());
+    let restored=http.put(&address).header("cookie",cookie).json(&profile).send().await?.error_for_status()?.json::<Value>().await?;
+    ensure!(restored["hasCredentials"]==true && restored["username"]=="u");
+    http.delete(&address).header("cookie",cookie).send().await?.error_for_status()?;
     Ok(())
 }

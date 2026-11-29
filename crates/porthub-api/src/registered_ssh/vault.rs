@@ -231,6 +231,7 @@ fn embedded(d: &Document) -> impl Iterator<Item = &Document> {
 fn meta(d: &Document) -> Value {
     let mut v = metadata_endpoint(d);
     v["groupId"] = json!(d.get_object_id("group_id").ok().map(|v| v.to_hex()));
+    v["hasCredentials"] = json!(d.get_bool("credentials_forgotten") != Ok(true));
     v["terminalTheme"] = json!(d.get_str("terminal_theme").ok());
     v["id"] = json!(store::id(d.get("_id")));
     v["name"] = json!(store::string(d, "name"));
@@ -423,7 +424,7 @@ async fn endpoint(
     let scope = context(o, id, index);
     let encrypted = if reuse {
         let r = old
-            .filter(|r| same && r.get_str("method") == Ok(e.method.as_str()))
+            .filter(|r| same && r.get_bool("credentials_forgotten") != Ok(true) && r.get_str("method") == Ok(e.method.as_str()))
             .ok_or_else(|| ApiError::bad_request("Supply credentials for this SSH endpoint."))?;
         let mut c = unseal(
             key,
@@ -498,6 +499,9 @@ pub(super) async fn resolve(
     };
     for d in chain(app, o, id, d).await? {
         let pid = d.get_object_id("_id").map_err(|_| unavailable())?;
+        if d.get_bool("credentials_forgotten") == Ok(true) {
+            return Err(ApiError::bad_request("Configure the saved credentials for this SSH host before connecting."));
+        }
         let revision = store::string(&d, "revision");
         scope.profiles.push((pid, revision.to_owned()));
         let k = encryption_key(app, o, pid).await?;
@@ -618,6 +622,8 @@ async fn save(
             .expect("existing profile checked before update");
         // A concurrent first-use confirmation or host-key change must survive a settings edit.
         let mut filter = doc! {"_id":id,"user_id":o,"revision":store::string(old,"revision"),"fingerprint":old.get_str("fingerprint").ok()};
+        // An in-flight edit must not restore credentials that were just forgotten.
+        filter.insert("credentials_forgotten", old.get("credentials_forgotten"));
         for (i, hop) in embedded(old).enumerate() {
             filter.insert(
                 format!("hops.{i}.fingerprint"),
@@ -626,16 +632,30 @@ async fn save(
         }
         // Update only profile fields so concurrent theme and group changes survive.
         d.remove("_id");
-        let mut update = doc! {"$set":&d};
+        let mut removed = doc! {"credentials_forgotten":""};
         if !d.contains_key("fingerprint") {
-            update.insert("$unset", doc! {"fingerprint":""});
+            removed.insert("fingerprint", "");
         }
+        let update = doc! {"$set":&d,"$unset":removed};
         d = app.collection(COLLECTION).find_one_and_update(filter, update)
             .return_document(mongodb::options::ReturnDocument::After)
             .await?
             .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "SSH profile changed. Reload and retry."))?;
     }
     Ok(Json(meta(&d)))
+}
+pub(super) async fn forget_credentials(
+    State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &h).await?;
+    // The endpoint's encrypted envelope contains its password, private key, passphrase and certificate.
+    // Jump endpoints have their own envelopes. Keep the profile revision so existing PTYs continue.
+    let row = app.collection(COLLECTION).find_one_and_update(
+        doc!{"_id":parsed(&id)?,"user_id":owner},
+        doc!{"$unset":{"sealed":"","username":""},"$set":{"credentials_forgotten":true}},
+    ).return_document(mongodb::options::ReturnDocument::After)
+        .projection(doc!{"sealed":0,"hops.sealed":0}).await?.ok_or_else(missing)?;
+    Ok(Json(meta(&row)))
 }
 pub(super) async fn remove(
     State(app): State<Arc<App>>,
