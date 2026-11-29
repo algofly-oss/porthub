@@ -1018,8 +1018,15 @@ export default function Terminals({ owner }) {
                   >
                     <IconGripVertical size={17} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {groupTitle(g)}
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-left">{groupTitle(g)}</span>
+                    {liveStreams[g.focus] && (
+                      <span
+                        data-stream-ready
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                      />
+                    )}
                   </span>
                   <span
                     className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-muted-foreground"
@@ -1029,12 +1036,6 @@ export default function Terminals({ owner }) {
                       <IconColumns2 size={15} />
                     ) : (
                       <IconTerminal2 size={15} />
-                    )}
-                    {liveStreams[g.focus] && (
-                      <span
-                        data-stream-ready
-                        className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                      />
                     )}
                   </span>
                 </button>

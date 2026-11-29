@@ -1098,7 +1098,11 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("tab", { name: "Miro (1)", exact: true })
         .waitFor();
-      await second.locator("[data-stream-ready]").waitFor();
+      const liveDot=second.locator("[data-stream-ready]");
+      await liveDot.waitFor();
+      const titleGap=await liveDot.evaluate(dot=>dot.getBoundingClientRect().left-dot.previousElementSibling.getBoundingClientRect().right);
+      assert(titleGap>=0 && titleGap<=8, "connection dot should sit beside the tab title");
+
       await capture("duplicate-sessions");
       const lost = sessions.pop(); // simulate broker restart while the selected tab is open
       const replacement = page.waitForResponse(
