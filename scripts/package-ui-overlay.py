@@ -28,5 +28,6 @@ with tarfile.open(args.archive, 'w') as archive:
             info = tarfile.TarInfo(name + '.gz')
             info.size = len(compressed)
             info.mode = 0o644
+            info.mtime = int(path.stat().st_mtime)
             archive.addfile(info, io.BytesIO(compressed))
 print(args.archive)
