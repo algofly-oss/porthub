@@ -72,7 +72,7 @@ export default function ThemeSettings({
             className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-md bg-control px-3 text-left text-sm hover:bg-accent"
           >
             <span>
-              Use account default{" "}
+              {" "}{choice === null ? "Use account default" : "Reset to account default"}{" "}
               <span className="text-muted-foreground">· {inherited.name}</span>
             </span>
             {choice === null && <IconCheck size={14} aria-hidden />}

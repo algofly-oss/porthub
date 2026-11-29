@@ -743,9 +743,10 @@ const { launchBrowser } = require("./browser.cjs");
             .click();
         } else {
           await chooser
-            .getByRole("button", { name: /Use account default/ })
+            .getByRole("button", { name: /Reset to account default/ })
             .click();
         }
+        if (value) await capture("host-theme-selected");
         await chooser.getByRole("button", { name: "Save theme" }).click();
         await chooser.waitFor({ state: "hidden" });
         await editor.getByLabel("Close SSH settings").click();
