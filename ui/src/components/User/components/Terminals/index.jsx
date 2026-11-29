@@ -458,9 +458,14 @@ export default function Terminals({ owner, active }) {
   const group = layout.groups.find((g) => g.id === layout.active);
   useEffect(() => {
     if (!active) return;
-    tabstrip.current
-      ?.querySelector('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const selected = tabstrip.current?.querySelector('[aria-selected="true"]');
+    const target = selected?.closest("[data-tab-slot]") || selected;
+    if (!target) return;
+    const reveal = () => target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(target);
+    return () => observer.disconnect();
   }, [active, layout.active, layout.groups.length]);
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const hostThemes = new Map(hosts.map((h) => [h.id, h.terminalTheme]));

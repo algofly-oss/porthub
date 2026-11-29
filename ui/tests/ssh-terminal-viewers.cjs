@@ -146,6 +146,11 @@ const { launchBrowser } = require("./browser.cjs");
       if (width === 402) {
         const label = await tab.locator("span.truncate").evaluate(el => ({ width: el.clientWidth, needed: el.scrollWidth }));
         assert(label.width >= label.needed, "The host name remains readable next to the guest count");
+        await page.waitForFunction(() => {
+          const strip = document.querySelector('[role="tablist"][aria-label="Terminal workspaces"]');
+          const tab = strip.querySelector('[aria-selected="true"]').closest('[data-tab-slot]');
+          return tab.getBoundingClientRect().right <= strip.getBoundingClientRect().right + 1;
+        });
       }
       const badgeBounds = await badge.boundingBox();
       const actionBounds = await actions.boundingBox();
