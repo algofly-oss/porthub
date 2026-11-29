@@ -208,6 +208,7 @@ pub(super) async fn exercise(
         let html = http
             .get(&url)
             .header("accept", "text/html")
+            .header("accept-encoding", "gzip")
             .send()
             .await?
             .error_for_status()?;
@@ -217,7 +218,39 @@ pub(super) async fn exercise(
                 .and_then(|v| v.to_str().ok())
                 == Some("no-referrer")
         );
-        ensure!(html.text().await?.contains("Guest terminal fixture"));
+        ensure!(html.headers().get("content-encoding").is_none());
+        ensure!(html.headers()["cache-control"]
+            .to_str()?
+            .contains("no-store"));
+        let body = html.text().await?;
+        ensure!(body.contains("Guest terminal fixture"));
+        let guide = body
+            .split_once("<noscript>")
+            .and_then(|(_, rest)| rest.split_once("</noscript>"))
+            .map(|(guide, _)| guide)
+            .context("HTML missing static discovery instructions")?;
+        let pre = guide
+            .split_once("<pre>")
+            .and_then(|(_, rest)| rest.split_once("</pre>"))
+            .map(|(pre, _)| pre)
+            .context("protocol JSON missing from HTML")?;
+        let decoded = pre
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let embedded: Value = serde_json::from_str(&decoded)?;
+        ensure!(embedded["protocol"] == "porthub-terminal-v1");
+        ensure!(
+            embedded["join"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("/join"))
+                && embedded["input"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("/input"))
+        );
+        ensure!(embedded["instructions"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty()));
         let manifest = http
             .get(&url)
             .header("accept", "application/json")
@@ -404,15 +437,22 @@ pub(super) async fn exercise(
                 .status()
                 == StatusCode::NOT_FOUND
         );
-        ensure!(http
+        let unavailable = http
             .get(&url)
             .header("accept", "text/html")
+            .header("accept-encoding", "gzip")
             .send()
             .await?
             .error_for_status()?
             .text()
-            .await?
-            .contains("Guest terminal fixture"));
+            .await?;
+        ensure!(
+            unavailable.contains("Guest terminal fixture")
+                && unavailable.contains("share is unavailable")
+        );
+        ensure!(
+            !unavailable.contains("porthub-terminal-v1") && !unavailable.contains(&guest.token)
+        );
         let next = share(http, base, &config, owner, "read").await?;
         ensure!(next != url, "replacement shares need fresh bearer links");
         let control = share(http, base, &config, owner, "control").await?;

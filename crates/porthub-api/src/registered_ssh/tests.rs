@@ -161,6 +161,15 @@ async fn registered_shell_browser_fixture() -> Result<()> {
     std::fs::create_dir(&static_ui)?;
     std::fs::write(static_ui.join("index.html"), "<title>Fixture dashboard</title>")?;
     std::fs::write(static_ui.join("shared-terminal.html"), "<title>Guest terminal fixture</title>")?;
+    // Exported sites include precompressed assets. The gateway must embed the
+    // per-link protocol in readable HTML even for clients advertising gzip.
+    let template=std::fs::read(static_ui.join("shared-terminal.html"))?;
+    let mut compressed=flate2::write::GzEncoder::new(
+        std::fs::File::create(static_ui.join("shared-terminal.html.gz"))?,
+        flate2::Compression::fast(),
+    );
+    std::io::Write::write_all(&mut compressed,&template)?;
+    compressed.finish()?;
     let app = Arc::new(App::new(
         crate::config::Config {
             ui_root: static_ui.to_string_lossy().into_owned(),
