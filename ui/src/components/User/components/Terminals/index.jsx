@@ -1018,7 +1018,6 @@ export default function Terminals({ owner, active }) {
                   role="tab"
                   aria-selected={g === group}
                   draggable
-                  onDoubleClick={() => startRename(g)}
                   aria-keyshortcuts="F2 Shift+F10"
                   aria-haspopup="menu"
                   onContextMenu={(e) => {
@@ -1111,7 +1110,7 @@ export default function Terminals({ owner, active }) {
                         [layout.groups.indexOf(neighbor) + 1]?.focus();
                     }
                   }}
-                  title={`${groupTitle(g)} · Double-click or press F2 to rename. Alt + Left or Right moves this tab.`}
+                  title={`${groupTitle(g)} · Press F2 to rename. Alt + Left or Right moves this tab.`}
                   onDragStart={(e) => {
                     cancelHold();
                     dismissMenu();
