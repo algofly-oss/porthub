@@ -227,12 +227,17 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
     let temp = dir.to_owned();
     let (disconnect, _) = tokio::sync::broadcast::channel::<()>(1);
     let agent_disconnect = disconnect.clone();
+    let expected_child_offer = Arc::new(std::sync::Mutex::new(None::<String>));
+    let child_offer = expected_child_offer.clone();
     let _agent = AbortOnDropHandle::new(tokio::spawn(async move {
         loop {
             let mut h = HeaderMap::new();
             work.ssh_transport.deliver(&machine, &mut h);
             if let Some(v) = h.get(crate::registered_ssh_transport::HEADER) {
-                let (ticket, _) = v.to_str().unwrap().split_once('/').unwrap();
+                let (ticket, target) = v.to_str().unwrap().split_once('/').unwrap();
+                if target != "22" {
+                    assert_eq!(Some(target), child_offer.lock().unwrap().as_deref());
+                }
                 let mut req = format!("ws://{addr}/api/machines/client/ssh/{ticket}")
                     .into_client_request()
                     .unwrap();
@@ -312,7 +317,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
         .insert_one(doc! {"_id":&foreign_token,"user_id":foreign.to_hex()})
         .await?;
     let foreign_cookie = format!("{cookie_name}={foreign_token}");
-    virtual_catalog_fixture(&app, owner, id, &http, &settings, &cookie, &foreign_cookie).await?;
+    virtual_catalog_fixture(&app, owner, id, &http, &settings, &cookie, &foreign_cookie, &password, &expected_child_offer).await?;
     forget_credentials_fixture(&app, owner, &http, &settings, &cookie, &foreign_cookie).await?;
     let mut saved: Option<String> = None;
     for method in ["password", "key", "certificate"] {
@@ -668,8 +673,15 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
 mod route_tests;
 
 async fn virtual_catalog_fixture(
-    app: &Arc<App>, owner: ObjectId, provider: ObjectId, http: &reqwest::Client,
-    settings: &str, cookie: &str, foreign_cookie: &str,
+    app: &Arc<App>,
+    owner: ObjectId,
+    provider: ObjectId,
+    http: &reqwest::Client,
+    settings: &str,
+    cookie: &str,
+    foreign_cookie: &str,
+    password: &str,
+    expected_offer: &std::sync::Mutex<Option<String>>,
 ) -> Result<()> {
     let child = ObjectId::new();
     let child_key = format!("{owner}:{child}");
@@ -688,54 +700,209 @@ async fn virtual_catalog_fixture(
         doc!{"_id":&child_key,"owner_id":owner,"workspace_id":owner,"machine_id":child,"enabled":true,"kind":"virtual_host","virtual_parent":provider,"virtual_published":true,"target_ip":lan,"hostname":name,"ip":ip,"parent_generation":mongodb::bson::Bson::Null,"enrollment_generation":"child-gen"},
     ]).await?;
     let fetch = |auth: &str| http.get(settings).header("cookie", auth).send();
-    let listed = fetch(cookie).await?.error_for_status()?.json::<Value>().await?;
-    let children: Vec<_> = listed["machines"].as_array().unwrap().iter().filter(|row|row["name"]==name).collect();
-    ensure!(children.len() == 1 && children[0]["id"] == child.to_hex() && children[0]["kind"] == "virtual_host");
+    let listed = fetch(cookie)
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let children: Vec<_> = listed["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["name"] == name)
+        .collect();
+    ensure!(
+        children.len() == 1
+            && children[0]["id"] == child.to_hex()
+            && children[0]["kind"] == "virtual_host"
+    );
     let dns = format!("{name}.phub");
-    ensure!(children[0]["privateAddresses"] == json!([dns,ip]));
-    let foreign = fetch(foreign_cookie).await?.error_for_status()?.json::<Value>().await?;
-    ensure!(!foreign["machines"].as_array().unwrap().iter().any(|row|row["id"] == child.to_hex()));
+    ensure!(children[0]["privateAddresses"] == json!([dns, ip]));
+    let foreign = fetch(foreign_cookie)
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    ensure!(!foreign["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == child.to_hex()));
     let mut profile = json!({"name":name,"host":lan,"machineId":child.to_hex(),"username":"u","port":22,"method":"password","password":"fixture"});
-    let post = |auth: &str, data: &Value| http.post(settings).header("cookie",auth).json(data).send();
-    ensure!(post(cookie,&profile).await?.status() == StatusCode::BAD_REQUEST);
+    let post =
+        |auth: &str, data: &Value| http.post(settings).header("cookie", auth).json(data).send();
+    ensure!(post(cookie, &profile).await?.status() == StatusCode::BAD_REQUEST);
     profile["host"] = json!(dns);
-    ensure!(post(foreign_cookie,&profile).await?.status() == StatusCode::NOT_FOUND);
-    let saved = post(cookie,&profile).await?.error_for_status()?.json::<Value>().await?;
+    ensure!(post(foreign_cookie, &profile).await?.status() == StatusCode::NOT_FOUND);
+    let saved = post(cookie, &profile)
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
     ensure!(saved["machineId"] == child.to_hex());
-    ensure!(virtuals::binding(app,owner,child).await.is_err());
-    peers.update_one(doc!{"_id":&provider_key}, doc!{"$set":{"last_seen_at":mongodb::bson::DateTime::now()}}).await?;
-    peers.update_one(doc!{"_id":&child_key},doc!{"$set":{"parent_hash":"provider-key","credential_hash":"child-key"}}).await?;
-    let b = virtuals::binding(app,owner,child).await.map_err(api_error)?;
-    ensure!(b.child == child && b.provider == provider && b.generation == "child-gen" && b.target.to_string()==lan);
-    machines.update_one(doc!{"_id":provider},doc!{"$set":{"ssh_terminal_state":"disabled"}}).await?;
-    ensure!(virtuals::binding(app,owner,child).await.is_err());
-    machines.update_one(doc!{"_id":provider},doc!{"$set":{"ssh_terminal_state":"ready"}}).await?;
-    peers.update_one(doc!{"_id":&child_key},doc!{"$set":{"virtual_deleting":true}}).await?;
-    ensure!(virtuals::binding(app,owner,child).await.is_err());
-    let hidden = fetch(cookie).await?.error_for_status()?.json::<Value>().await?;
-    ensure!(!hidden["machines"].as_array().unwrap().iter().any(|row|row["id"] == child.to_hex()));
-    http.delete(format!("{settings}/{}",saved["id"].as_str().unwrap())).header("cookie",cookie).send().await?.error_for_status()?;
+    ensure!(virtuals::binding(app, owner, child).await.is_err());
+    peers
+        .update_one(
+            doc! {"_id":&provider_key},
+            doc! {"$set":{"last_seen_at":mongodb::bson::DateTime::now()}},
+        )
+        .await?;
+    peers
+        .update_one(
+            doc! {"_id":&child_key},
+            doc! {"$set":{"parent_hash":"provider-key","credential_hash":"child-key"}},
+        )
+        .await?;
+    let b = virtuals::binding(app, owner, child)
+        .await
+        .map_err(api_error)?;
+    ensure!(
+        b.child == child
+            && b.provider == provider
+            && b.generation == "child-gen"
+            && b.target.to_string() == lan
+    );
+    profile["username"] = json!("fixture");
+    profile["password"] = json!(password);
+    profile["port"] = json!(2207);
+    let test = |request: Value| {
+        http.post(format!("{settings}/test"))
+            .header("cookie", cookie)
+            .json(&request)
+            .send()
+    };
+    ensure!(test(json!({"profile":profile})).await?.status() == StatusCode::CONFLICT);
+    machines
+        .update_one(
+            doc! {"_id":provider},
+            doc! {"$set":{"ssh_virtual_host_capable":true}},
+        )
+        .await?;
+    let revision = crate::registered_ssh_transport::assignment_revision(&b.generation, b.target);
+    *expected_offer.lock().unwrap() = Some(format!("2207/{revision}/{owner}:{child}"));
+    let first = test(json!({"profile":profile})).await?;
+    ensure!(first.status() == StatusCode::CONFLICT);
+    let challenge = first.json::<Value>().await?["detail"].clone();
+    ensure!(
+        challenge["code"] == "host_key_confirmation_required"
+            && challenge["machineId"] == child.to_hex()
+    );
+    let confirm = json!({"position":0,"host":dns,"port":2207,"machineId":child.to_hex(),"fingerprint":challenge["fingerprint"]});
+    ensure!(
+        test(json!({"profile":profile,"confirmations":[confirm]}))
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await?["ok"]
+            == true
+    );
+    machines
+        .update_one(
+            doc! {"_id":provider},
+            doc! {"$set":{"ssh_terminal_state":"disabled"}},
+        )
+        .await?;
+    ensure!(virtuals::binding(app, owner, child).await.is_err());
+    machines
+        .update_one(
+            doc! {"_id":provider},
+            doc! {"$set":{"ssh_terminal_state":"ready"}},
+        )
+        .await?;
+    peers
+        .update_one(
+            doc! {"_id":&child_key},
+            doc! {"$set":{"virtual_deleting":true}},
+        )
+        .await?;
+    ensure!(virtuals::binding(app, owner, child).await.is_err());
+    let hidden = fetch(cookie)
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    ensure!(!hidden["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == child.to_hex()));
+    http.delete(format!("{settings}/{}", saved["id"].as_str().unwrap()))
+        .header("cookie", cookie)
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(())
 }
 
-async fn forget_credentials_fixture(app:&Arc<App>, owner:ObjectId, http:&reqwest::Client, settings:&str, cookie:&str, foreign_cookie:&str) -> Result<()> {
+async fn forget_credentials_fixture(
+    app: &Arc<App>,
+    owner: ObjectId,
+    http: &reqwest::Client,
+    settings: &str,
+    cookie: &str,
+    foreign_cookie: &str,
+) -> Result<()> {
     let profile = json!({"name":"forget fixture","host":"example.invalid","port":22,"username":"u","method":"password","password":"test","terminalTheme":"amber","jumpHosts":[{"host":"jump.invalid","port":22,"username":"j","method":"password","password":"hop-secret"}]});
-    let saved = http.post(settings).header("cookie",cookie).json(&profile).send().await?.error_for_status()?.json::<Value>().await?;
+    let saved = http
+        .post(settings)
+        .header("cookie", cookie)
+        .json(&profile)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
     ensure!(saved["hasCredentials"] == true);
     let id = ObjectId::parse_str(saved["id"].as_str().unwrap())?;
-    let address = format!("{settings}/{}",id.to_hex());
-    let forget = |auth:&str| http.delete(format!("{address}/credentials")).header("cookie",auth).send();
-    ensure!(forget(foreign_cookie).await?.status()==StatusCode::NOT_FOUND);
-    let original = vault::row(app,owner,id).await.map_err(api_error)?.unwrap();
-    let forgotten = forget(cookie).await?.error_for_status()?.json::<Value>().await?;
-    ensure!(forgotten["username"]=="" && forgotten["hasCredentials"]==false && forgotten["terminalTheme"]=="amber" && forgotten["host"]=="example.invalid");
-    let after = vault::row(app,owner,id).await.map_err(api_error)?.unwrap();
+    let address = format!("{settings}/{}", id.to_hex());
+    let forget = |auth: &str| {
+        http.delete(format!("{address}/credentials"))
+            .header("cookie", auth)
+            .send()
+    };
+    ensure!(forget(foreign_cookie).await?.status() == StatusCode::NOT_FOUND);
+    let original = vault::row(app, owner, id)
+        .await
+        .map_err(api_error)?
+        .unwrap();
+    let forgotten = forget(cookie)
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    ensure!(
+        forgotten["username"] == ""
+            && forgotten["hasCredentials"] == false
+            && forgotten["terminalTheme"] == "amber"
+            && forgotten["host"] == "example.invalid"
+    );
+    let after = vault::row(app, owner, id)
+        .await
+        .map_err(api_error)?
+        .unwrap();
     ensure!(!after.contains_key("sealed") && !after.contains_key("username"));
-    ensure!(after.get("hops")==original.get("hops") && after.get("revision")==original.get("revision"));
-    ensure!(matches!(vault::resolve(app,owner,id,after).await,Err(e) if e.status==StatusCode::BAD_REQUEST));
+    ensure!(
+        after.get("hops") == original.get("hops")
+            && after.get("revision") == original.get("revision")
+    );
+    ensure!(
+        matches!(vault::resolve(app,owner,id,after).await,Err(e) if e.status==StatusCode::BAD_REQUEST)
+    );
     ensure!(forget(cookie).await?.status().is_success());
-    let restored=http.put(&address).header("cookie",cookie).json(&profile).send().await?.error_for_status()?.json::<Value>().await?;
-    ensure!(restored["hasCredentials"]==true && restored["username"]=="u");
-    http.delete(&address).header("cookie",cookie).send().await?.error_for_status()?;
+    let restored = http
+        .put(&address)
+        .header("cookie", cookie)
+        .json(&profile)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    ensure!(restored["hasCredentials"] == true && restored["username"] == "u");
+    http.delete(&address)
+        .header("cookie", cookie)
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(())
 }
