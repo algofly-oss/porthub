@@ -814,7 +814,7 @@ export default function Terminals({ owner, active }) {
   );
   const tabSurface = (active) =>
     active
-      ? "border-border bg-control font-medium text-foreground shadow-sm"
+      ? "border-zinc-400 bg-zinc-200 font-semibold text-zinc-950 shadow-[inset_0_-3px_0_0_currentColor] dark:border-zinc-500 dark:bg-zinc-600 dark:text-zinc-50"
       : "border-transparent bg-surface text-muted-foreground hover:bg-accent hover:text-foreground";
   if (!ready && !error) return <Loading />;
   return (
