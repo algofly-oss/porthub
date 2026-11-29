@@ -27,6 +27,8 @@ import Loading from "./Loading";
 import { retryDelay, shouldRetryConnection } from "./retry.mjs";
 import HostCatalog from "./HostCatalog";
 import {
+  recoverSessions,
+  savedWorkspace,
   restoreLayout,
   moveGroup,
   detach,
@@ -326,14 +328,29 @@ export default function Terminals({ owner, active }) {
     mounted = useRef(true);
   const [pendingLabel, setPendingLabel] = useState("");
   const [missing, setMissing] = useState([]);
-  const onMissing = useCallback(
-    (id) => setMissing((old) => (old.includes(id) ? old : [...old, id])),
-    [],
-  );
+  const recoveryTimers = useRef(new Map());
+  const onRevoked = useCallback((id) => {
+    setSessions((all) =>
+      all.map((s) => (s.id === id ? { ...s, revoked: true } : s)),
+    );
+  }, []);
+  const onMissing = useCallback((id) => {
+    setSessions((all) =>
+      all.map((s) =>
+        s.id === id
+          ? { ...s, recovering: true, recoveryError: "", retryScheduled: false }
+          : s,
+      ),
+    );
+    setMissing((old) => (old.includes(id) ? old : [...old, id]));
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      for (const { timer } of recoveryTimers.current.values())
+        clearTimeout(timer);
+      recoveryTimers.current.clear();
       activeConnection.current?.abort();
     };
   }, []);
@@ -376,8 +393,10 @@ export default function Terminals({ owner, active }) {
         try {
           if (key) saved = JSON.parse(localStorage.getItem(key));
         } catch {}
-        setSessions(data.sessions);
-        setLayout(restoreLayout(saved, data.sessions));
+        const all = recoverSessions(saved, data.sessions, catalog.hosts);
+        setSessions(all);
+        setLayout(restoreLayout(saved, all));
+        setMissing(all.filter((s) => s.recovering).map((s) => s.id));
         setReady(true);
       })
       .catch((err) => {
@@ -389,9 +408,13 @@ export default function Terminals({ owner, active }) {
   }, [key, retry]);
   useEffect(() => {
     try {
-      if (ready && key) localStorage.setItem(key, JSON.stringify(layout));
+      if (ready && key)
+        localStorage.setItem(
+          key,
+          JSON.stringify(savedWorkspace(layout, sessions)),
+        );
     } catch {}
-  }, [ready, key, layout]);
+  }, [ready, key, layout, sessions]);
   const group = layout.groups.find((g) => g.id === layout.active);
   useEffect(() => {
     if (!active) return;
@@ -465,6 +488,35 @@ export default function Terminals({ owner, active }) {
       groups: old.groups.map((g) => (g.id === old.active ? fn(g) : g)),
     }));
   }
+  function clearRecoveryTimer(id) {
+    clearTimeout(recoveryTimers.current.get(id)?.timer);
+    recoveryTimers.current.delete(id);
+  }
+  function pauseRecovery(id, message) {
+    clearRecoveryTimer(id);
+    setSessions((all) =>
+      all.map((s) =>
+        s.id === id
+          ? { ...s, recoveryError: message, retryScheduled: false }
+          : s,
+      ),
+    );
+  }
+  function scheduleRecovery(id, name) {
+    const attempt = recoveryTimers.current.get(id)?.attempt || 0;
+    clearRecoveryTimer(id);
+    const delay = retryDelay(attempt);
+    const message = `Could not reach ${name}. Retrying in ${Math.ceil(delay / 1000)}s…`;
+    setSessions((all) =>
+      all.map((s) =>
+        s.id === id
+          ? { ...s, recoveryError: message, retryScheduled: true }
+          : s,
+      ),
+    );
+    const timer = setTimeout(() => onMissing(id), delay);
+    recoveryTimers.current.set(id, { timer, attempt: attempt + 1 });
+  }
   async function connect(
     target,
     requestId = newRequestId(),
@@ -473,8 +525,9 @@ export default function Terminals({ owner, active }) {
   ) {
     if (activeConnection.current || !ready) return;
     if (target.hasCredentials === false) {
-      if (missingId) sessionEnded(missingId);
-      chooseHost(target);
+      if (missingId)
+        pauseRecovery(missingId, "Set up SSH credentials to reconnect.");
+      else chooseHost(target);
       return;
     }
     const controller = new AbortController();
@@ -510,6 +563,7 @@ export default function Terminals({ owner, active }) {
             return;
           }
           if (!missingId) touchHost(target);
+          else clearRecoveryTimer(missingId);
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
             data,
@@ -568,12 +622,22 @@ export default function Terminals({ owner, active }) {
             typeof detail === "string" &&
             /save ssh credentials/i.test(detail)
           ) {
-            if (missingId) sessionEnded(missingId);
-            setSettings(target);
+            if (missingId)
+              pauseRecovery(missingId, "Set up SSH credentials to reconnect.");
+            else setSettings(target);
+            return;
+          }
+          if (missingId) {
+            if (shouldRetryConnection(err))
+              scheduleRecovery(missingId, target.name);
+            else
+              pauseRecovery(
+                missingId,
+                errorText(err, "Could not reconnect to the SSH host."),
+              );
             return;
           }
           if (!shouldRetryConnection(err)) {
-            if (missingId) sessionEnded(missingId);
             setError(errorText(err, "Could not open the terminal."));
             return;
           }
@@ -617,7 +681,15 @@ export default function Terminals({ owner, active }) {
       session = byId.get(id);
     setMissing((old) => old.filter((other) => other !== id));
     const profile = hosts.find((h) => h.id === session?.hostId);
-    if (profile) connect(profile, newRequestId(), null, id);
+    if (profile)
+      connect(
+        profile,
+        /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
+          ? id
+          : newRequestId(),
+        null,
+        id,
+      );
     else if (session) {
       sessionEnded(id);
       setError(
@@ -632,10 +704,12 @@ export default function Terminals({ owner, active }) {
     activeConnection.current = null;
     setConnectingHost(null);
     setPendingLabel("");
-    if (active.missingId) sessionEnded(active.missingId);
+    if (active.missingId)
+      pauseRecovery(active.missingId, "Reconnection paused.");
   }
   function cancelTrust() {
-    if (challenge?.missingId) sessionEnded(challenge.missingId);
+    if (challenge?.missingId)
+      pauseRecovery(challenge.missingId, "Host key confirmation cancelled.");
     setChallenge(null);
   }
   async function closeSession() {
@@ -657,6 +731,8 @@ export default function Terminals({ owner, active }) {
     sessionEnded(id);
   }
   function sessionEnded(id) {
+    clearRecoveryTimer(id);
+    setMissing((old) => old.filter((value) => value !== id));
     setEnding((current) => (current === id ? null : current));
     setSessions((old) => old.filter((s) => s.id !== id));
     setLayout((old) => removeSession(old, id));
@@ -873,7 +949,15 @@ export default function Terminals({ owner, active }) {
               }}
               className={`inline-flex h-11 w-40 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 ${tabSurface(!group)}`}
             >
-              <IconServer size={16} className={!group ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground"} /> <span>All Hosts</span>
+              <IconServer
+                size={16}
+                className={
+                  !group
+                    ? "text-blue-600 dark:text-blue-400"
+                    : "text-muted-foreground"
+                }
+              />{" "}
+              <span>All Hosts</span>
             </button>
             {layout.groups.map((g) => (
               <div
@@ -1031,7 +1115,7 @@ export default function Terminals({ owner, active }) {
                     </span>
                   </span>
                   <span
-                    className={`ml-2 inline-flex shrink-0 items-center gap-1.5 ${g === group ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground"}`}
+                    className={`ml-2 inline-flex shrink-0 items-center gap-1.5 ${g === group ? "text-blue-600 dark:text-blue-400" : "invisible"}`}
                     aria-hidden
                   >
                     {g.ids.length > 1 ? (
@@ -1301,20 +1385,75 @@ export default function Terminals({ owner, active }) {
                           </IconButton>
                         </div>
                       )}
-                      <SessionPane
-                        id={id}
-                        colors={
-                          terminalTheme(
-                            hostThemes.get(byId.get(id)?.hostId) ??
-                              preferences?.terminal_theme,
-                          ).colors
-                        }
-                        visible={active && shown}
-                        autoFocus={shown && id === ownerGroup.focus}
-                        onEnd={sessionEnded}
-                        onMissing={onMissing}
-                        onStreamState={streamState}
-                      />
+                      {byId.get(id)?.recovering ? (
+                        <div className="flex flex-1 flex-wrap items-center justify-center gap-2 self-center p-4 text-sm text-muted-foreground">
+                          <span role="status">
+                            {byId.get(id).recoveryError ||
+                              "Reopening SSH session…"}
+                          </span>
+                          {byId.get(id).retryScheduled ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                pauseRecovery(id, "Reconnection paused.")
+                              }
+                            >
+                              Cancel
+                            </Button>
+                          ) : byId.get(id).recoveryError ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={Boolean(connectingHost)}
+                                onClick={() => onMissing(id)}
+                              >
+                                Reconnect
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setSettings(
+                                    hosts.find(
+                                      (h) => h.id === byId.get(id).hostId,
+                                    ),
+                                  )
+                                }
+                              >
+                                Edit host
+                              </Button>
+                            </>
+                          ) : (
+                            activeConnection.current?.missingId === id && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={cancelConnection}
+                              >
+                                Cancel
+                              </Button>
+                            )
+                          )}
+                        </div>
+                      ) : (
+                        <SessionPane
+                          id={id}
+                          colors={
+                            terminalTheme(
+                              hostThemes.get(byId.get(id)?.hostId) ??
+                                preferences?.terminal_theme,
+                            ).colors
+                          }
+                          visible={active && shown}
+                          autoFocus={shown && id === ownerGroup.focus}
+                          onEnd={sessionEnded}
+                          onMissing={onMissing}
+                          onRevoked={onRevoked}
+                          onStreamState={streamState}
+                        />
+                      )}
                       {drop?.paneId === id && (
                         <div
                           aria-hidden

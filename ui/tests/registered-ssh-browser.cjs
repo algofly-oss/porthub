@@ -63,7 +63,8 @@ const { launchBrowser } = require("./browser.cjs");
       ];
       let failFirstClose,
         deleteRequests = 0;
-      let slowSessions;
+      let slowSessions,
+        failInventoryOnce = false;
       let failFirstConnection;
       const requests = [];
       let trusted = false,
@@ -122,6 +123,13 @@ const { launchBrowser } = require("./browser.cjs");
           };
         } else if (path === "/api/ssh-sessions") {
           if (method === "GET") {
+            if (failInventoryOnce) {
+              failInventoryOnce = false;
+              return route.fulfill({
+                status: 502,
+                json: { detail: "Session inventory unavailable" },
+              });
+            }
             if (slowSessions) await slowSessions;
             body = { sessions };
           } else {
@@ -1127,6 +1135,54 @@ const { launchBrowser } = require("./browser.cjs");
         beforeSwitch + 2,
         "Reload should attach one stream per session",
       );
+      const readSnapshot = () =>
+        page.evaluate(() => {
+          const key = Object.keys(localStorage).find((k) =>
+            k.startsWith("porthub:ssh-layout:"),
+          );
+          return JSON.parse(localStorage.getItem(key));
+        });
+      const beforeRestart = await readSnapshot();
+      assert.equal(beforeRestart.sessionRefs.length, 2);
+      beforeRestart.sessionRefs.forEach((ref) =>
+        assert.deepEqual(Object.keys(ref).sort(), ["hostId", "id"]),
+      );
+      const oldIds = sessions.splice(0).map((s) => s.id);
+      failInventoryOnce = true;
+      await page.reload();
+      const retryInventory = surface
+        .getByRole("alert")
+        .getByRole("button", { name: "Retry" });
+      await retryInventory.waitFor();
+      assert.deepEqual(await readSnapshot(), beforeRestart);
+      failFirstConnection = Promise.resolve(); // one transient recovery failure must not block the other host
+      await retryInventory.click();
+      await surface
+        .getByRole("tab", { name: "Production logs", exact: true })
+        .waitFor();
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-ssh-pane][data-stream-state="ready"]',
+          ).length === 2,
+      );
+      const restored = await readSnapshot();
+      assert.equal(restored.groups.length, 1);
+      assert.equal(restored.groups[0].title, beforeRestart.groups[0].title);
+      assert.equal(restored.groups[0].axis, beforeRestart.groups[0].axis);
+      assert.equal(restored.groups[0].split, beforeRestart.groups[0].split);
+      assert(restored.groups[0].ids.every((id) => !oldIds.includes(id)));
+      const hostFor = (snap, id) =>
+        snap.sessionRefs.find((ref) => ref.id === id)?.hostId;
+      assert.deepEqual(
+        restored.groups[0].ids.map((id) => hostFor(restored, id)),
+        beforeRestart.groups[0].ids.map((id) => hostFor(beforeRestart, id)),
+      );
+      assert.equal(
+        hostFor(restored, restored.groups[0].focus),
+        hostFor(beforeRestart, beforeRestart.groups[0].focus),
+      );
+      assert.equal(restored.active, restored.groups[0].id);
       const beforeDetach = openedStreams;
       const header = surface.locator("[data-ssh-header]");
       const headerBox = await header.boundingBox();
@@ -1230,7 +1286,7 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Luna", exact: true })
         .waitFor();
       assert.equal(await catalog.getAttribute("aria-selected"), "true");
-      assert.equal(seq, 2);
+      assert.equal(seq, 4);
       assert.equal(sessions.length, 1);
       await surface.getByLabel("Edit Luna").click();
       assert.equal(
@@ -1451,6 +1507,34 @@ const { launchBrowser } = require("./browser.cjs");
         await surface.getByRole("button", { name: "New terminal" }).isVisible(),
       );
       await capture("ten-tabs");
+      const failedPane = sessions.pop();
+      const profile = hosts.find((h) => h.id === failedPane.hostId);
+      profile.hasCredentials = false;
+      const postsBeforeForgotten = requests.length;
+      await page.reload();
+      const stalePane = surface.locator(`[data-ssh-pane="${failedPane.id}"]`);
+      await stalePane
+        .getByText("Set up SSH credentials to reconnect.")
+        .waitFor();
+      assert.equal(requests.length, postsBeforeForgotten);
+      await stalePane.getByRole("button", { name: "Edit host" }).click();
+      await dialog.getByLabel("Username", { exact: true }).fill("operator");
+      await dialog.getByLabel("Private key", { exact: true }).fill("test-only");
+      await dialog.getByRole("button", { name: "Save host" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      let finishRecovery;
+      failFirstConnection = new Promise((resolve) => {
+        finishRecovery = resolve;
+      });
+      await stalePane.getByRole("button", { name: "Reconnect" }).click();
+      await stalePane
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+      await stalePane.getByText("Reconnection paused.").waitFor();
+      finishRecovery();
+      await stalePane.getByRole("button", { name: "Reconnect" }).click();
+      await stalePane.waitFor({ state: "detached" });
+      assert.equal(sessions.length, 10);
       assert.deepEqual(errors, []);
       await context.close();
       console.log(

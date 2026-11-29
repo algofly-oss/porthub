@@ -1,3 +1,46 @@
+export function savedWorkspace(layout, sessions) {
+  const ids = new Set(layout.groups.flatMap((group) => group.ids));
+  return {
+    ...layout,
+    sessionRefs: sessions
+      .filter(
+        (session) => ids.has(session.id) && session.hostId && !session.revoked,
+      )
+      .map(({ id, hostId }) => ({ id, hostId })),
+  };
+}
+
+export function recoverSessions(saved, live, hosts) {
+  const known = new Set(live.map((session) => session.id));
+  const allowed = new Map(hosts.map((host) => [host.id, host]));
+  const members = new Set(
+    (Array.isArray(saved?.groups) ? saved.groups : []).flatMap((group) =>
+      Array.isArray(group?.ids) ? group.ids : [],
+    ),
+  );
+  const lost = [];
+  for (const ref of Array.isArray(saved?.sessionRefs)
+    ? saved.sessionRefs
+    : []) {
+    const host = allowed.get(ref?.hostId);
+    if (
+      !host ||
+      typeof ref.id !== "string" ||
+      !members.has(ref.id) ||
+      known.has(ref.id)
+    )
+      continue;
+    known.add(ref.id);
+    lost.push({
+      id: ref.id,
+      hostId: host.id,
+      name: host.name,
+      recovering: true,
+    });
+  }
+  return [...live, ...lost];
+}
+
 export function restoreLayout(saved, sessions) {
   const remaining = new Set(sessions.map((s) => s.id));
   const groups = [];
@@ -138,6 +181,9 @@ export function dropPane(layout, id, target) {
 
 export function replaceSession(layout, oldId, newId) {
   if (oldId === newId) return layout;
+  if (layout.groups.some((group) => group.ids.includes(newId))) {
+    layout = removeSession(layout, newId);
+  }
   const replaceKey = (values) => {
     if (!values || !(oldId in values)) return values;
     const copy = { ...values, [newId]: values[oldId] };

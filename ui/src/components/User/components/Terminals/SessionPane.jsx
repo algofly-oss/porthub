@@ -17,7 +17,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing }) {
+export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -214,6 +214,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           return;
         }
         if (event.code === 1008) {
+          onRevoked(id);
           setPhase("ended");
           setMessage(event.reason || "Session closed.");
           return;
@@ -232,6 +233,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             return;
           }
           if (response.status === 401 || response.status === 403) {
+            onRevoked(id);
             setPhase("ended");
             setMessage("Session closed.");
             return;
@@ -261,7 +263,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       disposeClipboard?.();
       term?.dispose();
     };
-  }, [id, attempt, onStreamState, paused]);
+  }, [id, attempt, onStreamState, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {copySelection && (
