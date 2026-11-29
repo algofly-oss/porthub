@@ -87,7 +87,7 @@ function IconButton({ label, children, ...props }) {
 }
 export default function Terminals({ owner }) {
   const preferences = useSelector(authSelector)?.preferences;
-  const colors = terminalTheme(preferences?.terminal_theme).colors;
+
   const [themeSettings, setThemeSettings] = useState(false);
   const key = owner && "porthub:ssh-layout:" + owner;
   const [machineGroups, setMachineGroups] = useState([]);
@@ -399,6 +399,7 @@ export default function Terminals({ owner }) {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [layout.active, layout.groups.length]);
   const byId = new Map(sessions.map((s) => [s.id, s]));
+  const hostThemes = new Map(hosts.map((h) => [h.id, h.terminalTheme]));
   const hostNames = new Map(hosts.map((h) => [h.id, h.name]));
   const byName = new Map();
   const labels = new Map();
@@ -1019,7 +1020,9 @@ export default function Terminals({ owner }) {
                     <IconGripVertical size={17} />
                   </span>
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="min-w-0 truncate text-left">{groupTitle(g)}</span>
+                    <span className="min-w-0 truncate text-left">
+                      {groupTitle(g)}
+                    </span>
                     {liveStreams[g.focus] && (
                       <span
                         data-stream-ready
@@ -1299,7 +1302,12 @@ export default function Terminals({ owner }) {
                       )}
                       <SessionPane
                         id={id}
-                        colors={colors}
+                        colors={
+                          terminalTheme(
+                            hostThemes.get(byId.get(id)?.hostId) ??
+                              preferences?.terminal_theme,
+                          ).colors
+                        }
                         visible={shown}
                         autoFocus={shown && id === ownerGroup.focus}
                         onEnd={sessionEnded}
@@ -1468,6 +1476,12 @@ export default function Terminals({ owner }) {
           onClose={() => setSettings(null)}
         >
           <SshHostEditor
+            preferences={preferences}
+            onThemeChange={(hostId, terminalTheme) =>
+              setHosts((all) =>
+                all.map((h) => (h.id === hostId ? { ...h, terminalTheme } : h)),
+              )
+            }
             profile={settings}
             hosts={hosts}
             machines={machines}

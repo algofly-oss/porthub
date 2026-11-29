@@ -104,8 +104,13 @@ const { launchBrowser } = require("./browser.cjs");
             body = { ok: true };
           }
         } else if (path === "/api/auth/preferences" && method === "PATCH") {
-          assert.equal(req.postDataJSON().terminal_theme, "ubuntu");
-          body = { nav_collapsed: false, terminal_theme: "ubuntu" };
+          assert(
+            ["ubuntu", "light"].includes(req.postDataJSON().terminal_theme),
+          );
+          body = {
+            nav_collapsed: false,
+            terminal_theme: req.postDataJSON().terminal_theme,
+          };
         } else if (path === "/api/ssh-sessions") {
           if (method === "GET") {
             if (slowSessions) await slowSessions;
@@ -250,6 +255,12 @@ const { launchBrowser } = require("./browser.cjs");
             });
             status = 204;
           }
+        } else if (path.endsWith("/theme") && method === "PATCH") {
+          const input = req.postDataJSON();
+          assert.deepEqual(Object.keys(input), ["terminalTheme"]);
+          hosts.find((h) => h.id === path.split("/").at(-2)).terminalTheme =
+            input.terminalTheme;
+          body = { terminalTheme: input.terminalTheme };
         } else if (path.endsWith("/group") && method === "PATCH") {
           hosts.find((h) => h.id === path.split("/").at(-2)).groupId =
             req.postDataJSON().groupId;
@@ -590,13 +601,17 @@ const { launchBrowser } = require("./browser.cjs");
         .getByRole("button", { name: "Connect to Luna", exact: true })
         .waitFor();
       await search.fill("");
-      const offline = surface.getByRole("img",{name:"Offline · Last seen 2h ago"});
+      const offline = surface.getByRole("img", {
+        name: "Offline · Last seen 2h ago",
+      });
       await offline.waitFor();
-      assert.equal(await offline.evaluate(el=>el.textContent),"");
+      assert.equal(await offline.evaluate((el) => el.textContent), "");
       await offline.hover();
-      await page.getByRole("tooltip",{name:"Offline · Last seen 2h ago"}).waitFor();
+      await page
+        .getByRole("tooltip", { name: "Offline · Last seen 2h ago" })
+        .waitFor();
       await capture("offline-tooltip");
-      await page.mouse.move(0,0);
+      await page.mouse.move(0, 0);
       assert.equal(saved.host, "luna.phub");
       assert.equal(saved.jumpHostId, "miro");
       assert.equal(saved.machineId, "machine1");
@@ -703,6 +718,67 @@ const { launchBrowser } = require("./browser.cjs");
       const tab1 = surface.getByRole("tab", { name: "Luna", exact: true }),
         tab2 = surface.getByRole("tab", { name: "Miro", exact: true });
       await tab2.waitFor();
+      await tab2.locator("[data-stream-ready]").waitFor();
+      const streamsBeforeTheme = openedStreams;
+      async function setHostPalette(value) {
+        await show();
+        await surface.getByLabel("Edit Miro").click();
+        const editor = page.getByRole("dialog", {
+          name: "Edit SSH host",
+          exact: true,
+        });
+        await editor
+          .getByRole("button", { name: "Choose host terminal theme" })
+          .click();
+        const chooser = page.getByRole("dialog", {
+          name: "Host terminal theme",
+          exact: true,
+        });
+        if (value) {
+          await chooser
+            .getByRole("searchbox", { name: "Search themes" })
+            .fill(value);
+          await chooser
+            .getByRole("button", { name: value, exact: true })
+            .click();
+        } else {
+          await chooser
+            .getByRole("button", { name: /Use account default/ })
+            .click();
+        }
+        await chooser.getByRole("button", { name: "Save theme" }).click();
+        await chooser.waitFor({ state: "hidden" });
+        await editor.getByLabel("Close SSH settings").click();
+      }
+      const backgrounds = () =>
+        surface
+          .locator("[data-terminal-surface]")
+          .evaluateAll((nodes) =>
+            nodes.map((el) => getComputedStyle(el).backgroundColor),
+          );
+      await setHostPalette("Dracula");
+      assert.deepEqual(
+        (await backgrounds()).sort(),
+        ["rgb(40, 42, 54)", "rgb(48, 10, 36)"].sort(),
+      );
+      await surface.getByRole("button", { name: "Terminal settings" }).click();
+      await themes
+        .getByRole("searchbox", { name: "Search themes" })
+        .fill("Light");
+      await themes.getByRole("button", { name: "Light", exact: true }).click();
+      await themes.getByRole("button", { name: "Save theme" }).click();
+      await themes.waitFor({ state: "hidden" });
+      assert.deepEqual(
+        (await backgrounds()).sort(),
+        ["rgb(40, 42, 54)", "rgb(250, 250, 250)"].sort(),
+      );
+      await setHostPalette(null);
+      assert.deepEqual(await backgrounds(), [
+        "rgb(250, 250, 250)",
+        "rgb(250, 250, 250)",
+      ]);
+      assert.equal(openedStreams, streamsBeforeTheme);
+      await tab2.click();
       await tab2.focus();
       await page.keyboard.press("F2");
       const rename = page.getByRole("dialog", { name: "Rename tab" });
@@ -1098,10 +1174,17 @@ const { launchBrowser } = require("./browser.cjs");
       await surface
         .getByRole("tab", { name: "Miro (1)", exact: true })
         .waitFor();
-      const liveDot=second.locator("[data-stream-ready]");
+      const liveDot = second.locator("[data-stream-ready]");
       await liveDot.waitFor();
-      const titleGap=await liveDot.evaluate(dot=>dot.getBoundingClientRect().left-dot.previousElementSibling.getBoundingClientRect().right);
-      assert(titleGap>=0 && titleGap<=8, "connection dot should sit beside the tab title");
+      const titleGap = await liveDot.evaluate(
+        (dot) =>
+          dot.getBoundingClientRect().left -
+          dot.previousElementSibling.getBoundingClientRect().right,
+      );
+      assert(
+        titleGap >= 0 && titleGap <= 8,
+        "connection dot should sit beside the tab title",
+      );
 
       await capture("duplicate-sessions");
       const lost = sessions.pop(); // simulate broker restart while the selected tab is open

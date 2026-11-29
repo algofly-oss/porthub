@@ -8,9 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { themes, terminalTheme } from "./themes.mjs";
 
-export default function ThemeSettings({ preferences, onClose }) {
+export default function ThemeSettings({
+  preferences,
+  onClose,
+  hostTheme,
+  onHostSave,
+}) {
   const [choice, setChoice] = useState(
-    preferences?.terminal_theme || "default",
+    onHostSave ? (hostTheme ?? null) : preferences?.terminal_theme || "default",
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -20,11 +25,17 @@ export default function ThemeSettings({ preferences, onClose }) {
     return theme.name.toLowerCase().includes(search) || id.includes(search);
   });
   const dispatch = useDispatch();
-  const { name, colors } = terminalTheme(choice);
+  const inherited = terminalTheme(preferences?.terminal_theme);
+  const { name, colors } = choice === null ? inherited : terminalTheme(choice);
   async function save() {
     if (saving) return;
     setSaving(true);
     try {
+      if (onHostSave) {
+        await onHostSave(choice);
+        onClose();
+        return;
+      }
       const { data } = await axios.patch(apiRoutes.userPreferences, {
         terminal_theme: choice,
       });
@@ -43,7 +54,7 @@ export default function ThemeSettings({ preferences, onClose }) {
   return (
     <Dialog
       opened
-      title="Terminal settings"
+      title={onHostSave ? "Host terminal theme" : "Terminal settings"}
       onClose={() => !saving && onClose()}
     >
       <fieldset disabled={saving} className="space-y-2">
@@ -53,6 +64,20 @@ export default function ThemeSettings({ preferences, onClose }) {
             {name}
           </span>
         </legend>
+        {onHostSave && (
+          <button
+            type="button"
+            aria-pressed={choice === null}
+            onClick={() => setChoice(null)}
+            className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-md bg-control px-3 text-left text-sm hover:bg-accent"
+          >
+            <span>
+              Use account default{" "}
+              <span className="text-muted-foreground">· {inherited.name}</span>
+            </span>
+            {choice === null && <IconCheck size={14} aria-hidden />}
+          </button>
+        )}
         <label className="search-field flex w-full items-center gap-2">
           <IconSearch
             size={16}

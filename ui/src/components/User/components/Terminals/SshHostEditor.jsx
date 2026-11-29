@@ -1,4 +1,6 @@
 import axios from "axios";
+import ThemeSettings from "./ThemeSettings";
+import { terminalTheme } from "./themes.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Autocomplete } from "@mantine/core";
 import { Button } from "@/components/ui/button";
@@ -293,6 +295,8 @@ export default function SshHostEditor({
   hosts,
   machines,
   onSaved,
+  preferences,
+  onThemeChange,
   onRemoved,
 }) {
   const options = machines.flatMap((machine) =>
@@ -305,6 +309,18 @@ export default function SshHostEditor({
     ),
   );
   const existing = !!profile?.id;
+  const [theme, setTheme] = useState(profile?.terminalTheme ?? null);
+  const [choosingTheme, setChoosingTheme] = useState(false);
+  async function saveTheme(id) {
+    if (existing) {
+      await axios.patch(
+        "/api/ssh-hosts/" + encodeURIComponent(profile.id) + "/theme",
+        { terminalTheme: id },
+      );
+      onThemeChange(profile.id, id);
+    }
+    setTheme(id);
+  }
   const [name, setName] = useState(profile?.name || "");
   const [target, setTarget] = useState(() => endpointDraft(profile, options));
   const [jump, setJump] = useState(profile?.jumpHostId || "");
@@ -429,6 +445,7 @@ export default function SshHostEditor({
     setBusy(true);
     try {
       const payload = draftPayload();
+      if (!existing && theme !== null) payload.terminalTheme = theme;
       const { data } = existing
         ? await axios.put("/api/ssh-hosts/" + profile.id, payload)
         : await axios.post("/api/ssh-hosts", payload);
@@ -637,6 +654,18 @@ export default function SshHostEditor({
             {test.message}
           </p>
         )}
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+          <span className="text-sm font-medium">Terminal theme</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            type="button"
+            aria-label="Choose host terminal theme"
+            onClick={() => setChoosingTheme(true)}
+          >
+            {theme === null ? "Use account default" : terminalTheme(theme).name}
+          </Button>
+        </div>
         {removing ? (
           <div className="space-y-2">
             <p className="text-sm">
@@ -694,6 +723,14 @@ export default function SshHostEditor({
           </div>
         )}
       </fieldset>
+      {choosingTheme && (
+        <ThemeSettings
+          hostTheme={theme}
+          preferences={preferences}
+          onHostSave={saveTheme}
+          onClose={() => setChoosingTheme(false)}
+        />
+      )}
       {error && (
         <p className="text-sm text-destructive" role="alert">
           {error}
