@@ -814,7 +814,7 @@ export default function Terminals({ owner, active }) {
   );
   const tabSurface = (active) =>
     active
-      ? "border-zinc-400 bg-zinc-200 font-semibold text-zinc-950 shadow-[inset_0_-3px_0_0_currentColor] dark:border-zinc-500 dark:bg-zinc-600 dark:text-zinc-50"
+      ? "border-border bg-control font-medium text-foreground shadow-sm"
       : "border-transparent bg-surface text-muted-foreground hover:bg-accent hover:text-foreground";
   if (!ready && !error) return <Loading />;
   return (
@@ -873,7 +873,7 @@ export default function Terminals({ owner, active }) {
               }}
               className={`inline-flex h-11 w-40 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 ${tabSurface(!group)}`}
             >
-              <IconServer size={16} /> <span>All Hosts</span>
+              <IconServer size={16} className={!group ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground"} /> <span>All Hosts</span>
             </button>
             {layout.groups.map((g) => (
               <div
@@ -1031,7 +1031,7 @@ export default function Terminals({ owner, active }) {
                     </span>
                   </span>
                   <span
-                    className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-muted-foreground"
+                    className={`ml-2 inline-flex shrink-0 items-center gap-1.5 ${g === group ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground"}`}
                     aria-hidden
                   >
                     {g.ids.length > 1 ? (
