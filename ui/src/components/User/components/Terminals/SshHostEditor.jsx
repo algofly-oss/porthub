@@ -292,6 +292,7 @@ function EndpointFields({ draft, setDraft, original, options }) {
   );
 }
 export default function SshHostEditor({
+  opened = true,
   profile,
   hosts,
   machines,
@@ -480,7 +481,7 @@ export default function SshHostEditor({
   }
   return (
     <Dialog
-      opened
+      opened={opened}
       title={
         choosingTheme
           ? "Host terminal theme"

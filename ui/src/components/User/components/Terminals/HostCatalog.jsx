@@ -73,6 +73,7 @@ function HostBadge({ machine, busy }) {
 function useAgentStatus(ids) {
   const [status, setStatus] = useState({});
   useEffect(() => {
+    if (!ids) return;
     const ctl = new AbortController();
     let busy = false;
     async function refresh() {
@@ -154,6 +155,7 @@ function AgentStatus({ row }) {
   );
 }
 export default function HostCatalog({
+  active,
   hosts,
   recent,
   setHosts,
@@ -179,7 +181,7 @@ export default function HostCatalog({
   reportError,
   errorNotice,
 }) {
-  const agentStatus = useAgentStatus([...machines.keys()].sort().join(","));
+  const agentStatus = useAgentStatus(active ? [...machines.keys()].sort().join(",") : "");
   const [dropFolder, setDropFolder] = useState(null),
     [editor, editFolder] = useState(null),
     [deleting, setDeleting] = useState(false),
@@ -342,7 +344,7 @@ export default function HostCatalog({
                 <IconPlus size={15} />
                 New host
               </Button>
-              <Menu position="bottom-start" withinPortal>
+              <Menu position="bottom-start" withinPortal={false}>
                 <Menu.Target>
                   <Button
                     aria-label="Host actions"
@@ -608,7 +610,7 @@ export default function HostCatalog({
       </div>
       {editor && (
         <Dialog
-          opened
+          opened={active}
           title={
             deleting ? "Delete group" : editor.id ? "Edit group" : "New group"
           }
@@ -664,7 +666,7 @@ export default function HostCatalog({
         </Dialog>
       )}
       {moving && (
-        <Dialog opened title={`Move ${moving.name}`} onClose={close}>
+        <Dialog opened={active} title={`Move ${moving.name}`} onClose={close}>
           <input
             aria-label="Find group"
             placeholder="Find a group"

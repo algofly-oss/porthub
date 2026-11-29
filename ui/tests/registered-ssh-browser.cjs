@@ -667,6 +667,38 @@ const { launchBrowser } = require("./browser.cjs");
       );
       await capture("single-terminal");
       const streamCount = openedStreams;
+      const originalTerminal = await surface.locator(".xterm").elementHandle();
+      async function navigate(label) {
+        if (
+          width === 402 &&
+          !(await page
+            .getByRole("button", { name: label, exact: true })
+            .isVisible())
+        )
+          await page.getByRole("button", { name: "More navigation" }).click();
+        await page.getByRole("button", { name: label, exact: true }).click();
+      }
+      await navigate("Hosted images");
+      await surface.waitFor({ state: "hidden" });
+      streams.get(sessions[0].id).send(Buffer.from("background output"));
+      assert(
+        await originalTerminal.evaluate(
+          (el) => el.isConnected && !el.contains(document.activeElement),
+        ),
+      );
+      await navigate("Terminals");
+      await surface.getByRole("tab", { name: "Luna", exact: true }).waitFor();
+      assert(
+        await originalTerminal.evaluate(
+          (el) => el === document.querySelector(".xterm"),
+        ),
+      );
+      await surface
+        .locator(".xterm-rows")
+        .getByText(/background output/)
+        .first()
+        .waitFor();
+      assert.equal(openedStreams, streamCount);
       await show();
       const firstHost = surface
         .locator(

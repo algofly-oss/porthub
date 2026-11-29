@@ -82,6 +82,11 @@ export default function UserHome() {
   const isAdmin = user?.role === "admin";
   const views = { terminals: "Terminals", keyboard: "VKeyboard", transfers: "Transfers", boards: "Boards", images: "Images", dashboard: "Dashboard", machines: "Home", access: "Access", proxies: "Proxy", traffic: "Traffic", settings: "Settings", platform: "Platform" };
   const tab = views[router.query.view] || "Dashboard";
+  const terminalOwner = user?.id || user?._id || user?.email || user?.username;
+  const [visitedTerminalOwner, setVisitedTerminalOwner] = useState(null);
+  useEffect(() => {
+    if (tab === "Terminals" && terminalOwner && !demo) setVisitedTerminalOwner(terminalOwner);
+  }, [tab, terminalOwner, demo]);
   const [keyboardVisited,setKeyboardVisited]=useState(false);
   useEffect(()=>{if(tab === "VKeyboard")setKeyboardVisited(true);},[tab]);
   const setTab = (nextTab) => {
@@ -136,7 +141,11 @@ export default function UserHome() {
         <div hidden={tab !== "Traffic"} aria-hidden={tab !== "Traffic"} className="h-full min-h-0"><Traffic active={tab === "Traffic"} /></div>
         <div hidden={tab !== "Transfers"} aria-hidden={tab !== "Transfers"} className="h-full min-h-0">{demo?<div className="p-6 text-sm text-muted-foreground"><Link href="/home?view=transfers" className="text-primary underline">Open your workspace</Link> to view transfer commands.</div>:<Transfers active={tab === "Transfers"} />}</div>
         <div hidden={tab !== "Boards"} aria-hidden={tab !== "Boards"} className="h-full min-h-0">{demo?<div className="p-6 text-sm text-muted-foreground"><Link href="/home?view=boards" className="text-primary underline">Open your workspace</Link> to create and share saved boards.</div>:<Boards active={tab === "Boards"} />}</div>
-        {tab === "Terminals" && !demo && <Terminals owner={user?.id || user?._id || user?.email || user?.username} />}
+        <div hidden={tab !== "Terminals"} aria-hidden={tab !== "Terminals"} className="h-full min-h-0">
+          {!demo && terminalOwner && (tab === "Terminals" || visitedTerminalOwner === terminalOwner) && (
+            <Terminals key={terminalOwner} owner={terminalOwner} active={tab === "Terminals"} />
+          )}
+        </div>
         <div hidden={tab !== "VKeyboard"} aria-hidden={tab !== "VKeyboard"} className="h-full min-h-0">{!demo&&(tab === "VKeyboard"||keyboardVisited)&&<VKeyboard active={tab === "VKeyboard"}/>}</div>
         <div hidden={tab !== "Images"} aria-hidden={tab !== "Images"} className="h-full min-h-0"><HostedImages active={tab === "Images"} /></div>
         <div hidden={tab !== "Settings"} aria-hidden={tab !== "Settings"} className="h-full min-h-0"><Settings active={tab === "Settings"} /></div>

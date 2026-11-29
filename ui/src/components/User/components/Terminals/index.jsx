@@ -85,7 +85,7 @@ function IconButton({ label, children, ...props }) {
     </Button>
   );
 }
-export default function Terminals({ owner }) {
+export default function Terminals({ owner, active }) {
   const preferences = useSelector(authSelector)?.preferences;
 
   const [themeSettings, setThemeSettings] = useState(false);
@@ -98,7 +98,7 @@ export default function Terminals({ owner }) {
   const [pickerStatus, setPickerStatus] = useState("loading");
   const [pickerRetry, retryPicker] = useState(0);
   useEffect(() => {
-    if (!choosing) return;
+    if (!active || !choosing) return;
     const controller = new AbortController();
     axios
       .get("/api/ssh-hosts", {
@@ -116,7 +116,7 @@ export default function Terminals({ owner }) {
         if (!controller.signal.aborted) setPickerStatus("error");
       });
     return () => controller.abort();
-  }, [choosing, pickerRetry, owner]);
+  }, [active, choosing, pickerRetry, owner]);
   const [machineQuery, setMachineQuery] = useState("");
   const [hosts, setHosts] = useState([]),
     [machines, setMachines] = useState([]);
@@ -198,7 +198,7 @@ export default function Terminals({ owner }) {
     filteredMachines.find((m) => m.id === highlightedMachine) ||
     filteredMachines[0];
   useEffect(() => {
-    if (choosing && selectedMachine) {
+    if (active && choosing && selectedMachine) {
       document
         .getElementById("ssh-choice-" + selectedMachine.id)
         ?.scrollIntoView({ block: "nearest" });
@@ -394,10 +394,11 @@ export default function Terminals({ owner }) {
   }, [ready, key, layout]);
   const group = layout.groups.find((g) => g.id === layout.active);
   useEffect(() => {
+    if (!active) return;
     tabstrip.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [layout.active, layout.groups.length]);
+  }, [active, layout.active, layout.groups.length]);
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const hostThemes = new Map(hosts.map((h) => [h.id, h.terminalTheme]));
   const hostNames = new Map(hosts.map((h) => [h.id, h.name]));
@@ -1078,6 +1079,7 @@ export default function Terminals({ owner }) {
         {group && error && errorNotice}
         {!group && (
           <HostCatalog
+            active={active}
             hosts={hosts}
             recent={recent}
             setHosts={setHosts}
@@ -1302,7 +1304,7 @@ export default function Terminals({ owner }) {
                               preferences?.terminal_theme,
                           ).colors
                         }
-                        visible={shown}
+                        visible={active && shown}
                         autoFocus={shown && id === ownerGroup.focus}
                         onEnd={sessionEnded}
                         onMissing={onMissing}
@@ -1323,13 +1325,13 @@ export default function Terminals({ owner }) {
           </div>
         </>
       </div>
-      {themeSettings && (
+      {active && themeSettings && (
         <ThemeSettings
           preferences={preferences}
           onClose={() => setThemeSettings(false)}
         />
       )}
-      {menu && menuGroup && (
+      {active && menu && menuGroup && (
         <TabActions
           menu={menu}
           group={menuGroup}
@@ -1368,7 +1370,7 @@ export default function Terminals({ owner }) {
       )}
       {choosing && (
         <Dialog
-          opened
+          opened={active}
           title="Add host"
           onClose={() => setChoosing(false)}
           closeButtonProps={{ "aria-label": "Close host picker" }}
@@ -1464,6 +1466,7 @@ export default function Terminals({ owner }) {
       )}
       {settings && (
         <SshHostEditor
+          opened={active}
           onClose={() => setSettings(null)}
           preferences={preferences}
           onThemeChange={(hostId, terminalTheme) =>
@@ -1503,7 +1506,7 @@ export default function Terminals({ owner }) {
       )}
       {rename && (
         <Dialog
-          opened
+          opened={active}
           title={rename.workspace ? "Rename workspace" : "Rename tab"}
           onClose={() => setRename(null)}
         >
@@ -1537,7 +1540,7 @@ export default function Terminals({ owner }) {
         </Dialog>
       )}
       {challenge && (
-        <Dialog opened title="Verify SSH host key" onClose={cancelTrust}>
+        <Dialog opened={active} title="Verify SSH host key" onClose={cancelTrust}>
           <p className="mb-2 text-sm">
             Verify this fingerprint with the administrator of{" "}
             {challenge.host || challenge.target?.host} before connecting.
@@ -1571,7 +1574,7 @@ export default function Terminals({ owner }) {
       )}
       {ending && (
         <Dialog
-          opened
+          opened={active}
           title="Close terminal session?"
           size="sm"
           onClose={() => {
