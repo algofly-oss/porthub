@@ -1149,13 +1149,6 @@ export default function Terminals({ owner, active }) {
                   }}
                   className={`inline-flex h-full min-w-0 flex-1 items-center rounded-md pl-1 pr-3 text-sm ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
-                  <span
-                    {...touchDrag(g.id)}
-                    aria-hidden="true"
-                    className="-my-2 -ml-2 mr-1 inline-flex h-11 w-8 shrink-0 touch-none items-center justify-center align-middle md:hidden"
-                  >
-                    <IconGripVertical size={17} />
-                  </span>
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="min-w-0 truncate text-left">
                       {groupTitle(g)}
