@@ -280,6 +280,9 @@ async fn session(
     if headers.contains_key("x-porthub-ssh-capable") {
         app.ssh_transport.deliver(&id, &mut controls);
     }
+    if headers.contains_key(porthub_mesh::peer_forward::CAPABLE) {
+        app.peer_forwards.deliver(&id, &mut controls);
+    }
     let action = if uri.path().ends_with("/auth") {
         "authenticated"
     } else {
@@ -341,6 +344,7 @@ async fn config(
         notification.as_mut().enable();
         result = machine_client::bundle(&app, &machine, &view).await?;
         if (toml && headers.contains_key("x-porthub-ssh-capable") && app.ssh_transport.wants_delivery(&id))
+            || (toml && headers.contains_key(porthub_mesh::peer_forward::CAPABLE) && app.peer_forwards.wants_delivery(&id))
             || !changes
             || result["version"] != since
             || machine_client::control_headers(&app, &machine) != original_controls
@@ -366,6 +370,9 @@ async fn config(
     controls.insert("cache-control", HeaderValue::from_static("no-store"));
     if headers.contains_key("x-porthub-ssh-capable") {
         app.ssh_transport.deliver(&id, &mut controls);
+    }
+    if headers.contains_key(porthub_mesh::peer_forward::CAPABLE) {
+        app.peer_forwards.deliver(&id, &mut controls);
     }
     controls.insert(
         "x-porthub-machine-id",

@@ -163,8 +163,12 @@ async fn connect_loopback(port: u16) -> Result<TcpStream> {
     }
     Ok(TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await?)
 }
-type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 async fn open(control: &Control, ticket: Uuid, error: Option<&str>) -> Result<Socket> {
+    open_gateway(control, &format!("/api/machines/client/ssh/{ticket}"), &[], error.map(|e|("x-porthub-ssh-error",e))).await
+}
+pub(crate) async fn open_gateway(control: &Control, path: &str, query: &[(&str, String)], error: Option<(&str, &str)>) -> Result<Socket> {
+    let mut last_error = String::from("Gateway unavailable");
     for base in control.authorities() {
         let attempt = async {
             let mut url = url::Url::parse(&base)?;
@@ -174,7 +178,9 @@ async fn open(control: &Control, ticket: Uuid, error: Option<&str>) -> Result<So
                 _ => anyhow::bail!("Unauthenticated SSH gateway"),
             };
             url.set_scheme(scheme).ok().context("Invalid gateway URL")?;
-            url.set_path(&format!("/api/machines/client/ssh/{ticket}"));
+            url.set_path(path);
+            url.set_query(None);
+            url.query_pairs_mut().extend_pairs(query.iter().map(|(k,v)|(*k,v.as_str())));
             let sources = control.stream_sources(&base).await?;
             let stream = porthub_mesh::underlay::connect(&url, &sources).await?;
             stream.set_nodelay(true)?;
@@ -187,10 +193,8 @@ async fn open(control: &Control, ticket: Uuid, error: Option<&str>) -> Result<So
                 "x-porthub-machine-id",
                 control.profile().machine_id.parse()?,
             );
-            if let Some(error) = error {
-                request
-                    .headers_mut()
-                    .insert("x-porthub-ssh-error", error.parse()?);
+            if let Some((key, error)) = error {
+                request.headers_mut().insert(tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(key.as_bytes())?, error.parse()?);
             }
             let limits = WebSocketConfig::default()
                 .max_frame_size(Some(65536))
@@ -204,11 +208,13 @@ async fn open(control: &Control, ticket: Uuid, error: Option<&str>) -> Result<So
                     .await?;
             Ok::<_, anyhow::Error>(socket)
         };
-        if let Ok(Ok(socket)) = tokio::time::timeout(Duration::from_secs(4), attempt).await {
-            return Ok(socket);
+        match tokio::time::timeout(Duration::from_secs(4), attempt).await {
+            Ok(Ok(socket)) => return Ok(socket),
+            Ok(Err(error)) => last_error = error.to_string(),
+            Err(_) => last_error = "Gateway connection timed out".into(),
         }
     }
-    anyhow::bail!("SSH gateway unavailable")
+    anyhow::bail!("{last_error}")
 }
 async fn bridge(socket: Socket, stream: TcpStream, guard: Option<RouteGuard>) -> Result<()> {
     let allowed = || -> Result<()> {

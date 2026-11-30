@@ -89,7 +89,7 @@ fn requires_system_privileges(args: &Args) -> bool {
             (*port_override).is_some_and(is_privileged_port)
                 || target.parse::<u16>().is_ok_and(is_privileged_port)
         }
-        Command::Forward(args) => args.command.is_none() && args.target.as_deref().and_then(|s|porthub_agent::forward::destination(s).ok()).is_some_and(|(_,port)|is_privileged_port(args.local_port.unwrap_or(port))),
+        Command::Forward(args) => porthub_agent::forward::local_listener_port(args).is_some_and(is_privileged_port),
         Command::Expose { .. } => false,
         #[cfg(feature="local-tor")]
         Command::Proxy {command}=>matches!(command,porthub_agent::proxy_cli::Command::Start {port,..} if is_privileged_port(*port)),

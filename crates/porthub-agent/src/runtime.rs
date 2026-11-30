@@ -531,6 +531,7 @@ pub async fn run_with_logs(
     let mut client_features=crate::features::subscribe(&path);
     control.report_ssh_terminal(client_features.borrow().enabled(crate::features::Feature::SshTerminal));
     let mut ssh_workers=crate::registered_ssh_transport::Workers::new();
+    let mut forward_workers=crate::forward::gateway::Workers::new();
     let mut monitor = crate::routes::Monitor::new(options.heartbeat, options.probe_timeout);
     let mut _component_maintenance = None;
     let mut components_started = false;
@@ -597,6 +598,7 @@ pub async fn run_with_logs(
         match reply {
             Ok(reply) => {
                 ssh_workers.offer(&reply,&control,&client_features,&cancel);
+                forward_workers.offer(&reply,&control,&client_features,&cancel);
                 if initial {
                     next_heartbeat = tokio::time::Instant::now() + options.heartbeat;
                 }

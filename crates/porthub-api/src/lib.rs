@@ -13,6 +13,7 @@ pub mod access_inventory;
 pub mod account_delete;
 pub mod application_proxy;
 pub mod registered_ssh_transport;
+pub mod peer_forward;
 pub mod artifacts;
 pub mod auth;
 pub mod bootstrap;
@@ -83,6 +84,7 @@ pub struct App {
     pub private_changes: private_changes::Changes,
     pub keyboard: keyboard::Hub,
     pub ssh_transport: registered_ssh_transport::Hub,
+    pub peer_forwards: peer_forward::Hub,
     pub usb: usb::Hub,
     pub native_media: native_media::Hub,
     pub machine_metrics_initialized: tokio::sync::OnceCell<()>,
@@ -167,6 +169,7 @@ impl App {
             private_changes: Default::default(),
             keyboard: Default::default(),
             ssh_transport: Default::default(),
+            peer_forwards: Default::default(),
             usb: Default::default(),
             native_media: Default::default(),
             machine_metrics_initialized: Default::default(),

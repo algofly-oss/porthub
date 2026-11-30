@@ -4,12 +4,46 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
+mod endpoint;
+mod client;
+mod transport;
+pub(crate) mod gateway;
+/// Consumes authenticated control offers for an embedded agent runtime.
+pub use gateway::Workers as Receiver;
+
 #[derive(clap::Args)]
 #[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
+#[command(after_long_help = "With two endpoints, LISTEN comes first and CONNECT comes second.
+Use localhost or an IP for this machine. PEER:PORT means loopback on that peer.
+Use PEER/IP:PORT to specify an address on the peer's side of the connection.
+0.0.0.0 listens on every IPv4 interface and is only valid on the listening side.
+Two-endpoint forwarding requires enrolled agents with private-network enabled.
+Private access rules must allow the peer port; reverse forwarding also requires
+access back to the local destination port. Ctrl+C closes the listener and streams.
+This form runs in the foreground; --detach remains available for one-endpoint maps.
+
+Examples:
+  porthub forward localhost:1455 condor:1455
+      Listen here and connect to Condor's loopback.
+  porthub forward condor:1455 localhost:8080
+      Listen on Condor and connect back to this machine.
+  porthub forward 0.0.0.0:8080 condor/192.168.1.50:80
+      Listen on every IPv4 interface here; Condor connects to the specified IP.
+  porthub forward server.example:3000 --bind localhost
+      Forward an already reachable service using the one-endpoint form.")]
 pub struct Args {
-    /// Reachable hostname/IP and TCP port, e.g. 192.168.1.20:3000 or peer.phub:3000.
-    #[arg(value_name = "HOST:PORT", required = true)]
+    /// Reachable target in one-endpoint mode, or listening endpoint in two-endpoint mode.
+    #[arg(value_name = "TARGET_OR_LISTEN", required = true)]
     pub target: Option<String>,
+    /// Destination endpoint for a private peer forward.
+    #[arg(value_name = "CONNECT", conflicts_with_all = ["bind", "local_port", "detach"])]
+    pub connect: Option<String>,
+    /// Enrolled registration ID when this machine has multiple registrations.
+    #[arg(long, requires = "connect")]
+    pub registration: Option<String>,
+    /// Use this OS account's registration instead of the system agent.
+    #[arg(long, requires = "connect")]
+    pub user: bool,
     /// Local interface IP, or localhost for loopback only.
     #[arg(long, visible_alias = "host", default_value = "0.0.0.0", value_parser = bind_address)]
     pub bind: IpAddr,
@@ -64,6 +98,18 @@ pub fn destination(value: &str) -> Result<(String, u16)> {
     ensure!(port > 0, "Target port must be between 1 and 65535");
     Ok((host, port))
 }
+pub fn local_listener_port(args: &Args) -> Option<u16> {
+    if args.command.is_some() {
+        return None;
+    }
+    let target = args.target.as_deref()?;
+    if let Some(connect) = args.connect.as_deref() {
+        let (listen, _) = endpoint::pair(target, connect).ok()?;
+        return listen.peer.is_none().then_some(listen.address.port());
+    }
+    destination(target).ok().map(|(_, port)| args.local_port.unwrap_or(port))
+}
+
 pub async fn run(args: Args, cancel: CancellationToken) -> Result<()> {
     if let Some(command) = args.command {
         ensure!(
@@ -77,6 +123,9 @@ pub async fn run(args: Args, cancel: CancellationToken) -> Result<()> {
         };
     }
     let target = args.target.context("Use porthub forward HOST:PORT")?;
+    if let Some(connect) = args.connect {
+        return client::run(&target, &connect, args.registration.as_deref(), args.user, cancel).await;
+    }
     let (_, port) = destination(&target)?;
     crate::mapping_jobs::start(
         crate::mapping_jobs::Spec::Forward {

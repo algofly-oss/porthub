@@ -498,6 +498,7 @@ impl Control {
                 .header("x-porthub-agent-protocol", "rust-v1")
                 .timeout(deadline.saturating_duration_since(Instant::now()).min(attempt));
             if matches!(path, "machines/client/sync" | "machines/client/changes.toml") {
+                request = request.header(porthub_mesh::peer_forward::CAPABLE, "1");
                 let enabled = self.ssh_terminal_enabled.load(std::sync::atomic::Ordering::Relaxed);
                 #[cfg(all(feature="private-stream",feature="private-sparse"))]
                 { request=request.header("x-porthub-virtual-ssh","1"); }

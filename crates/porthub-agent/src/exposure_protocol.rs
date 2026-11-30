@@ -136,6 +136,7 @@ async fn serve_connection_identity<S:tokio::io::AsyncRead+tokio::io::AsyncWrite+
         return Ok(());
     }
     let feature=match operation {
+        Some("peer_forward")=>Some(crate::features::Feature::PrivateNetwork),
         Some("usb")=>Some(crate::features::Feature::Usb),
         Some("keyboard_host")=>Some(crate::features::Feature::Keyboard),
         Some("image_upload")=>Some(crate::features::Feature::Images),
@@ -165,6 +166,7 @@ async fn dispatch<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     profile:std::path::PathBuf,message:serde_json::Value,
 )->Result<()> {
     let mut reader=reader;
+    if message["operation"]=="peer_forward" {return crate::forward::gateway::serve(reader,control,message,cancel).await;}
     if message["operation"]=="usb"{return crate::usb::serve(reader,control,&profile,message,cancel).await;}
     if message.get("operation").and_then(serde_json::Value::as_str) == Some("keyboard_host") {
         return crate::keyboard::serve(reader,control,&profile,cancel).await;

@@ -63,6 +63,7 @@ pub fn router() -> Router<Arc<App>> {
         .merge(crate::port_forward_bridge::private::router())
         .merge(crate::application_proxy::router())
         .merge(crate::registered_ssh_transport::router())
+        .merge(crate::peer_forward::router())
         .merge(dns_rules::router())
         .merge(connection_firewall::router())
         .merge(connection_access::router())
