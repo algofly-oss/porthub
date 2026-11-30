@@ -31,11 +31,12 @@ export default function TabActions({
   const compact = window.innerWidth < 600;
   const [tmuxOpen, setTmuxOpen] = useState(false);
   const [tmuxSession, setTmuxSession] = useState(null);
-  const tmuxActive = Boolean(onTmux) && tmuxSession === group.focus;
+  const canTmux = Boolean(onTmux);
+  const tmuxActive = canTmux && tmuxSession === group.focus;
   useEffect(() => {
     setTmuxSession(null);
     setTmuxOpen(false);
-    if (!onTmux) return;
+    if (!canTmux) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4500);
     fetch(`/api/ssh-sessions/${encodeURIComponent(group.focus)}/tmux`, {
@@ -45,7 +46,7 @@ export default function TabActions({
       if (!controller.signal.aborted && status?.active === true) setTmuxSession(group.focus);
     }).catch(() => {}).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  }, [group.focus, menu]);
+  }, [group.focus, menu, canTmux]);
   useLayoutEffect(() => {
     const node = element.current,
       bounds = node.getBoundingClientRect();
