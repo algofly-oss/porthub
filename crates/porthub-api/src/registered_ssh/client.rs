@@ -470,11 +470,14 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     channel.request_subsystem(true,"sftp").await?;
     let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await?;
     let result = async {
+        ensure!(path.starts_with("/tmp/") || path.starts_with("/private/tmp/"),"image must be in the remote temporary directory");
+        ensure!(sftp.metadata(path.rsplit_once('/').unwrap().0).await?.permissions.unwrap_or_default() & 0o777 == 0o700);
         ensure!(sftp.read(&path).await? == bytes);
         ensure!(sftp.metadata(&path).await?.permissions.unwrap_or_default() & 0o777 == 0o600);
         anyhow::Ok(())
     }.await;
     staging.expire(true).await;
     ensure!(sftp.symlink_metadata(&path).await.is_err(),"Clipboard staging must be removed");
+    ensure!(sftp.symlink_metadata(path.rsplit_once('/').unwrap().0).await.is_err(),"Empty staging folder must be removed");
     result
 }

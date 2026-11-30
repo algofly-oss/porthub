@@ -27,7 +27,7 @@ pub(super) struct Upload {
 pub(super) struct Staging(Mutex<Option<Storage>>);
 struct Storage {
     sftp: SftpSession,
-    home: String,
+    directory: String,
     files: VecDeque<(String, Instant)>,
 }
 pub(super) fn extension(bytes: &[u8]) -> Result<&'static str> {
@@ -79,24 +79,67 @@ impl Staging {
                 !home.contains(['\r', '\n', '\x1b', '\0']),
                 "Unsupported remote home path"
             );
+            let home_attrs = sftp.metadata(&home).await?;
+            let windows = home.trim_start_matches('/').as_bytes().get(1) == Some(&b':');
+            let temp = sftp
+                .canonicalize(if windows {
+                    format!("{home}/AppData/Local/Temp")
+                } else {
+                    "/tmp".into()
+                })
+                .await
+                .context("The remote temporary directory is unavailable.")?;
             let now = chrono::Utc::now().timestamp().max(0) as u64;
-            // Only exact generated filenames, never directories or user files.
-            // Ignore inaccessible entries rather than broadening deletion scope.
-            for entry in sftp.read_dir(&home).await? {
+            // Only our private, UUID-named folders owned by this SSH account.
+            for entry in sftp.read_dir(&temp).await? {
                 let name = entry.file_name();
                 let attrs = entry.metadata();
-                if owned_name(&name)
-                    && attrs.is_regular()
-                    && attrs
+                if !name
+                    .strip_prefix(PREFIX)
+                    .is_some_and(|id| Uuid::parse_str(id).is_ok())
+                    || !attrs.is_dir()
+                    || attrs.uid != home_attrs.uid
+                    || !attrs
                         .mtime
                         .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
                 {
-                    let _ = sftp.remove_file(format!("{home}/{name}")).await;
+                    continue;
                 }
+                let dir = format!("{temp}/{name}");
+                if let Ok(entries) = sftp.read_dir(&dir).await {
+                    for file in entries {
+                        let meta = file.metadata();
+                        if owned_name(&file.file_name())
+                            && meta.is_regular()
+                            && meta.uid == home_attrs.uid
+                            && meta
+                                .mtime
+                                .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
+                        {
+                            let _ = sftp.remove_file(file.path()).await;
+                        }
+                    }
+                    let _ = sftp.remove_dir(dir).await; // Fails safely if anything else remains.
+                }
+            }
+            let directory = format!("{temp}/{PREFIX}{}", Uuid::new_v4());
+            sftp.create_dir(&directory).await?;
+            if let Err(error) = sftp
+                .set_metadata(
+                    &directory,
+                    FileAttributes {
+                        permissions: Some(0o700),
+                        ..Default::default()
+                    },
+                )
+                .await
+            {
+                let _ = sftp.remove_dir(&directory).await;
+                return Err(error.into());
             }
             *state = Some(Storage {
                 sftp,
-                home,
+                directory,
                 files: VecDeque::new(),
             });
         }
@@ -106,7 +149,12 @@ impl Staging {
             storage.files.len() < 4,
             "Four images are awaiting expiry. Try again shortly."
         );
-        let path = format!("{}/{PREFIX}{}.{}", storage.home, Uuid::new_v4(), extension);
+        let path = format!(
+            "{}/{PREFIX}{}.{}",
+            storage.directory,
+            Uuid::new_v4(),
+            extension
+        );
         // Exclusive creation, mode 0600: no overwrite or symlink following.
         let mut file = storage
             .sftp
@@ -142,8 +190,14 @@ impl Staging {
         )
     }
     pub async fn expire(&self, all: bool) {
-        if let Some(storage) = self.0.lock().await.as_mut() {
+        let mut state = self.0.lock().await;
+        if let Some(storage) = state.as_mut() {
             storage.expire(all).await;
+            if storage.files.is_empty() && storage.sftp.remove_dir(&storage.directory).await.is_ok()
+            {
+                let _ = storage.sftp.close().await;
+                *state = None;
+            }
         }
     }
 }
@@ -154,8 +208,14 @@ impl Storage {
             .front()
             .is_some_and(|(_, at)| all || at.elapsed() >= TTL)
         {
-            let (path, _) = self.files.pop_front().unwrap();
-            let _ = self.sftp.remove_file(path).await;
+            let (path, _) = self.files.front().unwrap();
+            if let Err(error) = self.sftp.remove_file(path).await {
+                if !matches!(error, russh_sftp::client::error::Error::Status(status) if status.status_code == russh_sftp::protocol::StatusCode::NoSuchFile)
+                {
+                    break;
+                }
+            }
+            self.files.pop_front();
         }
     }
 }
