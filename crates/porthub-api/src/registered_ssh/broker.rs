@@ -21,6 +21,7 @@ pub enum Input {
     Bytes(Vec<u8>),
     Resize(u16, u16),
     Image(super::image_paste::Upload),
+    TmuxStatus(tokio::sync::oneshot::Sender<bool>),
 }
 pub struct Process {
     pub input: mpsc::Sender<Input>,
@@ -45,6 +46,7 @@ struct Session {
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
     image_slot: Semaphore,
+    tmux_slot: Semaphore,
     revoked: AtomicBool,
     exited: Arc<AtomicBool>,
     history: Mutex<(u64, VecDeque<u8>)>,
@@ -250,6 +252,7 @@ pub(super) async fn start(
         input: process.input,
         cancel: process.cancel,
         image_slot: Semaphore::new(1),
+        tmux_slot: Semaphore::new(1),
         exited: process.exited,
         revoked: AtomicBool::new(false),
         history: Mutex::new(Default::default()),
@@ -307,6 +310,23 @@ pub(super) async fn close(
         session.cancel.cancel();
     }
     Ok(StatusCode::NO_CONTENT)
+}
+pub(super) async fn tmux_status(
+    State(app): State<Arc<App>>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &h).await?;
+    let session = app.registered_shells.find(owner, id)?;
+    if !session.scope.current(&app, owner).await? { return Err(missing()); }
+    let _slot = session.tmux_slot.try_acquire().map_err(|_| unavailable())?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::TmuxStatus(reply)).map_err(|_| unavailable())?;
+    let active = tokio::select! {
+        _ = session.cancel.cancelled() => false,
+        result = tokio::time::timeout(Duration::from_secs(4), result) => result.ok().and_then(Result::ok).unwrap_or(false),
+    };
+    Ok(Json(json!({"active":active})))
 }
 pub(super) async fn paste_image(
     State(app): State<Arc<App>>,
@@ -437,6 +457,7 @@ mod tests {
         let (changed, _) = watch::channel(0);
         let session = Session {
             image_slot: Semaphore::new(1),
+        tmux_slot: Semaphore::new(1),
             id: Uuid::new_v4(),
             owner: ObjectId::new(),
             profile: ObjectId::new(),

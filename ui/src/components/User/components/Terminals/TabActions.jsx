@@ -30,6 +30,22 @@ export default function TabActions({
   const tmuxLeaveTimer = useRef(null);
   const compact = window.innerWidth < 600;
   const [tmuxOpen, setTmuxOpen] = useState(false);
+  const [tmuxSession, setTmuxSession] = useState(null);
+  const tmuxActive = Boolean(onTmux) && tmuxSession === group.focus;
+  useEffect(() => {
+    setTmuxSession(null);
+    setTmuxOpen(false);
+    if (!onTmux) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
+    fetch(`/api/ssh-sessions/${encodeURIComponent(group.focus)}/tmux`, {
+      signal: controller.signal,
+      cache: "no-store",
+    }).then(response => response.ok ? response.json() : null).then(status => {
+      if (!controller.signal.aborted && status?.active === true) setTmuxSession(group.focus);
+    }).catch(() => {}).finally(() => clearTimeout(timeout));
+    return () => { controller.abort(); clearTimeout(timeout); };
+  }, [group.focus, menu]);
   useLayoutEffect(() => {
     const node = element.current,
       bounds = node.getBoundingClientRect();
@@ -39,7 +55,7 @@ export default function TabActions({
     node.style.top =
       Math.max(6, Math.min(menu.y, window.innerHeight - bounds.height - 6)) +
       "px";
-    if (tmuxOpen && !compact && tmuxMenu.current) {
+    if (tmuxActive && tmuxOpen && !compact && tmuxMenu.current) {
       const submenu = tmuxMenu.current;
       const trigger = tmuxTrigger.current.getBoundingClientRect();
       let parent = node.getBoundingClientRect();
@@ -58,7 +74,7 @@ export default function TabActions({
       submenu.style.top = Math.max(6, Math.min(trigger.top - 6, window.innerHeight - size.height - 6)) + "px";
     }
     if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
-  }, [menu, tmuxOpen]);
+  }, [menu, tmuxOpen, tmuxActive]);
   useEffect(() => {
     const outside = (event) => {
       if (!element.current?.contains(event.target)) {
@@ -121,7 +137,7 @@ export default function TabActions({
         ]?.focus();
       }}
     >
-      {onTmux && (
+      {tmuxActive && (
         <div
           onPointerEnter={() => clearTimeout(tmuxLeaveTimer.current)}
           onPointerLeave={event => {

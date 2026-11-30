@@ -66,34 +66,46 @@ class TmuxResumeTest(unittest.TestCase):
             time.sleep(.02)
         self.fail("condition timed out")
 
+    def active(self, pane):
+        script = (SOURCE / "tmux-status.sh").read_text().replace("PH_NAMESPACE", pane)
+        env = {**os.environ, "HOME": str(self.home)}
+        return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True).stdout == "active\n"
+
     def test_manual_sessions(self):
         pane = "test-workspace-a"
         other = "test-workspace-b"
         terminal = self.start(pane)
         self.wait_for(lambda: self.marker(pane).parent.is_dir())
+        self.assertFalse(self.active(pane))
         command = "tmux -S " + shlex.quote(self.sock) + " new-session -s first\n"
         os.write(terminal[1], command.encode())
         self.wait_for(lambda: "|$0|" in self.marker(pane).read_text())
+        self.assertTrue(self.active(pane))
         self.assertEqual(self.tmux("new", "-d", "-s", "next").returncode, 0)
         self.assertEqual(self.tmux("switch-client", "-t", "next").returncode, 0)
         self.wait_for(lambda: "|$1|" in self.marker(pane).read_text())
         self.tmux("rename-session", "-t", "next", "renamed")
         self.lose(terminal)
         self.assertTrue(self.marker(pane).exists())
+        self.wait_for(lambda: not self.active(pane))
 
         unrelated = self.start(other)
         self.wait_for(lambda: self.marker(other).parent.is_dir())
         self.assertFalse(self.marker(other).exists())
+        self.assertFalse(self.active(other))
         self.assertFalse(self.tmux("list-clients").stdout.strip())
         self.lose(unrelated)
 
         resumed = self.start(pane)
         self.wait_for(lambda: self.tmux("list-clients", "-F", "#{session_name}").stdout.strip() == "renamed")
+        self.wait_for(lambda: self.active(pane))
         os.write(resumed[1], b"\x02d")
         self.wait_for(lambda: not self.marker(pane).exists())
+        self.assertFalse(self.active(pane))
         self.assertEqual(self.tmux("has-session", "-t", "renamed").returncode, 0)
         os.write(resumed[1], ("tmux -S " + shlex.quote(self.sock) + " attach -t renamed\n").encode())
         self.wait_for(lambda: self.marker(pane).exists())
+        self.assertTrue(self.active(pane))
         self.tmux("kill-session", "-t", "renamed")
         self.wait_for(lambda: not self.marker(pane).exists())
 

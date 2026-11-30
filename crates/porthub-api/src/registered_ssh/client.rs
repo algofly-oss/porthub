@@ -298,6 +298,29 @@ async fn has_tmux(ssh: &client::Handle<Verify>) -> bool {
     let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
     result
 }
+async fn tmux_active(ssh: &client::Handle<Verify>, namespace: &str) -> bool {
+    let script = include_str!("tmux-status.sh").replace("PH_NAMESPACE", namespace);
+    let command = format!("sh -c '{}'", script.replace('\'', "'\\''"));
+    let Ok(Ok(mut channel)) = tokio::time::timeout(Duration::from_secs(1), ssh.channel_open_session()).await else { return false; };
+    let probe = async {
+        channel.exec(true, command).await.ok()?;
+        let mut answer = Vec::new();
+        let mut success = false;
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } if answer.len() + data.len() <= 16 => answer.extend_from_slice(&data),
+                ChannelMsg::Data { .. } | ChannelMsg::Failure => return None,
+                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
+                ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Some(success && answer == b"active\n")
+    };
+    let active = tokio::time::timeout(Duration::from_secs(2), probe).await.ok().flatten().unwrap_or(false);
+    let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
+    active
+}
 async fn shell(
     ssh: client::Handle<Verify>,
     parents: Vec<client::Handle<Verify>>,
@@ -315,6 +338,7 @@ async fn shell(
         },
         None => open_shell_channel(&ssh, req.cols, req.rows).await?,
     };
+    let namespace = namespace.map(str::to_owned);
     let (tx, mut inputs) = mpsc::channel(64);
     let (outputs, rx) = mpsc::channel(32);
     let cancel = CancellationToken::new();
@@ -362,6 +386,18 @@ async fn shell(
                     let result = match input {
                         Some(Input::Bytes(bytes)) => ch.data_bytes(bytes).await,
                         Some(Input::Resize(cols,rows)) => ch.window_change(cols.into(),rows.into(),0,0).await,
+                        Some(Input::TmuxStatus(mut reply)) => {
+                            let connection = connection.clone();
+                            let namespace = namespace.clone();
+                            uploads.spawn(async move {
+                                let active = tokio::select! {
+                                    _ = reply.closed() => return,
+                                    result = async { match namespace { Some(namespace) => tmux_active(&connection, &namespace).await, None => false } } => result,
+                                };
+                                let _ = reply.send(active);
+                            });
+                            continue;
+                        },
                         Some(Input::Image(mut upload)) => {
                             let connection = connection.clone();
                             let staging = staging.clone();

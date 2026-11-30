@@ -45,3 +45,9 @@ from their old session IDs alone.
 - Real OpenSSH tests passed on Linux with tmux 3.4 and macOS with Homebrew tmux
   3.7c. Two simultaneous workspaces resumed their distinct sessions after both
   SSH connections were dropped; detaching one did not affect the other.
+
+The terminal tab context menu checks the workspace record and the matching live
+tmux client over the existing SSH connection when opened. It shows tmux actions
+only for a confirmed attachment; detached sessions, stale recovery records, and
+unsupported shells do not show the submenu. This check does not poll in the
+background or write commands into the terminal.
