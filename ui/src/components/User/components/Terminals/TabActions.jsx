@@ -42,10 +42,19 @@ export default function TabActions({
     if (tmuxOpen && !compact && tmuxMenu.current) {
       const submenu = tmuxMenu.current;
       const trigger = tmuxTrigger.current.getBoundingClientRect();
-      const parent = node.getBoundingClientRect();
+      let parent = node.getBoundingClientRect();
       const size = submenu.getBoundingClientRect();
-      submenu.style.left = (parent.right + size.width <= window.innerWidth - 6
-        ? parent.right - 8 : Math.max(6, parent.left - size.width + 8)) + "px";
+      const gap = 6;
+      let left = parent.right + gap;
+      if (left + size.width > window.innerWidth - 6) {
+        left = parent.left - size.width - gap;
+        if (left < 6) {
+          node.style.left = "6px";
+          parent = node.getBoundingClientRect();
+          left = parent.right + gap;
+        }
+      }
+      submenu.style.left = left + "px";
       submenu.style.top = Math.max(6, Math.min(trigger.top - 6, window.innerHeight - size.height - 6)) + "px";
     }
     if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
@@ -150,6 +159,10 @@ export default function TabActions({
                 }
               }}
             >
+              {!compact && <>
+                <span aria-hidden="true" className="absolute inset-y-0 -left-3 w-3" />
+                <span aria-hidden="true" className="absolute inset-y-0 -right-3 w-3" />
+              </>}
               {[
                 ["Detach", "d"],
                 ["Previous window", "p"],

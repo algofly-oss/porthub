@@ -990,6 +990,11 @@ const { launchBrowser } = require("./browser.cjs");
         assert.equal(await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:new RegExp("^"+name)}).count(),1);
       const tmuxBounds = await page.getByRole("menu", {name:"tmux",exact:true}).boundingBox();
       assert(tmuxBounds.x >= 0 && tmuxBounds.x + tmuxBounds.width <= width, "tmux submenu must fit the viewport");
+      if (width === 1440) {
+        const parentBounds = await page.getByRole("menu", {name:"Tab actions",exact:true}).boundingBox();
+        assert(tmuxBounds.x >= parentBounds.x + parentBounds.width + 4 || tmuxBounds.x + tmuxBounds.width <= parentBounds.x - 4,
+          "tmux flyout must have a visible gap and never overlap the parent menu");
+      }
       await capture("tmux-actions");
       const tmuxNext = page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/});
       if (width === 1440) {
