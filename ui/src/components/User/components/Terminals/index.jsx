@@ -366,6 +366,8 @@ export default function Terminals({ owner, active }) {
   const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
+  const tabTouch = useRef(null);
+  const suppressTabClick = useRef(null);
   function cancelHold() {
     clearTimeout(hold.current?.timer);
     hold.current = null;
@@ -1033,6 +1035,9 @@ export default function Terminals({ owner, active }) {
                   onPointerDown={(e) => {
                     if (e.pointerType !== "touch") return;
                     cancelHold();
+                    suppressTabClick.current = null;
+                    tabTouch.current = { id: g.id, x: e.clientX, y: e.clientY, dragging: false };
+                    e.currentTarget.setPointerCapture(e.pointerId);
                     const {
                       clientX: x,
                       clientY: y,
@@ -1048,6 +1053,17 @@ export default function Terminals({ owner, active }) {
                     };
                   }}
                   onPointerMove={(e) => {
+                    const touch = tabTouch.current;
+                    if (e.pointerType === "touch" && touch?.id === g.id) {
+                      const dx = Math.abs(e.clientX - touch.x), dy = Math.abs(e.clientY - touch.y);
+                      if (touch.dragging || (dy > 8 && dy > dx)) {
+                        touch.dragging = true;
+                        cancelHold();
+                        dismissMenu();
+                        touchDrag(g.id).onPointerMove(e);
+                        return;
+                      }
+                    }
                     if (
                       hold.current &&
                       Math.hypot(
@@ -1057,8 +1073,19 @@ export default function Terminals({ owner, active }) {
                     )
                       cancelHold();
                   }}
-                  onPointerUp={cancelHold}
-                  onPointerCancel={cancelHold}
+                  onPointerUp={(e) => {
+                    cancelHold();
+                    if (tabTouch.current?.id === g.id && tabTouch.current.dragging) {
+                      suppressTabClick.current = g.id;
+                      touchDrag(g.id).onPointerUp(e);
+                    }
+                    tabTouch.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    cancelHold();
+                    tabTouch.current = null;
+                    setDrop(null);
+                  }}
                   onKeyDown={(e) => {
                     if (
                       e.key === "ContextMenu" ||
@@ -1145,9 +1172,13 @@ export default function Terminals({ owner, active }) {
                     setDrop(null);
                   }}
                   onClick={() => {
+                    if (suppressTabClick.current === g.id) {
+                      suppressTabClick.current = null;
+                      return;
+                    }
                     if (!menu) activateTab(g);
                   }}
-                  className={`inline-flex h-full min-w-0 flex-1 items-center rounded-md pl-1 pr-3 text-sm ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                  className={`inline-flex h-full min-w-0 flex-1 touch-pan-x items-center rounded-md pl-1 pr-3 text-sm ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="min-w-0 truncate text-left">

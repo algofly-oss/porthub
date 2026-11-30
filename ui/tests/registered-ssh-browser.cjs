@@ -958,8 +958,9 @@ const { launchBrowser } = require("./browser.cjs");
       await tab2.focus();
       await page.keyboard.press("F2");
       const rename = page.getByRole("dialog", { name: "Rename tab" });
-      await rename.getByLabel("Title").fill("Temporary");
-      await page.keyboard.press("Escape");
+      assert.equal(await rename.count(), 0, "F2 must not rename a terminal");
+      await tab2.dblclick();
+      assert.equal(await rename.count(), 0, "Double-click must not rename a terminal");
       await tab2.waitFor();
       if (width === 1440) await tab2.click({ button: "right" });
       else {
@@ -991,7 +992,7 @@ const { launchBrowser } = require("./browser.cjs");
       });
       async function touchMergeIntoPane(source, targetTab, paneName) {
         await targetTab.click();
-        const handle = source.locator('[aria-hidden="true"]').first();
+        const handle = source;
         await handle.evaluate((el) =>
           el.scrollIntoView({ block: "nearest", inline: "end" }),
         );
@@ -1084,12 +1085,8 @@ const { launchBrowser } = require("./browser.cjs");
             );
           }),
       );
-      if (width === 1440)
-        await surface.getByRole("tab", { name: /Luna \+1/ }).dblclick();
-      else {
-        await surface.getByRole("tab", { name: /Luna \+1/ }).focus();
-        await page.keyboard.press("F2");
-      }
+      await surface.getByRole("tab", { name: /Luna \+1/ }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Rename" }).click();
       const workspaceName = page
         .getByRole("dialog", { name: "Rename workspace" })
         .getByLabel("Title");
