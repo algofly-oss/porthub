@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 
 import { themes } from "./themes.mjs";
 import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
+import { terminalOutput } from "./output.mjs";
 import { retryDelay } from "./retry.mjs";
 
 function focusTerminal(term) {
@@ -152,7 +153,6 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       const encoder = new TextEncoder();
       function sendInput(bytes) {
         if (socket.readyState !== WebSocket.OPEN) return;
-        if (!truncatedReplay) firstReplay = false;
         for (let i = 0; i < bytes.length; i += 32768)
           socket.send(bytes.subarray(i, i + 32768));
       }
@@ -165,6 +165,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (event.type === "keydown") sendInput(Uint8Array.of(0x0c));
         return false;
       });
+      const writeOutput = terminalOutput(term, () => disposed);
       term.onData((data) => sendInput(encoder.encode(data)));
       term.onBinary((data) =>
         sendInput(Uint8Array.from(data, (c) => c.charCodeAt(0))),
@@ -178,7 +179,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           const buffer = term.buffer.active;
           const follow = buffer.viewportY === buffer.baseY;
           const gesture = scrollGesture;
-          term.write(new Uint8Array(data), () => {
+          writeOutput(new Uint8Array(data), replay, () => {
             if (disposed) return;
             if (replay && (truncatedReplay || term.buffer.active.type === "alternate")) {
               awaitingRepaint = true;
@@ -192,7 +193,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         try {
           const event = JSON.parse(data);
           if (event.type === "ready") {
-            firstReplay = true;
+            firstReplay = event.replay !== false;
             truncatedReplay = event.truncated === true;
             retries.current = 0;
             setPhase("ready");

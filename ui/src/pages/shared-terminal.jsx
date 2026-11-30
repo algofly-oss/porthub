@@ -1,3 +1,4 @@
+import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
 import { IconTerminal2 } from "@tabler/icons-react";
@@ -97,9 +98,12 @@ export default function GuestTerminal() {
           if (event.type === "keydown") input(Uint8Array.of(12));
           return false;
         });
+        const writeOutput = terminalOutput(term, () => controller.signal.aborted);
+        let replay = true;
         socket.onmessage = (event) => {
           if (typeof event.data !== "string") {
-            term.write(new Uint8Array(event.data));
+            writeOutput(new Uint8Array(event.data), replay);
+            replay = false;
             return;
           }
           let frame;
