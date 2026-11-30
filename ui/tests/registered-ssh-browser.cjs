@@ -982,9 +982,13 @@ const { launchBrowser } = require("./browser.cjs");
         });
         await dev.detach();
       }
-      await page.getByRole("menuitem", {name:"tmux",exact:true}).click();
+      const tmuxTrigger = page.getByRole("menuitem", {name:"tmux",exact:true});
+      if (width === 1440) await tmuxTrigger.hover();
+      else await tmuxTrigger.click();
       for (const name of ["Detach", "Previous window", "Next window", "New window"])
         assert.equal(await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:new RegExp("^"+name)}).count(),1);
+      const tmuxBounds = await page.getByRole("menu", {name:"tmux",exact:true}).boundingBox();
+      assert(tmuxBounds.x >= 0 && tmuxBounds.x + tmuxBounds.width <= width, "tmux submenu must fit the viewport");
       await capture("tmux-actions");
       await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/}).click();
       await page.waitForTimeout(50);
