@@ -27,6 +27,7 @@ export default function TabActions({
   const element = useRef(null);
   const tmuxMenu = useRef(null);
   const tmuxTrigger = useRef(null);
+  const tmuxLeaveTimer = useRef(null);
   const compact = window.innerWidth < 600;
   const [tmuxOpen, setTmuxOpen] = useState(false);
   useLayoutEffect(() => {
@@ -44,7 +45,7 @@ export default function TabActions({
       const parent = node.getBoundingClientRect();
       const size = submenu.getBoundingClientRect();
       submenu.style.left = (parent.right + size.width <= window.innerWidth - 6
-        ? parent.right - 2 : Math.max(6, parent.left - size.width + 2)) + "px";
+        ? parent.right - 8 : Math.max(6, parent.left - size.width + 8)) + "px";
       submenu.style.top = Math.max(6, Math.min(trigger.top - 6, window.innerHeight - size.height - 6)) + "px";
     }
     if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
@@ -59,6 +60,7 @@ export default function TabActions({
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("resize", onDismiss);
     return () => {
+      clearTimeout(tmuxLeaveTimer.current);
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("resize", onDismiss);
     };
@@ -111,7 +113,15 @@ export default function TabActions({
       }}
     >
       {onTmux && (
-        <div onPointerLeave={event => { if (event.pointerType === "mouse" && !compact) setTmuxOpen(false); }}>
+        <div
+          onPointerEnter={() => clearTimeout(tmuxLeaveTimer.current)}
+          onPointerLeave={event => {
+            if (event.pointerType === "mouse" && !compact) {
+              clearTimeout(tmuxLeaveTimer.current);
+              tmuxLeaveTimer.current = setTimeout(() => setTmuxOpen(false), 350);
+            }
+          }}
+        >
           <button
             ref={tmuxTrigger}
             type="button"

@@ -991,7 +991,21 @@ const { launchBrowser } = require("./browser.cjs");
       const tmuxBounds = await page.getByRole("menu", {name:"tmux",exact:true}).boundingBox();
       assert(tmuxBounds.x >= 0 && tmuxBounds.x + tmuxBounds.width <= width, "tmux submenu must fit the viewport");
       await capture("tmux-actions");
-      await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/}).click();
+      const tmuxNext = page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/});
+      if (width === 1440) {
+        const from = await tmuxTrigger.boundingBox(), to = await tmuxNext.boundingBox();
+        // Move a real pointer diagonally through the menu edge, rather than
+        // teleporting directly to an item as locator.click() normally does.
+        for (let step = 1; step <= 16; step++) {
+          const ratio = step / 16;
+          await page.mouse.move(from.x + from.width / 2 + (to.x + to.width / 2 - from.x - from.width / 2) * ratio,
+            from.y + from.height / 2 + (to.y + to.height / 2 - from.y - from.height / 2) * ratio);
+          await page.waitForTimeout(12);
+        }
+        await page.waitForTimeout(400);
+        assert(await tmuxNext.isVisible(), "tmux flyout must stay open while crossing into it");
+      }
+      await tmuxNext.click();
       await page.waitForTimeout(50);
       assert(frames.some(frame=>Buffer.isBuffer(frame)&&frame.equals(Buffer.from([2,110]))),"tmux action must send Ctrl+B N to the focused terminal");
       assert.equal(await tab2.getAttribute("aria-selected"), "true", "tmux action must activate its target tab");
