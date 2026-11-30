@@ -64,7 +64,11 @@ def verify(root, directory, target, source, controller=False):
     if not builds or not {tool for tool, _ in builds} <= set(recipes):
         raise ValueError('Native artifact contains no configured release components')
     for (tool, version), (receipt, binary) in builds.items():
-        if receipt['source_revision'] != source:
+        # Unchanged components may retain their original build provenance after
+        # an unrelated release fix. Require ancestry and revalidate the entire
+        # compiled input closure below; never relabel an older binary as new.
+        built_source = revision(receipt['source_revision'])
+        if built_source != source and not source_supported(root, built_source, source):
             raise ValueError('Local artifact source mismatch')
         if controller:
             # Cross-host controller verifies the compiled source/locked closure;

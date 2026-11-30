@@ -255,6 +255,24 @@ class HybridTests(unittest.TestCase):
         with patch.object(h,'load',return_value=builder), self.assertRaises(ValueError):
             h.verify(Path('.'),Path('builds'),TARGET,SOURCE)
 
+    def test_ancestor_reuse_retains_provenance_and_requires_unchanged_inputs(self):
+        builder = Mock()
+        builder.planner.read_recipes.return_value = {'core':{}}
+        receipt = {'source_revision':'b'*40}
+        builder.previous_builds.return_value = {('core','1.2.3'):(receipt,Path('porthub'))}
+        with patch.object(h,'load',return_value=builder), patch.object(h,'source_supported',return_value=True) as ancestry:
+            builder.planner.plan.return_value = {'action':'reuse'}
+            self.assertEqual(len(h.verify(Path('.'),Path('builds'),TARGET,SOURCE)),1)
+            ancestry.assert_called_once_with(Path('.'),'b'*40,SOURCE)
+            self.assertEqual(receipt['source_revision'],'b'*40)
+            builder.planner.plan.return_value = {'action':'build'}
+            with self.assertRaises(ValueError):
+                h.verify(Path('.'),Path('builds'),TARGET,SOURCE)
+        with patch.object(h,'load',return_value=builder), patch.object(h,'source_supported',return_value=False):
+            builder.planner.plan.return_value = {'action':'reuse'}
+            with self.assertRaises(ValueError):
+                h.verify(Path('.'),Path('builds'),TARGET,SOURCE)
+
     def test_worker_timeout_reaps_only_owned_build_tree(self):
         process = Mock(pid=123456)
         process.wait.side_effect = [subprocess.TimeoutExpired(['owned'],1),0]
