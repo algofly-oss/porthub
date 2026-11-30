@@ -962,6 +962,7 @@ const { launchBrowser } = require("./browser.cjs");
       await tab2.dblclick();
       assert.equal(await rename.count(), 0, "Double-click must not rename a terminal");
       await tab2.waitFor();
+      await tab1.click(); // Context actions must also target a connected background tab.
       if (width === 1440) await tab2.click({ button: "right" });
       else {
         await tab2.evaluate((el) =>
@@ -993,6 +994,7 @@ const { launchBrowser } = require("./browser.cjs");
       await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/}).click();
       await page.waitForTimeout(50);
       assert(frames.some(frame=>Buffer.isBuffer(frame)&&frame.equals(Buffer.from([2,110]))),"tmux action must send Ctrl+B N to the focused terminal");
+      assert.equal(await tab2.getAttribute("aria-selected"), "true", "tmux action must activate its target tab");
       if (width===1440) await tab2.click({button:"right"});
       else await surface.getByRole("button",{name:/terminal actions$/}).click();
       await capture("tab-actions");

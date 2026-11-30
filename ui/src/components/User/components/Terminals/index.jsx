@@ -1563,8 +1563,11 @@ export default function Terminals({ owner, active }) {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
             setSharingId(menuGroup.focus);
           }}
-          onTmux={menuGroup.id === group?.id && inputHandlers.current.has(menuGroup.focus)
-            ? key => inputHandlers.current.get(menuGroup.focus)?.(Uint8Array.of(2, key.charCodeAt(0)))
+          onTmux={inputHandlers.current.has(menuGroup.focus)
+            ? key => {
+              setLayout(old => ({ ...old, active: menuGroup.id }));
+              inputHandlers.current.get(menuGroup.focus)?.(Uint8Array.of(2, key.charCodeAt(0)));
+            }
             : null}
           onDismiss={dismissMenu}
           onRename={() => startRename(menuGroup)}
