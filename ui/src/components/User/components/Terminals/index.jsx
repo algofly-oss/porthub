@@ -363,6 +363,7 @@ export default function Terminals({ owner, active }) {
     [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
   const [menu, setMenu] = useState(null);
+  const inputHandlers = useRef(new Map());
   const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
@@ -1528,6 +1529,7 @@ export default function Terminals({ owner, active }) {
                           onMissing={onMissing}
                           onRevoked={onRevoked}
                           onStreamState={streamState}
+                          inputHandlers={inputHandlers}
                         />
                       )}
                       {drop?.paneId === id && (
@@ -1561,6 +1563,9 @@ export default function Terminals({ owner, active }) {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
             setSharingId(menuGroup.focus);
           }}
+          onTmux={menuGroup.id === group?.id && inputHandlers.current.has(menuGroup.focus)
+            ? key => inputHandlers.current.get(menuGroup.focus)?.(Uint8Array.of(2, key.charCodeAt(0)))
+            : null}
           onDismiss={dismissMenu}
           onRename={() => startRename(menuGroup)}
           onDuplicate={() => connect(duplicateHost)}

@@ -20,6 +20,7 @@ const REPLAY: usize = 1024 * 1024;
 pub enum Input {
     Bytes(Vec<u8>),
     Resize(u16, u16),
+    Image(super::image_paste::Upload),
 }
 pub struct Process {
     pub input: mpsc::Sender<Input>,
@@ -40,14 +41,36 @@ struct Session {
     workspace: Uuid,
     share: Mutex<Option<Arc<sharing::Share>>>,
     dimensions: watch::Sender<(u16,u16)>,
+    viewports: Mutex<Vec<(Uuid, (u16, u16))>>,
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
+    image_slot: Semaphore,
     revoked: AtomicBool,
     exited: Arc<AtomicBool>,
     history: Mutex<(u64, VecDeque<u8>)>,
     changed: watch::Sender<u64>,
 }
 impl Session {
+    fn viewport(&self, viewer: Uuid, dimensions: Option<(u16, u16)>) -> bool {
+        let mut viewports = self.viewports.lock().unwrap();
+        let previously_active = viewports.last().map(|(id, _)| *id) == Some(viewer);
+        viewports.retain(|(id, _)| *id != viewer);
+        if let Some(dimensions) = dimensions {
+            viewports.push((viewer, dimensions));
+        } else if !previously_active {
+            return true;
+        }
+        if let Some(&(_, (cols, rows))) = viewports.last() {
+            if *self.dimensions.borrow() != (cols, rows) {
+                if self.input.try_send(Input::Resize(cols, rows)).is_err() {
+                    return false;
+                }
+                self.dimensions.send_replace((cols, rows));
+            }
+        }
+        true
+    }
+
     fn retire(&self) {
         self.revoked.store(true, Ordering::Release);
         self.cancel.cancel();
@@ -222,9 +245,11 @@ pub(super) async fn start(
         request,
         workspace,
         share: Mutex::default(),
+        viewports: Mutex::default(),
         dimensions: watch::channel((cols,rows)).0,
         input: process.input,
         cancel: process.cancel,
+        image_slot: Semaphore::new(1),
         exited: process.exited,
         revoked: AtomicBool::new(false),
         history: Mutex::new(Default::default()),
@@ -283,6 +308,31 @@ pub(super) async fn close(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+pub(super) async fn paste_image(
+    State(app): State<Arc<App>>,
+    Path(id): Path<Uuid>,
+    request: axum::extract::Request,
+) -> ApiResult<Json<Value>> {
+    static UPLOADS: Semaphore = Semaphore::const_new(4);
+    let owner = owner(&app, request.headers()).await?;
+    let session = app.registered_shells.find(owner,id)?;
+    if !session.scope.current(&app,owner).await? {return Err(missing());}
+    let busy = || ApiError::new(StatusCode::TOO_MANY_REQUESTS,"An image is already uploading. Try again shortly.");
+    let _global = UPLOADS.try_acquire().map_err(|_|busy())?;
+    let _session = session.image_slot.try_acquire().map_err(|_|busy())?;
+    let bytes = tokio::time::timeout(Duration::from_secs(120),axum::body::to_bytes(request.into_body(),super::image_paste::LIMIT)).await
+        .map_err(|_|ApiError::bad_request("Image upload timed out."))?
+        .map_err(|_|ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Images must be 50 MB or smaller."))?;
+    let extension = super::image_paste::extension(&bytes).map_err(|e|ApiError::bad_request(&e.to_string()))?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::Image(super::image_paste::Upload {bytes,extension,reply})).map_err(|_|unavailable())?;
+    let path = tokio::select! {
+        _ = session.cancel.cancelled() => return Err(unavailable()),
+        result = tokio::time::timeout(Duration::from_secs(180),result) => result.map_err(|_|ApiError::bad_request("Image transfer timed out."))?.map_err(|_|unavailable())?.map_err(|e|ApiError::bad_request(&e))?,
+    };
+    // The browser pastes only after successful transfer, never executing a shell command.
+    Ok(Json(json!({"path":path})))
+}
 pub(super) async fn stream(
     State(app): State<Arc<App>>,
     h: HeaderMap,
@@ -300,22 +350,29 @@ pub(super) async fn stream(
         .on_upgrade(move |ws| viewer(app, h, s, ws)))
 }
 async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket) {
+    let viewer_id = Uuid::new_v4();
     let mut changes = s.changed.subscribe();
-    let mut cursor = 0u64;
     let mut auth = tokio::time::interval(Duration::from_secs(15));
     auth.tick().await;
-    let truncated = {
+    let (mut cursor, replay) = {
         let h = s.history.lock().unwrap();
-        h.0 > h.1.len() as u64
+        (h.0, h.1.iter().copied().collect::<Vec<u8>>())
     };
+    let truncated = cursor > replay.len() as u64;
     if ws
         .send(Message::Text(
-            json!({"type":"ready","truncated":truncated})
+            json!({"type":"ready","truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true})
                 .to_string()
                 .into(),
         ))
         .await
         .is_err()
+    {
+        return;
+    }
+    if !replay.is_empty()
+        && (s.revoked.load(Ordering::Acquire)
+            || ws.send(Message::Binary(replay.into())).await.is_err())
     {
         return;
     }
@@ -350,12 +407,25 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             r=changes.changed()=>{if r.is_err(){break}},
             frame=ws.recv()=>match frame {
                 Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break},
-                Some(Ok(Message::Text(t)))=>{#[derive(Deserialize)]struct Resize{r#type:String,cols:u16,rows:u16}
-                    let Ok(r)=serde_json::from_str::<Resize>(&t)else{break};if r.r#type!="resize"||!size(r.cols,r.rows)||s.input.try_send(Input::Resize(r.cols,r.rows)).is_err(){break} s.dimensions.send_replace((r.cols,r.rows));},
+                Some(Ok(Message::Text(t))) => {
+                    #[derive(Deserialize)]
+                    #[serde(tag = "type", rename_all = "snake_case")]
+                    enum Viewport {
+                        Resize { cols: u16, rows: u16 },
+                        ReleaseViewport,
+                    }
+                    let dimensions = match serde_json::from_str::<Viewport>(&t) {
+                        Ok(Viewport::Resize { cols, rows }) if size(cols, rows) => Some((cols, rows)),
+                        Ok(Viewport::ReleaseViewport) => None,
+                        _ => break,
+                    };
+                    if !s.viewport(viewer_id, dimensions) { break; }
+                }
                 Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},_=>break
             }
         }
     }
+    s.viewport(viewer_id, None);
 }
 
 #[cfg(test)]
@@ -366,6 +436,7 @@ mod tests {
         let (input, _) = mpsc::channel(1);
         let (changed, _) = watch::channel(0);
         let session = Session {
+            image_slot: Semaphore::new(1),
             id: Uuid::new_v4(),
             owner: ObjectId::new(),
             profile: ObjectId::new(),
@@ -381,6 +452,7 @@ mod tests {
             request: None,
             workspace: Uuid::new_v4(),
             share: Mutex::default(),
+            viewports: Mutex::default(),
             dimensions: watch::channel((80,24)).0,
             input,
             cancel: CancellationToken::new(),

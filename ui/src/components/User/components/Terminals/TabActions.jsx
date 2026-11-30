@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconCopy,
   IconShare,
@@ -6,6 +6,8 @@ import {
   IconColumns2,
   IconFocus2,
   IconX,
+  IconTerminal2,
+  IconChevronRight,
 } from "@tabler/icons-react";
 
 export default function TabActions({
@@ -14,6 +16,7 @@ export default function TabActions({
   canDuplicate,
   canShare,
   onShare,
+  onTmux,
   onDismiss,
   onRename,
   onDuplicate,
@@ -22,6 +25,7 @@ export default function TabActions({
   onClose,
 }) {
   const element = useRef(null);
+  const [tmuxOpen, setTmuxOpen] = useState(false);
   useLayoutEffect(() => {
     const node = element.current,
       bounds = node.getBoundingClientRect();
@@ -31,8 +35,8 @@ export default function TabActions({
     node.style.top =
       Math.max(6, Math.min(menu.y, window.innerHeight - bounds.height - 6)) +
       "px";
-    node.querySelector("button:not(:disabled)")?.focus();
-  }, [menu]);
+    if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
+  }, [menu, tmuxOpen]);
   useEffect(() => {
     const outside = (event) => {
       if (!element.current?.contains(event.target)) {
@@ -94,6 +98,51 @@ export default function TabActions({
         ]?.focus();
       }}
     >
+      {onTmux && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={tmuxOpen}
+            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
+            onPointerEnter={event => { if (event.pointerType === "mouse") setTmuxOpen(true); }}
+            onClick={() => setTmuxOpen(true)}
+            onKeyDown={event => {
+              if (event.key === "ArrowRight") { event.preventDefault(); setTmuxOpen(true); }
+            }}
+          >
+            <IconTerminal2 size={15} className="text-muted-foreground" />
+            tmux
+            <IconChevronRight size={14} className="ml-auto text-muted-foreground" />
+          </button>
+          {tmuxOpen && (
+            <div role="menu" aria-label="tmux" className="mb-1 ml-3 border-l border-border pl-1">
+              {[
+                ["Detach", "d"],
+                ["Previous window", "p"],
+                ["Next window", "n"],
+                ["New window", "c"],
+              ].map(([label, key]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitem"
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
+                  onClick={() => {
+                    menu.trigger?.focus({ preventScroll: true });
+                    onDismiss();
+                    onTmux(key);
+                  }}
+                >
+                  {label}
+                  <kbd className="text-xs text-muted-foreground">Ctrl+B {key}</kbd>
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
       {items.map(([Icon, name, action, disabled]) => (
         <button
           type="button"

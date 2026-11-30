@@ -5,6 +5,7 @@ import { themes } from "./themes.mjs";
 import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
 import { terminalOutput } from "./output.mjs";
 import { retryDelay } from "./retry.mjs";
+import { attachImagePaste, isPasteKey } from "./image-paste.mjs";
 
 function focusTerminal(term) {
   if (document.querySelector('[role="dialog"]')) return;
@@ -18,7 +19,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked }) {
+export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, inputHandlers }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -29,6 +30,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
   const visiblePane = useRef(visible);
   const mountedTerminal = useRef(null);
   const measureTerminal = useRef(null);
+  const releaseViewport = useRef(null);
   const palette = useRef(colors);
   useEffect(() => {
     palette.current = colors;
@@ -37,7 +39,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
   useEffect(() => {
     visiblePane.current = visible;
     if (mountedTerminal.current) mountedTerminal.current.options.cursorBlink = visible;
-    if (!visible) return;
+    if (!visible) { releaseViewport.current?.(); return; }
     const frame = requestAnimationFrame(() => measureTerminal.current?.());
     return () => cancelAnimationFrame(frame);
   }, [visible]);
@@ -47,6 +49,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
     if (visible && autoFocus) focusTerminal(readyTerminal.current);
   }, [autoFocus, visible]);
   const [copySelection, setCopySelection] = useState(null);
+  const [pasteStatus, setPasteStatus] = useState("");
   const [message, setMessage] = useState("Connecting…");
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState("connecting");
@@ -100,12 +103,14 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
       let lastSize;
+      let supportsRelease = false;
+      let lastClaim = -Infinity;
       let firstReplay = false;
       let truncatedReplay = false;
       let awaitingRepaint = false;
       let probingSince = null;
       function sendSize(cols, rows) {
-        if (socket.readyState !== WebSocket.OPEN) return;
+        if (!visiblePane.current || document.hidden || socket.readyState !== WebSocket.OPEN) return;
         cols = Math.max(1, Math.min(1000, cols));
         rows = Math.max(1, Math.min(1000, rows));
         const size = cols + "x" + rows;
@@ -134,6 +139,27 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           sendSize(term.cols, term.rows);
         }
       }
+      function release() {
+        lastSize = undefined;
+        if (supportsRelease && socket.readyState === WebSocket.OPEN)
+          socket.send(JSON.stringify({type:"release_viewport"}));
+      }
+      releaseViewport.current = release;
+      function claim() {
+        if (!visiblePane.current || document.hidden || socket.readyState !== WebSocket.OPEN) return;
+        const now = performance.now();
+        if (now - lastClaim < 250) return;
+        lastClaim = now;
+        lastSize = undefined;
+        measure();
+      }
+      for (const event of ["pointermove", "pointerdown", "keydown"]) {
+        element.current.addEventListener(event, claim, {capture: true, signal: controller.signal});
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) release();
+        else claim();
+      }, {signal: controller.signal});
       measureTerminal.current = measure;
       function scheduleMeasure() {
         if (disposed || frame) return;
@@ -157,6 +183,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           socket.send(bytes.subarray(i, i + 32768));
       }
       term.attachCustomKeyEventHandler((event) => {
+        if (isPasteKey(event)) return false;
         if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
             event.isComposing || event.key.toLowerCase() !== "l") return true;
         // Let the remote shell handle Ctrl+L while keeping focus in this pane.
@@ -164,6 +191,20 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         event.stopPropagation();
         if (event.type === "keydown") sendInput(Uint8Array.of(0x0c));
         return false;
+      });
+      attachImagePaste(element.current, {
+        signal: controller.signal,
+        status: setPasteStatus,
+        paste: text => { if (socket.readyState === WebSocket.OPEN) term.paste(text); else throw Error("The terminal disconnected. Paste again after reconnecting."); },
+        upload: async file => {
+          if (socket.readyState !== WebSocket.OPEN) throw Error("Wait for the terminal to connect before pasting.");
+          const response = await fetch(`/api/ssh-sessions/${encodeURIComponent(id)}/image`, {
+            method: "POST", body: file, headers: {"Content-Type": file.type}, signal: controller.signal,
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok) throw Error(typeof result?.detail === "string" ? result.detail : "Image transfer failed. Please try again.");
+          return result.path;
+        },
       });
       const writeOutput = terminalOutput(term, () => disposed);
       term.onData((data) => sendInput(encoder.encode(data)));
@@ -193,6 +234,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         try {
           const event = JSON.parse(data);
           if (event.type === "ready") {
+            supportsRelease = event.viewportRelease === true;
             firstReplay = event.replay !== false;
             truncatedReplay = event.truncated === true;
             retries.current = 0;
@@ -200,6 +242,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             setMessage("");
             measure();
             readyTerminal.current = term;
+            inputHandlers.current.set(id, sendInput);
             onStreamState(id, true);
             if (selected.current) focusTerminal(term);
           }
@@ -209,6 +252,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       };
       socket.onclose = async (event) => {
         if (disposed) return;
+        inputHandlers.current.delete(id);
         onStreamState(id, false);
         if (event.code === 1000) {
           endCallback.current(id);
@@ -249,9 +293,11 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
     return () => {
       disposed = true;
       controller.abort();
+      inputHandlers.current.delete(id);
       onStreamState(id, false);
       readyTerminal.current = null;
       measureTerminal.current = null;
+      releaseViewport.current = null;
       mountedTerminal.current = null;
       clearTimeout(timer);
       clearTimeout(recoveryTimer);
@@ -273,6 +319,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           Copy selection
         </Button>
       )}
+      {pasteStatus && <div role="status" className="absolute bottom-3 right-3 z-10 max-w-[90%] rounded-lg bg-zinc-800 px-3 py-2 text-xs text-zinc-200 shadow-sm" onClick={() => setPasteStatus("")}>{pasteStatus}</div>}
       {message && (
         <div
           className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"

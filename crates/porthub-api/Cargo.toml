@@ -62,6 +62,7 @@ libc = "0.2"
 porthub-mesh = { path = "../porthub-mesh" }
 porthub-network = { path = "../porthub-network" }
 porthub-egress = { path = "../porthub-egress", default-features = false }
+russh-sftp = "3.0.0"
 
 
 [dev-dependencies]

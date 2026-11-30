@@ -1,6 +1,7 @@
 //! Owner-only shells retained in this gateway process while browser viewers reconnect.
 mod broker;
 mod client;
+mod image_paste;
 mod groups;
 mod legacy;
 mod route;
@@ -47,6 +48,7 @@ pub fn router() -> Router<Arc<App>> {
             axum::routing::delete(broker::close),
         )
         .route("/api/ssh-sessions/{id}/stream", get(broker::stream))
+        .route("/api/ssh-sessions/{id}/image", axum::routing::post(broker::paste_image).layer(DefaultBodyLimit::disable()))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(axum::middleware::from_fn(
             |req: axum::extract::Request, next: axum::middleware::Next| async move {

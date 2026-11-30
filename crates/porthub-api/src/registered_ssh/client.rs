@@ -322,8 +322,13 @@ async fn shell(
     let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exit_status = exited.clone();
     tokio::spawn(async move {
-        let _connection = ssh;
+        let connection = Arc::new(ssh);
         let _parents = parents;
+        let staging = Arc::new(super::image_paste::Staging::default());
+        let mut uploads = tokio::task::JoinSet::new();
+        let mut expiry = tokio::time::interval(Duration::from_secs(60));
+        expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        expiry.tick().await;
         if !early_output.is_empty() && outputs.send(early_output).await.is_err() {
             return;
         }
@@ -333,6 +338,11 @@ async fn shell(
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => break,
+                _ = uploads.join_next(), if !uploads.is_empty() => {},
+                _ = expiry.tick(), if uploads.is_empty() => {
+                    let staging = staging.clone();
+                    uploads.spawn(async move {let _ = tokio::time::timeout(Duration::from_secs(10),staging.expire(false)).await;});
+                },
                 _ = async { if let Some(deadline) = end_deadline { tokio::time::sleep_until(deadline).await; } }, if end_deadline.is_some() => break,
                 msg = ch.wait() => match msg {
                     Some(ChannelMsg::Data {data} | ChannelMsg::ExtendedData {data,..}) => {
@@ -352,12 +362,29 @@ async fn shell(
                     let result = match input {
                         Some(Input::Bytes(bytes)) => ch.data_bytes(bytes).await,
                         Some(Input::Resize(cols,rows)) => ch.window_change(cols.into(),rows.into(),0,0).await,
+                        Some(Input::Image(mut upload)) => {
+                            let connection = connection.clone();
+                            let staging = staging.clone();
+                            uploads.spawn(async move {
+                                let result = tokio::select! {
+                                    _ = upload.reply.closed() => return,
+                                    result = tokio::time::timeout(Duration::from_secs(180),staging.upload(&connection,upload.bytes,upload.extension)) => result
+                                        .map_err(|_|"Image transfer timed out.".to_owned())
+                                        .and_then(|r|r.map_err(|e|format!("Image transfer failed: {e}"))),
+                                };
+                                let _ = upload.reply.send(result);
+                            });
+                            continue;
+                        },
                         None => break,
                     };
                     if result.is_err() { break; }
                 }
             }
         }
+        uploads.abort_all();
+        while uploads.join_next().await.is_some() {}
+        let _ = tokio::time::timeout(Duration::from_secs(10),staging.expire(true)).await;
         let _ = tokio::time::timeout(Duration::from_secs(1), ch.close()).await;
     });
     Ok(Process {
@@ -414,4 +441,40 @@ async fn openssh_interactive_shell() -> anyhow::Result<()> {
     .await?
     .context("remote shell did not execute the command")?;
     Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server and account"]
+async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Result<()> {
+    use anyhow::ensure;
+    let socket = tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
+    let mut ssh = client::connect_stream(Arc::default(),socket,Verify {
+        expected:Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),seen:Arc::default(),
+    }).await?;
+    let username=std::env::var("PORTHUB_TEST_OPENSSH_USER")?;
+    if let Ok(password)=std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD") {
+        ensure!(ssh.authenticate_password(username,password).await?.success());
+    } else {
+        let key = russh::keys::load_secret_key(std::env::var("PORTHUB_TEST_OPENSSH_KEY")?,None)?;
+        ensure!(ssh.authenticate_publickey(username,PrivateKeyWithHashAlg::new(Arc::new(key),None)).await?.success());
+    }
+    let staging = super::image_paste::Staging::default();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2,2).write_to(&mut png,image::ImageFormat::Png)?;
+    let mut bytes = png.into_inner();
+    bytes.resize(super::image_paste::LIMIT,0);
+    ensure!(super::image_paste::extension(&bytes)? == "png");
+    let path = staging.upload(&ssh,bytes.clone().into(),"png").await?;
+    let channel = ssh.channel_open_session().await?;
+    channel.request_subsystem(true,"sftp").await?;
+    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await?;
+    let result = async {
+        ensure!(sftp.read(&path).await? == bytes);
+        ensure!(sftp.metadata(&path).await?.permissions.unwrap_or_default() & 0o777 == 0o600);
+        anyhow::Ok(())
+    }.await;
+    staging.expire(true).await;
+    ensure!(sftp.symlink_metadata(&path).await.is_err(),"Clipboard staging must be removed");
+    result
 }
