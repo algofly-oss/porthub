@@ -103,6 +103,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket = new WebSocket(url);
       socket.binaryType = "arraybuffer";
       let lastSize;
+      let followsRemoteSize = false;
       let supportsRelease = false;
       let lastClaim = -Infinity;
       let firstReplay = false;
@@ -121,11 +122,15 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       function restoreSize() {
         clearTimeout(recoveryTimer);
         probingSince = null;
-        if (!disposed) sendSize(term.cols, term.rows);
+        const proposed = fit.proposeDimensions();
+        if (!disposed && proposed) sendSize(proposed.cols, proposed.rows);
       }
       function measure() {
         if (!element.current?.clientWidth || !element.current?.clientHeight) return;
-        fit.fit();
+        const proposed = fit.proposeDimensions();
+        if (!proposed) return;
+        const { cols, rows } = proposed;
+        if (!followsRemoteSize) fit.fit();
         // Curses replays can start mid-screen or contain output from an older
         // geometry. A real PTY size transition asks the running app to redraw.
         if (awaitingRepaint && socket.readyState === WebSocket.OPEN) {
@@ -133,10 +138,10 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           // remote TUI repaint even when the restored viewport has the same size.
           awaitingRepaint = false;
           probingSince = performance.now();
-          sendSize(term.cols, term.rows > 1 ? term.rows - 1 : 2);
+          sendSize(cols, rows > 1 ? rows - 1 : 2);
           recoveryTimer = setTimeout(restoreSize, 1500);
         } else if (probingSince === null) {
-          sendSize(term.cols, term.rows);
+          sendSize(cols, rows);
         }
       }
       function release() {
@@ -233,6 +238,12 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         }
         try {
           const event = JSON.parse(data);
+          if ((event.type === "ready" || event.type === "size") &&
+              [event.cols, event.rows].every(value => Number.isInteger(value) && value >= 1 && value <= 1000)) {
+            followsRemoteSize = true;
+            // Resize in stream order, after any previously received output.
+            term.write("", () => { if (!disposed) term.resize(event.cols, event.rows); });
+          }
           if (event.type === "ready") {
             supportsRelease = event.viewportRelease === true;
             firstReplay = event.replay !== false;

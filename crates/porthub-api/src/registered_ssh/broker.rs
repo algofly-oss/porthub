@@ -372,6 +372,8 @@ pub(super) async fn stream(
 async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket) {
     let viewer_id = Uuid::new_v4();
     let mut changes = s.changed.subscribe();
+    let mut dimensions = s.dimensions.subscribe();
+    let mut last_size = *dimensions.borrow_and_update();
     let mut auth = tokio::time::interval(Duration::from_secs(15));
     auth.tick().await;
     let (mut cursor, replay) = {
@@ -381,7 +383,7 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
     let truncated = cursor > replay.len() as u64;
     if ws
         .send(Message::Text(
-            json!({"type":"ready","truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true})
+            json!({"type":"ready","truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true,"cols":last_size.0,"rows":last_size.1})
                 .to_string()
                 .into(),
         ))
@@ -405,6 +407,13 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             let skip = cursor.saturating_sub(floor) as usize;
             (h.0, h.1.iter().skip(skip).copied().collect::<Vec<u8>>())
         };
+        let (cols, rows) = *dimensions.borrow_and_update();
+        if !revoked && last_size != (cols, rows) {
+            last_size = (cols, rows);
+            if ws.send(Message::Text(json!({"type":"size","cols":cols,"rows":rows}).to_string().into())).await.is_err() {
+                break;
+            }
+        }
         if !revoked && !output.is_empty() && ws.send(Message::Binary(output.into())).await.is_err()
         {
             break;
@@ -424,6 +433,7 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             _=auth.tick()=>{if owner(&app,&h).await.ok()!=Some(s.owner){
                 let _=ws.send(Message::Close(Some(axum::extract::ws::CloseFrame{code:1008,reason:"Login expired".into()}))).await;break
             }if !s.scope.current(&app,s.owner).await.unwrap_or(false){s.retire();continue}},
+            r=dimensions.changed()=>{if r.is_err(){break}},
             r=changes.changed()=>{if r.is_err(){break}},
             frame=ws.recv()=>match frame {
                 Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break},

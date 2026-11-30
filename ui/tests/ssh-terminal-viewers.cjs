@@ -92,9 +92,11 @@ const { launchBrowser } = require("./browser.cjs");
         }
         await route.fulfill({ json: json ?? {} });
       });
+      let ownerStream;
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
+        ownerStream = ws;
         ws.onMessage(() => {});
-        ws.send(JSON.stringify({ type: "ready" }));
+        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false }));
         ws.send(Buffer.from("Ready $ "));
       });
       await page.goto(new URL("home?view=terminals", base).href);
@@ -102,6 +104,20 @@ const { launchBrowser } = require("./browser.cjs");
       await page.getByRole("button", { name: "Connect to Miro", exact: true }).click();
       const tab = page.getByRole("tab", { name: "Miro", exact: true });
       await tab.click();
+      const screen = page.locator(".xterm-screen");
+      await screen.waitFor();
+      await page.waitForFunction(() => document.querySelector(".xterm-rows")?.childElementCount === 30);
+      const originalGrid = await screen.boundingBox();
+      ownerStream.send(JSON.stringify({ type: "size", cols: 35, rows: 10 }));
+      await page.waitForFunction(({ width, height }) => {
+        const grid = document.querySelector(".xterm-screen")?.getBoundingClientRect();
+        return grid && grid.width < width / 2 && grid.height < height / 2;
+      }, originalGrid);
+      ownerStream.send(JSON.stringify({ type: "size", cols: 100, rows: 30 }));
+      await page.waitForFunction(({ width, height }) => {
+        const grid = document.querySelector(".xterm-screen")?.getBoundingClientRect();
+        return grid && grid.width === width && grid.height === height;
+      }, originalGrid);
       const dragPreview = await tab.evaluate(el => {
         const dataTransfer = new DataTransfer();
         let preview;
