@@ -32,6 +32,8 @@ const { launchBrowser } = require("./browser.cjs");
           publicAddresses: ["203.0.113.5"],
         },
       ];
+      let tmuxAttached = true;
+      let tmuxChecks = 0;
       let forgetGate;
       let inventoryResponse = "empty";
       let releaseInventory;
@@ -293,6 +295,9 @@ const { launchBrowser } = require("./browser.cjs");
           const host = hosts.find((h) => h.id === path.split("/").at(-2));
           Object.assign(host, { username: "", hasCredentials: false });
           body = host;
+        } else if (path.startsWith("/api/ssh-sessions/") && path.endsWith("/tmux") && method === "GET") {
+          tmuxChecks++;
+          body = {active: tmuxAttached};
         } else if (path.endsWith("/tmux") && method === "PATCH") {
           const update = req.postDataJSON();
           assert.deepEqual(Object.keys(update), ["resumeTmux"]);
@@ -1014,8 +1019,14 @@ const { launchBrowser } = require("./browser.cjs");
       await page.waitForTimeout(50);
       assert(frames.some(frame=>Buffer.isBuffer(frame)&&frame.equals(Buffer.from([2,110]))),"tmux action must send Ctrl+B N to the focused terminal");
       assert.equal(await tab2.getAttribute("aria-selected"), "true", "tmux action must activate its target tab");
+      tmuxAttached = false;
+      const checksBeforeDetach = tmuxChecks;
+      const detachedCheck = page.waitForResponse(response => response.url().endsWith("/tmux") && response.request().method() === "GET");
       if (width===1440) await tab2.click({button:"right"});
       else await surface.getByRole("button",{name:/terminal actions$/}).click();
+      await detachedCheck;
+      assert(tmuxChecks > checksBeforeDetach, "Opening the menu must check fresh tmux attachment state");
+      assert.equal(await page.getByRole("menuitem",{name:"tmux",exact:true}).count(), 0, "Detached terminals must not offer tmux commands");
       await capture("tab-actions");
       await page.getByRole("menuitem", { name: "Rename" }).click();
       await rename.getByLabel("Title").fill("Build watch");
