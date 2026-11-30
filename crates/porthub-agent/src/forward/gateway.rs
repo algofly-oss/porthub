@@ -152,16 +152,24 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(socket: Socket, stream: S) ->
     let (mut read, mut write) = tokio::io::split(stream);
     let up = async {
         let mut bytes = [0u8; 16384];
+        let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            let n = read.read(&mut bytes).await?;
-            if n == 0 {
-                return Ok(());
-            }
-            tx.send(Message::Binary(bytes[..n].to_vec().into())).await?;
+            let message = tokio::select! {
+                result = read.read(&mut bytes) => {
+                    let n = result?;
+                    if n == 0 { return Ok(()); }
+                    Message::Binary(bytes[..n].to_vec().into())
+                }
+                _ = heartbeat.tick() => Message::Ping(Vec::new().into()),
+            };
+            tokio::time::timeout(Duration::from_secs(30), tx.send(message))
+                .await.context("Forward gateway write timed out")??;
         }
     };
     let down = async {
-        while let Some(message) = rx.next().await {
+        while let Some(message) = tokio::time::timeout(Duration::from_secs(65), rx.next())
+            .await.context("Forward gateway stopped responding")? {
             match message? {
                 Message::Binary(bytes) => write.write_all(&bytes).await?,
                 Message::Ping(_) | Message::Pong(_) => {}
@@ -172,4 +180,32 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(socket: Socket, stream: S) ->
         Ok(())
     };
     tokio::select! {result=up=>result,result=down=>result}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn idle_forward_sends_keepalive_without_injecting_tcp_bytes() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            anyhow::Ok(tokio_tungstenite::accept_async(stream).await?)
+        });
+        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}")).await?;
+        let mut server = server.await??;
+        let (wire, mut client) = tokio::io::duplex(1024);
+        let task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(bridge(socket, wire)));
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(2), server.next()).await?.context("Missing ping")??, Message::Ping(_)));
+        server.flush().await?;
+        server.send(Message::Binary(b"callback".to_vec().into())).await?;
+        let mut received = [0; 8];
+        tokio::time::timeout(Duration::from_secs(2), client.read_exact(&mut received)).await??;
+        assert_eq!(&received, b"callback");
+        server.close(None).await?;
+        tokio::time::timeout(Duration::from_secs(2), task).await???;
+        assert_eq!(client.read(&mut received).await?, 0);
+        Ok(())
+    }
 }

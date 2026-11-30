@@ -16,6 +16,7 @@ pub(super) async fn run(
     user: bool,
     cancel: CancellationToken,
 ) -> Result<()> {
+    let endpoints = format!("{listen} -> {connect}");
     let (listen, connect) = endpoint::pair(listen, connect)?;
     let listen_on_peer = listen.peer.is_some();
     let (remote, local) = if listen_on_peer {
@@ -64,7 +65,8 @@ pub(super) async fn run(
             .as_deref()
             .unwrap_or("Peer forwarding unavailable")
     );
-    println!("Forward ready. Press Ctrl+C to stop.");
+    let direction = if listen_on_peer { "remote" } else { "local" };
+    println!("Forward ready ({direction} listener): {endpoints}. Press Ctrl+C to stop.");
     transport::run(
         stream,
         listener,

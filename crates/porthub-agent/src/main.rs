@@ -190,7 +190,7 @@ enum Command {
     Usb(porthub_agent::usb::Args),
     /// Inspect native microphone/camera sources and local receiver capabilities.
     Media(porthub_agent::media::Args),
-    /// Forward a reachable TCP port to this machine; no SSH or remote agent required.
+    /// Forward TCP ports locally or between registered machines.
     #[command(visible_alias = "bind")]
     Forward(porthub_agent::forward::Args),
     #[command(hide = true)]
@@ -1781,6 +1781,15 @@ mod cli_tests {
         for action in ["ls","list","status","stop"] {
             assert!(Args::try_parse_from(["porthub","forward",action]).is_ok());
         }
+        for (listen, connect, privileged) in [
+            ("localhost:1455", "condor:1455", false),
+            ("condor:80", "localhost:8080", false),
+            ("localhost:80", "condor:8080", true),
+        ] {
+            let parsed = Args::try_parse_from(["porthub", "forward", listen, connect]).unwrap();
+            assert_eq!(requires_system_privileges(&parsed), privileged);
+        }
+        assert!(Args::try_parse_from(["porthub", "forward", "localhost:1455", "condor:1455", "--detach"]).is_err());
         assert!(Args::try_parse_from(["porthub","forward"]).is_err());
     }
 

@@ -159,12 +159,12 @@ async fn cli_both_directions_enforce_policy_and_release_loopback_listeners() -> 
             }));
             let (listen_endpoint, connect_endpoint) = if reverse {
                 (
-                    format!("condor:{listen}"),
+                    if mode == 1 { format!("condor/0.0.0.0:{listen}") } else { format!("condor:{listen}") },
                     format!("localhost:{destination}"),
                 )
             } else {
                 (
-                    format!("localhost:{listen}"),
+                    format!("0.0.0.0:{listen}"),
                     format!("condor/127.0.0.1:{destination}"),
                 )
             };
@@ -186,6 +186,7 @@ async fn cli_both_directions_enforce_policy_and_release_loopback_listeners() -> 
                 let output = cli.wait_with_output().await?;
                 anyhow::bail!("CLI failed: {}", String::from_utf8_lossy(&output.stderr));
             }
+            assert!(line.contains(if reverse { "remote listener" } else { "local listener" }));
             // Actual CLI -> authenticated local broker -> gateway -> receiving
             // agent, with destinations listening only on 127.0.0.1.
             let mut clients = tokio::task::JoinSet::new();
