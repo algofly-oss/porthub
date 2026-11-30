@@ -982,6 +982,15 @@ const { launchBrowser } = require("./browser.cjs");
         });
         await dev.detach();
       }
+      await page.getByRole("menuitem", {name:"tmux",exact:true}).click();
+      for (const name of ["Detach", "Previous window", "Next window", "New window"])
+        assert.equal(await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:new RegExp("^"+name)}).count(),1);
+      await capture("tmux-actions");
+      await page.getByRole("menu",{name:"tmux",exact:true}).getByRole("menuitem",{name:/^Next window/}).click();
+      await page.waitForTimeout(50);
+      assert(frames.some(frame=>Buffer.isBuffer(frame)&&frame.equals(Buffer.from([2,110]))),"tmux action must send Ctrl+B N to the focused terminal");
+      if (width===1440) await tab2.click({button:"right"});
+      else await surface.getByRole("button",{name:/terminal actions$/}).click();
       await capture("tab-actions");
       await page.getByRole("menuitem", { name: "Rename" }).click();
       await rename.getByLabel("Title").fill("Build watch");

@@ -25,6 +25,9 @@ export default function TabActions({
   onClose,
 }) {
   const element = useRef(null);
+  const tmuxMenu = useRef(null);
+  const tmuxTrigger = useRef(null);
+  const compact = window.innerWidth < 600;
   const [tmuxOpen, setTmuxOpen] = useState(false);
   useLayoutEffect(() => {
     const node = element.current,
@@ -35,6 +38,15 @@ export default function TabActions({
     node.style.top =
       Math.max(6, Math.min(menu.y, window.innerHeight - bounds.height - 6)) +
       "px";
+    if (tmuxOpen && !compact && tmuxMenu.current) {
+      const submenu = tmuxMenu.current;
+      const trigger = tmuxTrigger.current.getBoundingClientRect();
+      const parent = node.getBoundingClientRect();
+      const size = submenu.getBoundingClientRect();
+      submenu.style.left = (parent.right + size.width <= window.innerWidth - 6
+        ? parent.right - 2 : Math.max(6, parent.left - size.width + 2)) + "px";
+      submenu.style.top = Math.max(6, Math.min(trigger.top - 6, window.innerHeight - size.height - 6)) + "px";
+    }
     if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
   }, [menu, tmuxOpen]);
   useEffect(() => {
@@ -74,7 +86,7 @@ export default function TabActions({
       ref={element}
       role="menu"
       aria-label="Tab actions"
-      className="fixed z-[300] w-48 rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg"
+      className={`fixed z-[300] ${compact && tmuxOpen ? "w-72" : "w-52"} max-w-[calc(100vw-12px)] rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg`}
       onKeyDown={(e) => {
         if (e.key === "Escape" || e.key === "Tab") {
           if (e.key === "Escape") e.preventDefault();
@@ -99,8 +111,9 @@ export default function TabActions({
       }}
     >
       {onTmux && (
-        <>
+        <div onPointerLeave={event => { if (event.pointerType === "mouse" && !compact) setTmuxOpen(false); }}>
           <button
+            ref={tmuxTrigger}
             type="button"
             role="menuitem"
             aria-haspopup="menu"
@@ -117,7 +130,16 @@ export default function TabActions({
             <IconChevronRight size={14} className="ml-auto text-muted-foreground" />
           </button>
           {tmuxOpen && (
-            <div role="menu" aria-label="tmux" className="mb-1 ml-3 border-l border-border pl-1">
+            <div ref={tmuxMenu} role="menu" aria-label="tmux"
+              className={compact
+                ? "mb-1 mt-1 rounded-lg bg-accent/40 p-1"
+                : "fixed z-[301] w-64 rounded-xl border border-border bg-dialog p-1.5 shadow-lg"}
+              onKeyDown={event => {
+                if (event.key === "ArrowLeft" || event.key === "Escape") {
+                  event.preventDefault(); event.stopPropagation(); setTmuxOpen(false); tmuxTrigger.current?.focus();
+                }
+              }}
+            >
               {[
                 ["Detach", "d"],
                 ["Previous window", "p"],
@@ -128,7 +150,7 @@ export default function TabActions({
                   key={key}
                   type="button"
                   role="menuitem"
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
+                  className="flex w-full items-center justify-between gap-4 whitespace-nowrap rounded-md px-3 py-2.5 text-left text-sm hover:bg-accent focus-visible:bg-accent"
                   onClick={() => {
                     menu.trigger?.focus({ preventScroll: true });
                     onDismiss();
@@ -136,12 +158,12 @@ export default function TabActions({
                   }}
                 >
                   {label}
-                  <kbd className="text-xs text-muted-foreground">Ctrl+B {key}</kbd>
+                  <kbd className="shrink-0 font-mono text-[11px] text-muted-foreground">Ctrl+B {key}</kbd>
                 </button>
               ))}
             </div>
           )}
-        </>
+        </div>
       )}
       {items.map(([Icon, name, action, disabled]) => (
         <button
