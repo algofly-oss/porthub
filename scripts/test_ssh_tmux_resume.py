@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import pty
+import select
 import shlex
 import shutil
 import subprocess
@@ -58,6 +59,17 @@ class TmuxResumeTest(unittest.TestCase):
 
     def wait_for(self, condition):
         for _ in range(250):
+            # A browser continuously consumes PTY output. In particular, macOS's
+            # small PTY buffer can block the shell before it reaches the hook.
+            for _, fd in self.children:
+                for _ in range(16):
+                    if not select.select([fd], [], [], 0)[0]:
+                        break
+                    try:
+                        if not os.read(fd, 65536):
+                            break
+                    except OSError:
+                        break
             try:
                 if condition():
                     return
