@@ -105,6 +105,7 @@ pub(in super::super) fn router() -> Router<Arc<App>> {
         .route("/s/terminal/{token}/join", post(join))
         .route("/s/terminal/{token}/output", get(output))
         .route("/s/terminal/{token}/input", post(input))
+        .route("/s/terminal/{token}/tmux", get(tmux_status))
         .route("/s/terminal/{token}/image", post(paste_image).layer(DefaultBodyLimit::disable()))
         .route("/s/terminal/{token}/leave", post(leave))
         .route("/s/terminal/{token}/stream", get(stream))
@@ -390,6 +391,31 @@ fn credential(h: &HeaderMap) -> ApiResult<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or_else(participant_missing)
 }
+async fn tmux_status(
+    State(app): State<Arc<App>>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let (session, share) = shared(&app, &token)?;
+    let participant = {
+        let clients = share.current();
+        clients.get(credential(&headers)?).ok_or_else(participant_missing)?.cancel.clone()
+    };
+    if share.permission != "control" { return Ok(Json(json!({"active":false}))); }
+    if !session.scope.current(&app, session.owner).await? { return Err(invalid()); }
+    let _slot = session.tmux_slot.try_acquire().map_err(|_| unavailable())?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::TmuxStatus(reply)).map_err(|_| unavailable())?;
+    let active = tokio::select! {
+        biased;
+        _ = share.cancel.cancelled() => false,
+        _ = participant.cancelled() => false,
+        _ = session.cancel.cancelled() => false,
+        result = tokio::time::timeout(Duration::from_secs(4), result) => result.ok().and_then(Result::ok).unwrap_or(false),
+    };
+    Ok(Json(json!({"active":active})))
+}
+
 async fn paste_image(
     State(app): State<Arc<App>>,
     Path(token): Path<String>,

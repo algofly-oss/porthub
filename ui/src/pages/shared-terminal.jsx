@@ -9,6 +9,8 @@ import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/Us
 
 export default function GuestTerminal() {
   const container = useRef(null);
+  const [tmuxMenu, setTmuxMenu] = useState(null);
+  const tmuxInput = useRef(null);
   const [manifest, setManifest] = useState(null);
   const [name, setName] = useState("");
   const [joined, setJoined] = useState(false);
@@ -151,6 +153,22 @@ export default function GuestTerminal() {
           if (event.type === "keydown") input(Uint8Array.of(12));
           return false;
         });
+        tmuxInput.current = key => input(Uint8Array.of(2, key.charCodeAt(0)));
+        container.current.addEventListener("contextmenu", async event => {
+          if (manifest.permission !== "control") return;
+          event.preventDefault();
+          setTmuxMenu(null);
+          const response = await fetch(base + "/tmux", {
+            headers: { Authorization: `Bearer ${clientToken}` },
+            signal: controller.signal, cache: "no-store",
+          }).catch(() => null);
+          const state = await response?.json().catch(() => null);
+          if (!controller.signal.aborted && state?.active === true)
+            setTmuxMenu({ x: Math.max(6, Math.min(event.clientX, innerWidth - 230)), y: Math.max(6, Math.min(event.clientY, innerHeight - 190)) });
+        }, { signal: controller.signal });
+        const dismissTmux = () => setTmuxMenu(null);
+        document.addEventListener("pointerdown", dismissTmux, { signal: controller.signal });
+        document.addEventListener("keydown", dismissTmux, { signal: controller.signal });
         const writeOutput = terminalOutput(term, () => controller.signal.aborted);
         let replay = true;
         socket.onmessage = (event) => {
@@ -203,6 +221,8 @@ export default function GuestTerminal() {
     watch();
     return () => {
       controller.abort();
+      setTmuxMenu(null);
+      tmuxInput.current = null;
       resizeObserver?.disconnect();
       disposeClipboard?.();
       if (socket) {
@@ -217,6 +237,16 @@ export default function GuestTerminal() {
   }, [joined, manifest, name]);
   return (
     <>
+      {tmuxMenu && <div role="menu" aria-label="tmux" onPointerDown={event => event.stopPropagation()}
+        className="fixed z-[300] w-56 rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg"
+        style={{ left: tmuxMenu.x, top: tmuxMenu.y }}>
+        {[["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
+          <button key={key} type="button" role="menuitem"
+            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+            onClick={() => { tmuxInput.current?.(key); setTmuxMenu(null); }}>
+            {label}<kbd className="text-xs text-muted-foreground">Ctrl+B {key}</kbd>
+          </button>)}
+      </div>}
       <Head>
         <title>Shared terminal · PortHub</title>
         <meta name="robots" content="noindex,nofollow" />
