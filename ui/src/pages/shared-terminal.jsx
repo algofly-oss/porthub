@@ -1,3 +1,4 @@
+import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
@@ -14,6 +15,7 @@ export default function GuestTerminal() {
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState("Loading shared terminal…");
   const [closed, setClosed] = useState(false);
+  const [pasteStatus, setPasteStatus] = useState("");
   const [copySelection, setCopySelection] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -43,10 +45,11 @@ export default function GuestTerminal() {
   useEffect(() => {
     if (!joined || !manifest) return;
     const controller = new AbortController();
-    let socket, term, disposeClipboard, clientToken;
+    let socket, term, disposeClipboard, clientToken, resizeObserver;
     async function watch() {
       try {
         setStatus("Joining…");
+        setPasteStatus("");
         const base = location.pathname.replace(/\/$/, "");
         const response = await fetch(base + "/join", {
           method: "POST",
@@ -75,6 +78,28 @@ export default function GuestTerminal() {
           theme: terminalTheme(manifest.terminalTheme).colors,
         });
         term.open(container.current);
+        const { FitAddon } = await import("@xterm/addon-fit/lib/addon-fit.js");
+        if (controller.signal.aborted) return;
+        const fit = new FitAddon();
+        term.loadAddon(fit);
+        let lastClaim = 0;
+        function claimViewport() {
+          if (document.hidden || socket?.readyState !== WebSocket.OPEN) return;
+          if (performance.now() - lastClaim < 250) return;
+          const size = fit.proposeDimensions();
+          if (!size) return;
+          lastClaim = performance.now();
+          socket.send(JSON.stringify({ type: "resize", cols: Math.min(1000, size.cols), rows: Math.min(1000, size.rows) }));
+        }
+        for (const event of ["pointermove", "pointerdown", "keydown"])
+          container.current.addEventListener(event, claimViewport, { signal: controller.signal });
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden && socket?.readyState === WebSocket.OPEN)
+            socket.send(JSON.stringify({ type: "release_viewport" }));
+          else claimViewport();
+        }, { signal: controller.signal });
+        resizeObserver = new ResizeObserver(claimViewport);
+        resizeObserver.observe(container.current);
         disposeClipboard = attachTerminalClipboard(term, container.current, setCopySelection);
         const endpoint = new URL(base + "/stream", location.origin);
         endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -82,6 +107,33 @@ export default function GuestTerminal() {
         socket.binaryType = "arraybuffer";
         socket.onopen = () =>
           socket.send(JSON.stringify({ type: "join", clientToken }));
+        let ready = false;
+        if (manifest.permission === "control") {
+          function requireConnection() {
+            if (!ready || socket.readyState !== WebSocket.OPEN)
+              throw Error("Wait for the terminal to connect before pasting.");
+          }
+          attachImagePaste(container.current, {
+            signal: controller.signal,
+            status: setPasteStatus,
+            paste: text => {
+              requireConnection();
+              term.paste(text);
+            },
+            upload: async file => {
+              requireConnection();
+              const response = await fetch(base + "/image", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${clientToken}`, "Content-Type": file.type },
+                body: file,
+                signal: controller.signal,
+              });
+              const result = await response.json().catch(() => null);
+              if (!response.ok) throw Error(result?.detail || "Image transfer failed. Please try again.");
+              return result?.path;
+            },
+          });
+        }
         const encoder = new TextEncoder();
         function input(bytes) {
           if (manifest.permission !== "control" || socket.readyState !== WebSocket.OPEN) return;
@@ -91,6 +143,7 @@ export default function GuestTerminal() {
         term.onData((text) => input(encoder.encode(text)));
         term.onBinary((data) => input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
         term.attachCustomKeyEventHandler((event) => {
+          if (manifest.permission === "control" && isPasteKey(event)) return false;
           if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
               event.isComposing || event.key.toLowerCase() !== "l") return true;
           event.preventDefault();
@@ -121,7 +174,11 @@ export default function GuestTerminal() {
             )
               term.resize(frame.cols, frame.rows);
             setStatus(manifest.permission === "control" ? "Connected" : "Watching");
-            if (frame.type === "ready" && manifest.permission === "control") term.focus();
+            if (frame.type === "ready") {
+              ready = true;
+              if (manifest.permission === "control") term.focus();
+              claimViewport();
+            }
           }
         };
         socket.onclose = (event) => {
@@ -146,6 +203,7 @@ export default function GuestTerminal() {
     watch();
     return () => {
       controller.abort();
+      resizeObserver?.disconnect();
       disposeClipboard?.();
       if (socket) {
         socket.onclose = null;
@@ -179,11 +237,12 @@ export default function GuestTerminal() {
         {joined ? (
           <>
             <div className="min-h-0 flex-1 overflow-auto p-3" style={{ backgroundColor: terminalTheme(manifest.terminalTheme).colors.background }}>
-              <div ref={container} className="w-max" />
+              <div ref={container} className="h-full min-h-0 w-full" />
             </div>
             <span className="sr-only" role="status">
               {status}
             </span>
+            {pasteStatus && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{pasteStatus}</div>}
             {copySelection && <div className="flex items-center justify-end gap-2 px-3 py-1 text-xs">
               <span>Clipboard access is unavailable.</span>
               <Button size="sm" variant="ghost" onClick={async () => {

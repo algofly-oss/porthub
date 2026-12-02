@@ -201,14 +201,32 @@ const { launchBrowser } = require("./browser.cjs");
         });
       });
       let inputs = 0;
+      let inputText = "";
+      let imageUploads = 0;
+      const imagePath = "/tmp/.porthub-paste-fixture/image.png";
+      await guest.route("**" + guestPath + "/image", route => {
+        imageUploads++;
+        assert.equal(route.request().headers().authorization, "Bearer ephemeral-test");
+        assert.equal(route.request().headers()["content-type"], "image/png");
+        assert.deepEqual(route.request().postDataBuffer(), Buffer.from([1, 2, 3]));
+        return route.fulfill({ json: { path: imagePath } });
+      });
       await guest.routeWebSocket("**" + guestPath + "/stream", (ws) => {
         guestStream = ws;
         ws.onMessage((m) => {
           if (typeof m !== "string" || !m.startsWith("{")) {
             inputs++;
+            inputText += m.toString();
             return;
           }
-          assert.deepEqual(JSON.parse(m), {
+          const message = JSON.parse(m);
+          if (message.type === "resize") {
+            assert(message.cols > 0 && message.rows > 0);
+            ws.send(JSON.stringify({ type: "size", cols: message.cols, rows: message.rows }));
+            return;
+          }
+          if (message.type === "release_viewport") return;
+          assert.deepEqual(message, {
             type: "join",
             clientToken: "ephemeral-test",
           });
@@ -239,6 +257,19 @@ const { launchBrowser } = require("./browser.cjs");
       else {
         await new Promise(resolve => setTimeout(resolve, 100));
         assert(inputs >= 6, "Control guest forwards typed characters into the terminal socket");
+      }
+      await guest.locator(".xterm-helper-textarea").evaluate(element => {
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([new Uint8Array([1, 2, 3])], "image.png", { type: "image/png" }));
+        element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      });
+      if (permission === "control") {
+        await guest.waitForTimeout(200);
+        assert.equal(imageUploads, 1);
+        assert(inputText.includes(imagePath), "Paste inserts the staged image reference into the shared terminal");
+      } else {
+        assert.equal(imageUploads, 0);
+        assert.equal(inputs, 0);
       }
       assert.equal(
         await guest.evaluate(() => document.documentElement.scrollWidth),

@@ -810,7 +810,7 @@ export default function Terminals({ owner, active }) {
   function dropType(target, clientX) {
     const r = target.getBoundingClientRect(),
       x = (clientX - r.x) / r.width;
-    return x < 0.25 ? "before" : x > 0.75 ? "after" : "merge";
+    return x < 0.5 ? "before" : "after";
   }
   function headerTarget(element, x) {
     const header = element?.closest("[data-ssh-header]");

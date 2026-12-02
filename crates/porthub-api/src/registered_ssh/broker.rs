@@ -333,10 +333,14 @@ pub(super) async fn paste_image(
     Path(id): Path<Uuid>,
     request: axum::extract::Request,
 ) -> ApiResult<Json<Value>> {
-    static UPLOADS: Semaphore = Semaphore::const_new(4);
     let owner = owner(&app, request.headers()).await?;
     let session = app.registered_shells.find(owner,id)?;
     if !session.scope.current(&app,owner).await? {return Err(missing());}
+    stage_image(&session, request).await
+}
+
+async fn stage_image(session: &Session, request: axum::extract::Request) -> ApiResult<Json<Value>> {
+    static UPLOADS: Semaphore = Semaphore::const_new(4);
     let busy = || ApiError::new(StatusCode::TOO_MANY_REQUESTS,"An image is already uploading. Try again shortly.");
     let _global = UPLOADS.try_acquire().map_err(|_|busy())?;
     let _session = session.image_slot.try_acquire().map_err(|_|busy())?;

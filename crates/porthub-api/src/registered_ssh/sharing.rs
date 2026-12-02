@@ -105,6 +105,7 @@ pub(in super::super) fn router() -> Router<Arc<App>> {
         .route("/s/terminal/{token}/join", post(join))
         .route("/s/terminal/{token}/output", get(output))
         .route("/s/terminal/{token}/input", post(input))
+        .route("/s/terminal/{token}/image", post(paste_image).layer(DefaultBodyLimit::disable()))
         .route("/s/terminal/{token}/leave", post(leave))
         .route("/s/terminal/{token}/stream", get(stream))
         .layer(DefaultBodyLimit::max(256 * 1024))
@@ -299,7 +300,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
             "Use Authorization: Bearer <clientToken> for output, input and leave. GET output?cursor=0&waitMs=20000; response text is a readable ANSI preview and data is exact base64 bytes. Continue with cursor=nextCursor. Poll at least every 20 seconds to retain presence. If truncated is true, earlier history is no longer retained.",
             "For control permission, POST input with {\"sequence\":1,\"text\":\"pwd\\n\"}. Increment sequence after acceptance. Retry a lost response with the identical sequence and text; it will not execute twice. Text is raw terminal input, newline presses Enter, \\u0003 sends Ctrl+C. Maximum input 32768 UTF-8 bytes. Read permission cannot send input.",
             "POST leave with no body when finished; this disconnects only you, not the shared shell. The owner can revoke access immediately. A 404 means the link or terminal ended; a 401 means rejoin with this link. After rejoining, inspect output before retrying any unacknowledged command from the old participant. A link never opens a replacement shell after a gateway restart.",
-            "Browser clients may connect stream as WebSocket and send {\"type\":\"join\",\"clientToken\":\"...\"} first. Binary frames are terminal output and, with control permission, input. ready/size JSON frames set the owner's terminal geometry; guests must not resize the shared PTY."
+            "Browser clients may connect stream as WebSocket and send {\"type\":\"join\",\"clientToken\":\"...\"} first. Binary frames are terminal output and, with control permission, input. ready/size JSON frames set the owner's terminal geometry; All guests may send resize frames with cols/rows to claim the viewport and release_viewport when hidden. Read-only guests cannot send terminal input."
         ]
     })
 }
@@ -389,6 +390,38 @@ fn credential(h: &HeaderMap) -> ApiResult<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or_else(participant_missing)
 }
+async fn paste_image(
+    State(app): State<Arc<App>>,
+    Path(token): Path<String>,
+    request: Request,
+) -> ApiResult<Json<Value>> {
+    let headers = request.headers();
+    access::check_origin(headers, &Method::POST)?;
+    let (session, share) = shared(&app, &token)?;
+    if share.permission != "control" {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "This terminal share is view-only."));
+    }
+    let participant = {
+        let clients = share.current();
+        let client = clients.get(credential(headers)?).ok_or_else(participant_missing)?;
+        if !client.socket {
+            return Err(participant_missing());
+        }
+        client.cancel.clone()
+    };
+    if !session.scope.current(&app, session.owner).await? {
+        session.retire();
+        return Err(invalid());
+    }
+    tokio::select! {
+        biased;
+        _ = share.cancel.cancelled() => Err(invalid()),
+        _ = participant.cancelled() => Err(participant_missing()),
+        _ = session.cancel.cancelled() => Err(invalid()),
+        result = stage_image(&session, request) => result,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Keystrokes {
@@ -545,6 +578,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
         c.seen = Instant::now();
         c.cancel.clone()
     };
+    let viewer_id = Uuid::new_v4();
     let (mut sink, mut source) = ws.split();
     // Independent readers/writers prevent a busy output stream from starving input.
     let read = async {
@@ -563,6 +597,21 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
                     if let Some(c) = share.current().get_mut(&hello.client_token) {
                         c.seen = Instant::now();
                     }
+                }
+                Message::Text(text) => {
+                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                        match value.get("type").and_then(Value::as_str) {
+                            Some("resize") => {
+                                let dimensions = value.get("cols").and_then(Value::as_u64)
+                                    .zip(value.get("rows").and_then(Value::as_u64))
+                                    .filter(|(cols, rows)| (1..=1000).contains(cols) && (1..=1000).contains(rows));
+                                let Some((cols, rows)) = dimensions else { return true; };
+                                if !s.viewport(viewer_id, Some((cols as u16, rows as u16))) { return false; }
+                            },
+                            Some("release_viewport") => { s.viewport(viewer_id, None); },
+                            _ => return true,
+                        }
+                    } else { return true; }
                 }
                 Message::Ping(_) | Message::Pong(_) => {}
                 Message::Close(_) => return false,
@@ -621,6 +670,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
         policy = read => policy,
         _ = write => false,
     };
+    s.viewport(viewer_id, None);
     if let Some(client) = share.current().remove(&hello.client_token) {
         client.cancel.cancel();
     }
