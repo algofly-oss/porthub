@@ -27,6 +27,7 @@ pub(super) struct Share {
     streams: Arc<Semaphore>,
     permission: String,
     pin_hash: Option<String>,
+    owner_pin: Option<String>,
     pin_attempt: Mutex<Option<Instant>>,
     browser_sessions: Mutex<VecDeque<String>>,
 }
@@ -68,7 +69,7 @@ impl Share {
         clients
     }
     fn info(&self) -> Value {
-        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission,"pinRequired":self.pin_hash.is_some()})
+        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission,"pinRequired":self.pin_hash.is_some(),"pin":self.owner_pin})
     }
 }
 async fn owned(app: &Arc<App>, h: &HeaderMap, id: Uuid) -> ApiResult<Arc<Session>> {
@@ -190,6 +191,7 @@ async fn create_share(
             streams: Arc::new(Semaphore::new(MAX_CLIENTS * 2)),
             permission: req.permission,
             pin_hash,
+            owner_pin: req.pin.filter(|value| !value.is_empty()),
             pin_attempt: Mutex::new(None),
             browser_sessions: Mutex::new(VecDeque::new()),
         })

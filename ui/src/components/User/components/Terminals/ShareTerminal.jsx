@@ -15,6 +15,7 @@ import { writeTerminalClipboard } from "./clipboard.mjs";
 
 export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpen }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
+  const [showPin, setShowPin] = useState(false);
   const [pin, setPin] = useState("");
   const [share, setShare] = useState(null);
   const [people, setPeople] = useState([]);
@@ -37,6 +38,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
       .then(({ data }) => {
         if (!controller.signal.aborted) {
           setShare(data);
+          setShowPin(false);
           setError("");
         }
       })
@@ -164,7 +166,17 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                       {copied ? "Copied" : "Copy link"}
                     </Button>
                   </div>
-                  <p className="text-xs leading-5 text-muted-foreground">Anyone with this link can join. No account needed.</p>
+                  <div className="space-y-2 pt-2">
+                    <p className="text-xs font-medium">{share.pinRequired ? "PIN protection active" : "No PIN protection"}</p>
+                    {share.pinRequired && share.pin && <div className="flex items-center gap-2 rounded-lg bg-control px-3 py-1">
+                      <span aria-label="Share PIN" className="flex-1 font-mono text-sm tracking-widest">{showPin ? share.pin : "•".repeat(share.pin.length)}</span>
+                      <Button size="sm" variant="ghost" onClick={() => setShowPin(value => !value)}>{showPin ? "Hide PIN" : "Show PIN"}</Button>
+                      <Button size="sm" variant="ghost" onClick={async () => {
+                        if (!await writeTerminalClipboard(share.pin)) setError("Could not copy the PIN.");
+                      }}>Copy PIN</Button>
+                    </div>}
+                  </div>
+                  <p className="text-xs leading-5 text-muted-foreground">{share.pinRequired ? "Guests need the link and PIN to join." : "Anyone with this link can join. No account needed."}</p>
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -196,7 +208,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                 <span>PIN (optional)</span>
                 <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={12}
                   value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, ""))}
-                  className="h-10 w-full rounded-lg bg-control px-3 text-sm" placeholder="4–12 digits" />
+                  className="h-10 w-full rounded-lg border-0 bg-control px-3 text-sm outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0" placeholder="4–12 digits" />
               </label>}
               {url && (
                 <div className="space-y-2">

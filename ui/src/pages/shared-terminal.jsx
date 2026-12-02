@@ -324,7 +324,7 @@ export default function GuestTerminal() {
                   <span>PIN</span>
                   <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} required
                     value={pin} onChange={event => setPin(event.target.value)}
-                    className="h-11 w-full rounded-lg bg-control px-3" />
+                    className="h-11 w-full rounded-lg border-0 bg-control px-3 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0" />
                 </label>}
                 {status && <p role="alert" className="text-sm text-muted-foreground">{status}</p>}
                 <Button type="submit">Join terminal</Button>
