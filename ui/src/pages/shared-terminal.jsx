@@ -1,3 +1,4 @@
+import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +13,7 @@ export default function GuestTerminal() {
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
   const [manifest, setManifest] = useState(null);
-  const [pin, setPin] = useState("");
+  const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [joined, setJoined] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -63,7 +64,7 @@ export default function GuestTerminal() {
         const response = await fetch(base + "/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser", ...(pin ? {pin} : {}), ...(saved?.token ? {resumeToken: saved.token} : {}) }),
+          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser", ...(password ? {password} : {}), ...(saved?.token ? {resumeToken: saved.token} : {}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
@@ -248,7 +249,7 @@ export default function GuestTerminal() {
         method: "POST", headers: { Authorization: `Bearer ${clientToken}` }, keepalive: true,
       }).catch(() => {});
     };
-  }, [joined, manifest, name, pin]);
+  }, [joined, manifest, name, password]);
   return (
     <>
       {tmuxMenu && <div role="menu" aria-label="tmux" onPointerDown={event => event.stopPropagation()}
@@ -320,12 +321,11 @@ export default function GuestTerminal() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
-                {manifest.pinRequired && <label className="block space-y-2 text-sm">
-                  <span>PIN</span>
-                  <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} required
-                    value={pin} onChange={event => setPin(event.target.value)}
-                    className="h-11 w-full rounded-lg border-0 bg-control px-3 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0" />
-                </label>}
+                {manifest.passwordRequired && <div className="space-y-2 text-sm">
+                  <label htmlFor="join-password">Password</label>
+                  <SharePasswordField id="join-password" autoComplete="current-password" required
+                    value={password} onChange={event => setPassword(event.target.value)} />
+                </div>}
                 {status && <p role="alert" className="text-sm text-muted-foreground">{status}</p>}
                 <Button type="submit">Join terminal</Button>
               </form>

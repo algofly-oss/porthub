@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { Switch } from "@mantine/core";
+import SharePasswordField from "./SharePasswordField";
+import { generateSharePassword, validSharePassword } from "./share-password.mjs";
 import {
   IconCopy,
+  IconRefresh,
   IconCheck,
   IconEye,
   IconLoader2,
@@ -15,8 +19,8 @@ import { writeTerminalClipboard } from "./clipboard.mjs";
 
 export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpen }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
-  const [showPin, setShowPin] = useState(false);
-  const [pin, setPin] = useState("");
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [password, setPassword] = useState("");
   const [share, setShare] = useState(null);
   const [people, setPeople] = useState([]);
   const [error, setError] = useState("");
@@ -38,7 +42,6 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
       .then(({ data }) => {
         if (!controller.signal.aborted) {
           setShare(data);
-          setShowPin(false);
           setError("");
         }
       })
@@ -76,12 +79,16 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
     };
   }, [base, share?.active, open]);
   async function change(revoke) {
+    if (!revoke && passwordEnabled && !validSharePassword(password)) {
+      setError("Use a password of 4–1,024 characters.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const { data } = revoke
         ? await axios.delete(base + "/share")
-        : await axios.post(base + "/share", { permission: allowControl ? "control" : "read", ...(pin ? {pin} : {}) });
+        : await axios.post(base + "/share", { permission: allowControl ? "control" : "read", ...(passwordEnabled ? {password} : {}) });
       if (!running.current) return;
       setShare(revoke ? { active: false } : data);
       setPeople([]);
@@ -167,16 +174,15 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                     </Button>
                   </div>
                   <div className="space-y-2 pt-2">
-                    <p className="text-xs font-medium">{share.pinRequired ? "PIN protection active" : "No PIN protection"}</p>
-                    {share.pinRequired && share.pin && <div className="flex items-center gap-2 rounded-lg bg-control px-3 py-1">
-                      <span aria-label="Share PIN" className="flex-1 font-mono text-sm tracking-widest">{showPin ? share.pin : "•".repeat(share.pin.length)}</span>
-                      <Button size="sm" variant="ghost" onClick={() => setShowPin(value => !value)}>{showPin ? "Hide PIN" : "Show PIN"}</Button>
-                      <Button size="sm" variant="ghost" onClick={async () => {
-                        if (!await writeTerminalClipboard(share.pin)) setError("Could not copy the PIN.");
-                      }}>Copy PIN</Button>
+                    <p className="text-xs font-medium">{share.passwordRequired ? "Password protection active" : "No password protection"}</p>
+                    {share.passwordRequired && share.password && <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1"><SharePasswordField aria-label="Share password" value={share.password} readOnly autoComplete="off" /></div>
+                      <Button size="icon" variant="ghost" aria-label="Copy password" title="Copy password" onClick={async () => {
+                        if (!await writeTerminalClipboard(share.password)) setError("Could not copy the password.");
+                      }}><IconCopy size={18} /></Button>
                     </div>}
                   </div>
-                  <p className="text-xs leading-5 text-muted-foreground">{share.pinRequired ? "Guests need the link and PIN to join." : "Anyone with this link can join. No account needed."}</p>
+                  <p className="text-xs leading-5 text-muted-foreground">{share.passwordRequired ? "Guests need the link and password to join." : "Anyone with this link can join. No account needed."}</p>
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -204,12 +210,31 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </p>
                 </div>
               )}
-              {!url && <label className="block space-y-2 text-xs">
-                <span>PIN (optional)</span>
-                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={12}
-                  value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, ""))}
-                  className="h-10 w-full rounded-lg border-0 bg-control px-3 text-sm outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0" placeholder="4–12 digits" />
-              </label>}
+              {!url && <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="share-password-enabled" className="text-sm font-medium">Password protection</label>
+                  <Switch id="share-password-enabled" role="switch" size="sm" checked={passwordEnabled} disabled={busy}
+                    onChange={event => {
+                      const enabled = event.currentTarget.checked;
+                      setPasswordEnabled(enabled);
+                      if (enabled && !password) setPassword(generateSharePassword());
+                      setError("");
+                    }} />
+                </div>
+                {passwordEnabled && <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="share-password" className="text-xs font-medium">Password</label>
+                    <Button type="button" size="sm" variant="ghost" disabled={busy}
+                      onClick={() => { setPassword(generateSharePassword()); setError(""); }}>
+                      <IconRefresh size={15} />Generate random
+                    </Button>
+                  </div>
+                  <SharePasswordField id="share-password" value={password} autoComplete="new-password"
+                    aria-describedby="share-password-help" disabled={busy}
+                    onChange={event => { setPassword(event.target.value); setError(""); }} />
+                  <p id="share-password-help" className="text-xs text-muted-foreground">4–1,024 characters. Share it separately from the link.</p>
+                </div>}
+              </div>}
               {url && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs"><span className="font-medium">Connected guests</span><span className="tabular-nums text-muted-foreground">{people.length}</span></div>

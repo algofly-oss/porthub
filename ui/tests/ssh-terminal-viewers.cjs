@@ -42,6 +42,8 @@ const { launchBrowser } = require("./browser.cjs");
       const virtualProfile = { ...host, id: "virtual-profile", name: "miro-via-luna", machineId: "virtual-machine" };
       const virtualMachine = { id: "virtual-machine", name: "miro-via-luna", kind: "virtual_host", privateAddresses: ["miro-via-luna.phub"] };
       let share = false;
+      let sharePassword;
+      const customPassword = "My phrase 🔐 + symbols! " + "x".repeat(80);
       let guestStream;
       await page.route("**/api/**", async (route) => {
         const req = route.request(),
@@ -62,13 +64,14 @@ const { launchBrowser } = require("./browser.cjs");
         else if (url.pathname.endsWith("/share")) {
           if (req.method() === "POST") {
             assert.equal(req.postDataJSON().permission, permission);
+            sharePassword = req.postDataJSON().password;
             share = true;
           }
           if (req.method() === "DELETE") share = false;
           json = {
             active: share,
             url: share ? guestUrl : null,
-            permission,
+            permission, passwordRequired: !!sharePassword, password: sharePassword,
           };
         } else if (url.pathname.endsWith("/participants"))
           json = {
@@ -148,7 +151,51 @@ const { launchBrowser } = require("./browser.cjs");
       await capture(page, "share-options");
       if (permission === "read") await dialog.getByRole("radio", { name: "View only" }).click();
       assert.equal(await dialog.getByRole("radio", { name: "Can control" }).getAttribute("aria-checked"), String(permission === "control"));
+      const checkBorder = async input => {
+        await input.focus();
+        const css = await input.evaluate(el => { const s = getComputedStyle(el); return { border: s.borderTopWidth, outline: s.outlineStyle, shadow: s.boxShadow }; });
+        assert.equal(css.border, "0px"); assert.equal(css.outline, "none");
+        assert(!css.shadow.includes("1px") && !css.shadow.includes("2px"), JSON.stringify(css));
+      };
+      if (permission === "control") {
+        await dialog.getByRole("switch", { name: "Password protection" }).check();
+        const password = dialog.getByLabel("Password", { exact: true });
+        const first = await password.inputValue();
+        assert.equal(first.length, 20, "Enabling protection prefills a random password");
+        await dialog.getByRole("button", { name: "Generate random" }).click();
+        const second = await password.inputValue();
+        assert.notEqual(first, second);
+        await dialog.getByRole("button", { name: "Generate random" }).click();
+        assert.notEqual(second, await password.inputValue());
+        await password.fill("abc");
+        await dialog.getByRole("button", { name: "Create link" }).click();
+        await dialog.getByRole("alert").getByText("Use a password of 4–1,024 characters.").waitFor();
+        assert.equal(share, false);
+        await password.fill(customPassword);
+        assert.equal(await password.getAttribute("type"), "password");
+        await dialog.getByRole("button", { name: "Show password", exact: true }).click();
+        assert.equal(await password.getAttribute("type"), "text");
+        assert.equal(await password.inputValue(), customPassword);
+        await dialog.getByRole("button", { name: "Hide password", exact: true }).click();
+        await checkBorder(password);
+        await capture(page, "password-owner-input");
+        await dialog.getByRole("switch", { name: "Password protection" }).uncheck();
+        await dialog.getByRole("switch", { name: "Password protection" }).check();
+        assert.equal(await password.inputValue(), customPassword, "Toggling protection preserves the custom password");
+      }
       await dialog.getByRole("button", { name: "Create link" }).click();
+      await dialog.getByText(sharePassword ? "Password protection active" : "No password protection", { exact: true }).waitFor();
+      if (sharePassword) {
+        assert.equal(sharePassword, customPassword);
+        const ownerPassword = dialog.getByLabel("Share password");
+        assert.equal(await ownerPassword.getAttribute("type"), "password");
+        await dialog.getByRole("button", { name: "Show password", exact: true }).click();
+        assert.equal(await ownerPassword.getAttribute("type"), "text");
+        assert.equal(await ownerPassword.inputValue(), customPassword);
+        await dialog.getByRole("button", { name: "Copy password", exact: true }).waitFor();
+        await capture(page, "password-owner-reveal");
+        await dialog.getByRole("button", { name: "Hide password", exact: true }).click();
+      }
       await dialog.getByText("Review agent").waitFor();
       assert.equal(
         await dialog.getByLabel("Shared terminal URL").inputValue(),
@@ -187,7 +234,7 @@ const { launchBrowser } = require("./browser.cjs");
         return route.fulfill({
           json: {
             name: "Shared terminal",
-            permission,
+            passwordRequired: !!sharePassword, permission,
             terminalTheme: host.terminalTheme,
             cols: 90,
             rows: 24,
@@ -195,7 +242,11 @@ const { launchBrowser } = require("./browser.cjs");
         });
       });
       await guest.route("**" + guestPath + "/join", (route) => {
-        assert.equal(route.request().postDataJSON().displayName, "Alex");
+        const request = route.request().postDataJSON();
+        assert.equal(request.displayName, "Alex");
+        if (sharePassword && !request.resumeToken) {
+          if (request.password !== sharePassword) return route.fulfill({ status: 401, json: {detail: "Incorrect password."} });
+        }
         return route.fulfill({
           json: { participantId: "person", clientToken: "ephemeral-test", resumeToken: "remembered-browser-session" },
         });
@@ -246,6 +297,20 @@ const { launchBrowser } = require("./browser.cjs");
       assert.deepEqual(guestGeometry, { height: 900, header: 48 });
       await capture(guest, "share-guest-landing");
       await guest.getByLabel("Display name").fill("Alex");
+      if (sharePassword) {
+        const password = guest.getByLabel("Password", {exact:true});
+        await password.fill("wrong-password");
+        await guest.getByRole("button", { name: "Join terminal" }).click();
+        await guest.getByRole("alert").getByText("Incorrect password.").waitFor();
+        await password.fill(customPassword);
+        assert.equal(await password.getAttribute("type"), "password");
+        await guest.getByRole("button", {name:"Show password", exact:true}).click();
+        assert.equal(await password.getAttribute("type"), "text");
+        assert.equal(await password.inputValue(), customPassword);
+        await guest.getByRole("button", {name:"Hide password", exact:true}).click();
+        await checkBorder(password);
+        await capture(guest, "password-guest-input");
+      }
       await guest.getByRole("button", { name: "Join terminal" }).click();
       await guest
         .locator(".xterm-rows")
