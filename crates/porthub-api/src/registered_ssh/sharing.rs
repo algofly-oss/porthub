@@ -26,6 +26,8 @@ pub(super) struct Share {
     clients: Mutex<HashMap<String, Client>>,
     streams: Arc<Semaphore>,
     permission: String,
+    pin_hash: Option<String>,
+    pin_attempt: Mutex<Option<Instant>>,
 }
 struct Client {
     id: Uuid,
@@ -65,7 +67,7 @@ impl Share {
         clients
     }
     fn info(&self) -> Value {
-        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission})
+        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission,"pinRequired":self.pin_hash.is_some()})
     }
 }
 async fn owned(app: &Arc<App>, h: &HeaderMap, id: Uuid) -> ApiResult<Arc<Session>> {
@@ -142,6 +144,8 @@ async fn status(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateGrant {
+    #[serde(default)]
+    pin: Option<String>,
     #[serde(default = "control")]
     permission: String,
 }
@@ -158,11 +162,20 @@ async fn create_share(
     if !matches!(req.permission.as_str(), "read" | "control") {
         return Err(ApiError::bad_request("Select read or control permission."));
     }
+    let pin = req.pin.as_deref().filter(|value| !value.is_empty());
+    if pin.is_some_and(|value| !(4..=12).contains(&value.len()) || !value.bytes().all(|byte| byte.is_ascii_digit())) {
+        return Err(ApiError::bad_request("Use a PIN of 4–12 digits."));
+    }
+    let pin_hash = if let Some(pin) = pin {
+        let pin = pin.to_owned();
+        Some(tokio::task::spawn_blocking(move || bcrypt::hash(pin, 10)).await
+            .map_err(|_| unavailable())?.map_err(|_| unavailable())?)
+    } else { None };
     let mut state = session.share.lock().unwrap();
     // Changing permissions rotates the capability and disconnects all old clients.
     if state
         .as_ref()
-        .is_some_and(|s| s.permission != req.permission)
+        .is_some_and(|s| s.permission != req.permission || pin_hash.is_some() || (req.pin.is_some() && s.pin_hash.is_some()))
     {
         if let Some(old) = state.take() {
             old.cancel.cancel();
@@ -175,6 +188,8 @@ async fn create_share(
             clients: Default::default(),
             streams: Arc::new(Semaphore::new(MAX_CLIENTS * 2)),
             permission: req.permission,
+            pin_hash,
+            pin_attempt: Mutex::new(None),
         })
     });
     Ok(Json(grant.info()))
@@ -292,7 +307,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
     let (cols, rows) = *s.dimensions.borrow();
     let base = format!("/s/terminal/{token}");
     json!({
-        "protocol":"porthub-terminal-v1", "name":"Shared terminal", "permission":share.permission,
+        "pinRequired":share.pin_hash.is_some(), "protocol":"porthub-terminal-v1", "name":"Shared terminal", "permission":share.permission,
         "cols":cols,"rows":rows,"join":format!("{base}/join"),"output":format!("{base}/output"),
         "input":format!("{base}/input"),"leave":format!("{base}/leave"),"stream":format!("{base}/stream"),
         "instructions":[
@@ -308,6 +323,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Join {
+    pin: Option<String>,
     display_name: Option<String>,
     kind: Option<String>,
 }
@@ -319,6 +335,21 @@ async fn join(
 ) -> ApiResult<Json<Value>> {
     access::check_origin(&h, &Method::POST)?;
     let (_, share) = shared(&app, &token)?;
+    if let Some(hash) = &share.pin_hash {
+        {
+            let mut attempt = share.pin_attempt.lock().unwrap();
+            if attempt.is_some_and(|last| last.elapsed() < Duration::from_secs(1)) {
+                return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Wait a moment before trying the PIN again."));
+            }
+            *attempt = Some(Instant::now());
+        }
+        let hash = hash.clone();
+        let pin = req.pin.clone().unwrap_or_default();
+        if pin.len() > 12 || !tokio::task::spawn_blocking(move || bcrypt::verify(pin, &hash).unwrap_or(false)).await.map_err(|_| unavailable())? {
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Incorrect PIN."));
+        }
+        if share.cancel.is_cancelled() { return Err(invalid()); }
+    }
     let kind = req.kind.as_deref().unwrap_or("browser");
     if !matches!(kind, "browser" | "agent") {
         return Err(ApiError::bad_request("Invalid participant kind."));

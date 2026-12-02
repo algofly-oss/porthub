@@ -15,6 +15,7 @@ import { writeTerminalClipboard } from "./clipboard.mjs";
 
 export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpen }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
+  const [pin, setPin] = useState("");
   const [share, setShare] = useState(null);
   const [people, setPeople] = useState([]);
   const [error, setError] = useState("");
@@ -78,7 +79,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
     try {
       const { data } = revoke
         ? await axios.delete(base + "/share")
-        : await axios.post(base + "/share", { permission: allowControl ? "control" : "read" });
+        : await axios.post(base + "/share", { permission: allowControl ? "control" : "read", ...(pin ? {pin} : {}) });
       if (!running.current) return;
       setShare(revoke ? { active: false } : data);
       setPeople([]);
@@ -191,6 +192,12 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </p>
                 </div>
               )}
+              {!url && <label className="block space-y-2 text-xs">
+                <span>PIN (optional)</span>
+                <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={12}
+                  value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, ""))}
+                  className="h-10 w-full rounded-lg bg-control px-3 text-sm" placeholder="4–12 digits" />
+              </label>}
               {url && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs"><span className="font-medium">Connected guests</span><span className="tabular-nums text-muted-foreground">{people.length}</span></div>

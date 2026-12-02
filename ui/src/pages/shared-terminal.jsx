@@ -12,6 +12,7 @@ export default function GuestTerminal() {
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
   const [manifest, setManifest] = useState(null);
+  const [pin, setPin] = useState("");
   const [name, setName] = useState("");
   const [joined, setJoined] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -56,13 +57,14 @@ export default function GuestTerminal() {
         const response = await fetch(base + "/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser" }),
+          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser", ...(pin ? {pin} : {}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
           if (response.status === 404 || response.status === 410)
             setClosed(true);
-          throw new Error("Could not join this terminal.");
+          const error = await response.json().catch(() => null);
+          throw new Error(error?.detail || "Could not join this terminal.");
         }
         ({ clientToken } = await response.json());
         const { Terminal } = await import("@xterm/xterm/lib/xterm.js");
@@ -163,7 +165,7 @@ export default function GuestTerminal() {
             signal: controller.signal, cache: "no-store",
           }).catch(() => null);
           const state = await response?.json().catch(() => null);
-          if (!controller.signal.aborted && state?.active === true)
+          if (!controller.signal.aborted && response?.ok && state?.active === true)
             setTmuxMenu({ x: Math.max(6, Math.min(event.clientX, innerWidth - 230)), y: Math.max(6, Math.min(event.clientY, innerHeight - 190)) });
         }, { signal: controller.signal });
         const dismissTmux = () => setTmuxMenu(null);
@@ -214,7 +216,6 @@ export default function GuestTerminal() {
         if (!controller.signal.aborted) {
           setStatus(e.message);
           setJoined(false);
-          setManifest(null);
         }
       }
     }
@@ -234,7 +235,7 @@ export default function GuestTerminal() {
         method: "POST", headers: { Authorization: `Bearer ${clientToken}` }, keepalive: true,
       }).catch(() => {});
     };
-  }, [joined, manifest, name]);
+  }, [joined, manifest, name, pin]);
   return (
     <>
       {tmuxMenu && <div role="menu" aria-label="tmux" onPointerDown={event => event.stopPropagation()}
@@ -306,6 +307,13 @@ export default function GuestTerminal() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
+                {manifest.pinRequired && <label className="block space-y-2 text-sm">
+                  <span>PIN</span>
+                  <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} required
+                    value={pin} onChange={event => setPin(event.target.value)}
+                    className="h-11 w-full rounded-lg bg-control px-3" />
+                </label>}
+                {status && <p role="alert" className="text-sm text-muted-foreground">{status}</p>}
                 <Button type="submit">Join terminal</Button>
               </form>
             ) : (
