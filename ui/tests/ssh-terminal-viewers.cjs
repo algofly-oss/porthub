@@ -197,7 +197,7 @@ const { launchBrowser } = require("./browser.cjs");
       await guest.route("**" + guestPath + "/join", (route) => {
         assert.equal(route.request().postDataJSON().displayName, "Alex");
         return route.fulfill({
-          json: { participantId: "person", clientToken: "ephemeral-test" },
+          json: { participantId: "person", clientToken: "ephemeral-test", resumeToken: "remembered-browser-session" },
         });
       });
       let inputs = 0;
@@ -286,6 +286,10 @@ const { launchBrowser } = require("./browser.cjs");
       await capture(page, "share-revoke-confirmation");
       await confirmation.getByRole("button", { name: "Revoke link", exact: true }).click();
       await dialog.getByRole("button", { name: "Create link" }).waitFor();
+      await guest.reload();
+      await guest.locator(".xterm-rows").getByText("Live terminal output").waitFor();
+      assert.equal(await guest.getByRole("button", { name: "Join terminal", exact: true }).count(), 0,
+        "An authenticated browser tab resumes after refresh without another join prompt");
       await guestStream.close({ code: 1008, reason: "Revoked" });
       await guest.getByText("This sharing session has ended.").waitFor();
       await page.bringToFront();

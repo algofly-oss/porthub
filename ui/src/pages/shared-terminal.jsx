@@ -38,6 +38,10 @@ export default function GuestTerminal() {
         if (controller.signal.aborted) return;
         setManifest(data);
         setStatus("");
+        try {
+          const saved = JSON.parse(sessionStorage.getItem("porthub-share:" + location.pathname) || "null");
+          if (saved?.token) { setName(saved.name || "Guest"); setJoined(true); }
+        } catch {}
       } catch (e) {
         if (!controller.signal.aborted) setStatus(e.message);
       }
@@ -54,19 +58,28 @@ export default function GuestTerminal() {
         setStatus("Joining…");
         setPasteStatus("");
         const base = location.pathname.replace(/\/$/, "");
+        let saved;
+        try { saved = JSON.parse(sessionStorage.getItem("porthub-share:" + location.pathname) || "null"); } catch {}
         const response = await fetch(base + "/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser", ...(pin ? {pin} : {}) }),
+          body: JSON.stringify({ displayName: name.trim() || "Guest", kind: "browser", ...(pin ? {pin} : {}), ...(saved?.token ? {resumeToken: saved.token} : {}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
           if (response.status === 404 || response.status === 410)
             setClosed(true);
+          if (response.status === 401 || response.status === 404 || response.status === 410) {
+            try { sessionStorage.removeItem("porthub-share:" + location.pathname); } catch {}
+          }
           const error = await response.json().catch(() => null);
           throw new Error(error?.detail || "Could not join this terminal.");
         }
-        ({ clientToken } = await response.json());
+        const authentication = await response.json();
+        clientToken = authentication.clientToken;
+        if (authentication.resumeToken) {
+          try { sessionStorage.setItem("porthub-share:" + location.pathname, JSON.stringify({ token: authentication.resumeToken, name: name.trim() || "Guest" })); } catch {}
+        }
         const { Terminal } = await import("@xterm/xterm/lib/xterm.js");
         if (controller.signal.aborted) return;
         term = new Terminal({
@@ -262,7 +275,7 @@ export default function GuestTerminal() {
           </h1>
           <div className="flex shrink-0 items-center gap-3">
             <span className="text-xs text-muted-foreground">{manifest?.permission === "control" ? "Full control" : manifest ? "View only" : ""}</span>
-            {joined && <Button size="sm" variant="ghost" onClick={() => setJoined(false)}>Leave</Button>}
+            {joined && <Button size="sm" variant="ghost" onClick={() => { try { sessionStorage.removeItem("porthub-share:" + location.pathname); } catch {} setJoined(false); }}>Leave</Button>}
           </div>
         </header>
         {joined ? (

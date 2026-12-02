@@ -28,6 +28,7 @@ pub(super) struct Share {
     permission: String,
     pin_hash: Option<String>,
     pin_attempt: Mutex<Option<Instant>>,
+    browser_sessions: Mutex<VecDeque<String>>,
 }
 struct Client {
     id: Uuid,
@@ -190,6 +191,7 @@ async fn create_share(
             permission: req.permission,
             pin_hash,
             pin_attempt: Mutex::new(None),
+            browser_sessions: Mutex::new(VecDeque::new()),
         })
     });
     Ok(Json(grant.info()))
@@ -323,6 +325,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Join {
+    resume_token: Option<String>,
     pin: Option<String>,
     display_name: Option<String>,
     kind: Option<String>,
@@ -335,7 +338,9 @@ async fn join(
 ) -> ApiResult<Json<Value>> {
     access::check_origin(&h, &Method::POST)?;
     let (_, share) = shared(&app, &token)?;
-    if let Some(hash) = &share.pin_hash {
+    let remembered = req.resume_token.as_ref().filter(|token| token.len() == 43)
+        .is_some_and(|token| share.browser_sessions.lock().unwrap().contains(token));
+    if let Some(hash) = share.pin_hash.as_ref().filter(|_| !remembered) {
         {
             let mut attempt = share.pin_attempt.lock().unwrap();
             if attempt.is_some_and(|last| last.elapsed() < Duration::from_secs(1)) {
@@ -358,6 +363,15 @@ async fn join(
     if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
         return Err(ApiError::bad_request("Invalid participant name."));
     }
+    let resume_token = if remembered {
+        req.resume_token.clone().unwrap()
+    } else {
+        let token = secret();
+        let mut sessions = share.browser_sessions.lock().unwrap();
+        if sessions.len() >= 128 { sessions.pop_front(); }
+        sessions.push_back(token.clone());
+        token
+    };
     let mut clients = share.current();
     if clients.len() >= MAX_CLIENTS {
         return Err(ApiError::new(
@@ -382,7 +396,7 @@ async fn join(
         },
     );
     Ok(Json(
-        json!({"participantId":id,"clientToken":token,"nextSequence":1,"permission":share.permission}),
+        json!({"participantId":id,"clientToken":token,"resumeToken":resume_token,"nextSequence":1,"permission":share.permission}),
     ))
 }
 struct Chunk {
