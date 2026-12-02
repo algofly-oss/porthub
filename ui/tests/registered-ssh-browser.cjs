@@ -1297,7 +1297,9 @@ const { launchBrowser } = require("./browser.cjs");
           await surface.getByRole("tab").nth(1).textContent(),
           "Build watch",
         );
-        await renamedTab.dragTo(workspace);
+        await workspace.click();
+        const destinationPane = surface.locator("[data-ssh-pane]:visible").first();
+        await renamedTab.dragTo(destinationPane, { targetPosition: { x: 10, y: 40 } });
         await surface.getByRole("separator").waitFor();
         await surface.getByLabel("Drag Miro pane").dragTo(header, {
           targetPosition: { x: headerBox.width - 3, y: headerBox.height / 2 },
