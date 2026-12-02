@@ -158,7 +158,8 @@ const { launchBrowser } = require("./browser.cjs");
         assert(!css.shadow.includes("1px") && !css.shadow.includes("2px"), JSON.stringify(css));
       };
       if (permission === "control") {
-        await dialog.getByRole("switch", { name: "Password protection" }).check();
+        await dialog.locator("label[for=share-password-enabled]").last().click();
+        assert(await dialog.getByRole("switch", { name: "Password protection" }).isChecked());
         const password = dialog.getByLabel("Password", { exact: true });
         const first = await password.inputValue();
         assert.equal(first.length, 20, "Enabling protection prefills a random password");
@@ -179,8 +180,10 @@ const { launchBrowser } = require("./browser.cjs");
         await dialog.getByRole("button", { name: "Hide password", exact: true }).click();
         await checkBorder(password);
         await capture(page, "password-owner-input");
-        await dialog.getByRole("switch", { name: "Password protection" }).uncheck();
-        await dialog.getByRole("switch", { name: "Password protection" }).check();
+        await dialog.locator("label[for=share-password-enabled]").last().click();
+        assert(!await dialog.getByRole("switch", { name: "Password protection" }).isChecked());
+        await dialog.locator("label[for=share-password-enabled]").last().click();
+        assert(await dialog.getByRole("switch", { name: "Password protection" }).isChecked());
         assert.equal(await password.inputValue(), customPassword, "Toggling protection preserves the custom password");
       }
       await dialog.getByRole("button", { name: "Create link" }).click();
