@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { Switch } from "@mantine/core";
+import { Modal, Switch } from "@mantine/core";
 import { expiryDeadline, expiryUnits, remainingExpiry } from "./share-expiry.mjs";
 import SharePasswordField from "./SharePasswordField";
 import { generateSharePassword, validSharePassword } from "./share-password.mjs";
@@ -27,8 +27,13 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!open) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const tick = () => {
+      const time = Date.now();
+      setNow(time);
+      setShare(current => current?.active && current.expiresAt && current.expiresAt <= time ? {...current, active:false, expired:true} : current);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [open]);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
@@ -156,6 +161,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
       </button>
       {open && (
         <Dialog
+          scrollAreaComponent={Modal.NativeScrollArea}
           opened title={confirmRevoke ? "Revoke link?" : "Share terminal"}
           onClose={() => { setConfirmRevoke(false); onClose(); }}
           closeButtonProps={{ "aria-label": "Close sharing settings" }}
@@ -180,7 +186,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-control text-muted-foreground"><IconTerminal2 size={20} /></span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{url ? "Sharing is active" : "Share this live session"}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{share?.expired ? "Previous link expired" : url ? "Sharing is active" : "Share this live session"}</p>
                 </div>
               </div>
               {url ? (
@@ -191,7 +197,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </div>
                   <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
                     <input aria-label="Shared terminal URL" readOnly value={url} onFocus={(e) => e.target.select()} className="h-9 min-w-0 flex-1 bg-transparent px-2 text-sm" />
-                    <Button size="sm" className="min-w-[9rem] shrink-0 outline-none" onClick={async () => {
+                    <Button size="sm" className="shrink-0 outline-none" onClick={async () => {
                       const ok = await writeTerminalClipboard(url);
                       setCopied(ok);
                       if (!ok) setError("Could not copy. Select the link and copy it manually.");
@@ -204,7 +210,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                     <p className="text-xs font-medium">{share.passwordRequired ? "Password protection active" : "No password protection"}</p>
                     {share.passwordRequired && share.password && <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
                       <div className="min-w-0 flex-1"><SharePasswordField compact aria-label="Share password" value={share.password} readOnly autoComplete="off" /></div>
-                      <Button size="sm" className="min-w-[9rem] shrink-0 outline-none" aria-label="Copy password" onClick={async () => {
+                      <Button size="sm" className="shrink-0 outline-none" aria-label="Copy password" onClick={async () => {
                         const ok = await writeTerminalClipboard(share.password);
                         setPasswordCopied(ok);
                         if (!ok) setError("Could not copy the password.");

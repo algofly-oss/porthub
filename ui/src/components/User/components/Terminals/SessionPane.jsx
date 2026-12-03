@@ -106,6 +106,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket.binaryType = "arraybuffer";
       let lastSize;
       let followsRemoteSize = false;
+      let ownsViewport = false;
       let supportsRelease = false;
       let lastClaim = -Infinity;
       let firstReplay = false;
@@ -135,7 +136,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (!followsRemoteSize) fit.fit();
         // Curses replays can start mid-screen or contain output from an older
         // geometry. A real PTY size transition asks the running app to redraw.
-        if (claimSize && awaitingRepaint && socket.readyState === WebSocket.OPEN) {
+        if ((claimSize || ownsViewport) && awaitingRepaint && socket.readyState === WebSocket.OPEN) {
           // A partial ANSI replay contains deltas, not a complete grid. Make the
           // remote TUI repaint even when the restored viewport has the same size.
           awaitingRepaint = false;
@@ -147,6 +148,9 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         }
       }
       function release() {
+        ownsViewport = false;
+        clearTimeout(recoveryTimer);
+        probingSince = null;
         lastSize = undefined;
         if (supportsRelease && socket.readyState === WebSocket.OPEN)
           socket.send(JSON.stringify({type:"release_viewport"}));
@@ -157,6 +161,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         const now = performance.now();
         if (now - lastClaim < 250) return;
         lastClaim = now;
+        ownsViewport = true;
         lastSize = undefined;
         measure(true);
       }
@@ -250,6 +255,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
               [event.cols, event.rows].every(value => Number.isInteger(value) && value >= 1 && value <= 1000)) {
             followsRemoteSize = true;
             if (event.type === "size" && `${event.cols}x${event.rows}` !== lastSize) {
+              ownsViewport = false;
               clearTimeout(recoveryTimer);
               probingSince = null;
               awaitingRepaint = false;

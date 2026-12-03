@@ -350,6 +350,10 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("private-password"));
         assert!(Store::decode(&app, raw, "another-record").await.is_err());
         drop(first);
+        if let Ok(container) = std::env::var("PORTHUB_TEST_REDIS_CONTAINER") {
+            assert!(container.starts_with("ph-share-test-"));
+            assert!(std::process::Command::new("docker").args(["restart", &container]).output().unwrap().status.success());
+        }
         let second = make_store();
         let recovered = second.get(&app, &record.token).await.ok().unwrap().unwrap();
         assert_eq!(recovered.resumes, record.resumes);

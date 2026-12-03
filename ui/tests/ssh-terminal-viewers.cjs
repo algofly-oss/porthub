@@ -230,6 +230,8 @@ const { launchBrowser } = require("./browser.cjs");
         const passwordRow = await dialog.getByRole("button", {name:"Copy password",exact:true}).evaluate(el => el.parentElement.getBoundingClientRect().toJSON());
         assert(Math.abs(linkRow.height - passwordRow.height) < 1 && Math.abs(linkRow.width - passwordRow.width) < 1, "Link and password rows have matching geometry");
       }
+      const geometry = await dialog.evaluate(el => ({left: el.scrollLeft, width: el.clientWidth, scroll: el.scrollWidth, overflows: [...el.querySelectorAll("*")].filter(child => child.getBoundingClientRect().right > el.getBoundingClientRect().right + 1 || child.getBoundingClientRect().left < el.getBoundingClientRect().left - 1).map(child => ({tag:child.tagName,cls:child.className, left:child.getBoundingClientRect().left,width:child.getBoundingClientRect().width})).slice(0,10)}));
+      assert(geometry.left === 0 && geometry.scroll <= geometry.width + 1, JSON.stringify(geometry));
       await capture(page, "share-owner");
       await dialog.locator(".mantine-Modal-close").click();
       const actions = page.getByRole("button", { name: "Miro terminal actions" });

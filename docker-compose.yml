@@ -15,6 +15,7 @@ services:
   terminal-state:
     <<: *common
     image: redis:7.4.2-alpine
+    user: redis
     command: [redis-server, --appendonly, "yes", --appendfsync, always, --maxmemory, 256mb, --maxmemory-policy, noeviction]
     mem_limit: 512m
     pids_limit: 64
