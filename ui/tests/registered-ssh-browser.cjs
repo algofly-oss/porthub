@@ -1497,7 +1497,11 @@ const { launchBrowser } = require("./browser.cjs");
       });
       if (width === 402)
         await touchMergeIntoPane(extra, existing, "Luna terminal");
-      else await extra.dragTo(existing);
+      else {
+        await existing.click();
+        const destinationPane = surface.getByRole("region", { name: "Luna terminal", exact: true });
+        await extra.dragTo(destinationPane, { targetPosition: { x: 10, y: 40 } });
+      }
       if (width === 1440) await surface.getByRole("separator").waitFor();
       else await surface.getByLabel("Workspace panes").waitFor();
       const ending = sessions.pop().id;
