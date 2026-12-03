@@ -1035,6 +1035,15 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Build watch",
         exact: true,
       });
+      await page.evaluate(() => {
+        const key = Object.keys(localStorage).find(k => k.startsWith("porthub:ssh-layout:"));
+        const stale = JSON.parse(localStorage.getItem(key));
+        for (const group of stale.groups) { delete group.title; delete group.sessionTitles; }
+        localStorage.setItem(key, JSON.stringify(stale));
+      });
+      await page.reload();
+      await renamedTab.waitFor();
+      assert.equal(seq, 2, "Restoring a custom title must reuse the live terminals");
       async function touchMergeIntoPane(source, targetTab, paneName) {
         await targetTab.click();
         const handle = source;

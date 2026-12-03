@@ -31,6 +31,8 @@ import {
   recoverSessions,
   savedWorkspace,
   restoreLayout,
+  rememberTitle,
+  restoreTitles,
   moveGroup,
   detach,
   dropPane,
@@ -94,6 +96,10 @@ export default function Terminals({ owner, active }) {
 
   const [themeSettings, setThemeSettings] = useState(false);
   const key = owner && "porthub:ssh-layout:" + owner;
+  const titlesKey = owner && "porthub:ssh-titles:" + owner;
+  const storedTitles = useCallback(() => {
+    try { return JSON.parse(localStorage.getItem(titlesKey)) || {}; } catch { return {}; }
+  }, [titlesKey]);
   const [machineGroups, setMachineGroups] = useState([]);
   const [folders, setFolders] = useState([]),
     [folderId, setFolderId] = useState(null);
@@ -401,7 +407,7 @@ export default function Terminals({ owner, active }) {
         } catch {}
         const all = recoverSessions(saved, data.sessions, catalog.hosts);
         setSessions(all);
-        setLayout(restoreLayout(saved, all));
+        setLayout(restoreTitles(restoreLayout(saved, all), all, storedTitles()));
         setMissing(all.filter((s) => s.recovering).map((s) => s.id));
         setReady(true);
       })
@@ -411,7 +417,7 @@ export default function Terminals({ owner, active }) {
     return () => {
       active = false;
     };
-  }, [key, retry]);
+  }, [key, retry, storedTitles]);
   useEffect(() => {
     try {
       if (ready && key)
@@ -421,6 +427,13 @@ export default function Terminals({ owner, active }) {
         );
     } catch {}
   }, [ready, key, layout, sessions]);
+  useEffect(() => {
+    const syncTitles = event => {
+      if (event.key === titlesKey) setLayout(old => restoreTitles(old, sessions, storedTitles()));
+    };
+    window.addEventListener("storage", syncTitles);
+    return () => window.removeEventListener("storage", syncTitles);
+  }, [titlesKey, sessions, storedTitles]);
   // Catalog changes must not recreate live terminal sessions or reset their layout.
   useEffect(() => {
     if (!active || !ready) return;
@@ -514,6 +527,11 @@ export default function Terminals({ owner, active }) {
     event.preventDefault();
     const name = rename.value.trim().slice(0, 120);
     if (!name) return;
+    const renamed = layout.groups.find(g => g.id === rename.id);
+    if (!renamed) return;
+    // Persist the user's explicit name immediately, separately from automatic
+    // layout writes in other browser windows and transient SSH session IDs.
+    try { localStorage.setItem(titlesKey, JSON.stringify(rememberTitle(storedTitles(), renamed, sessions, name))); } catch {}
     setLayout((old) => ({
       ...old,
       groups: old.groups.map((g) => {

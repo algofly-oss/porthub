@@ -14,6 +14,7 @@ export function savedWorkspace(layout, sessions) {
 
 export function recoverSessions(saved, live, hosts) {
   const known = new Set(live.map((session) => session.id));
+  const workspaces = new Set(live.filter(s => s.workspaceId).map(s => s.hostId + ":" + s.workspaceId));
   const allowed = new Map(hosts.map((host) => [host.id, host]));
   const members = new Set(
     (Array.isArray(saved?.groups) ? saved.groups : []).flatMap((group) =>
@@ -29,7 +30,8 @@ export function recoverSessions(saved, live, hosts) {
       !host ||
       typeof ref.id !== "string" ||
       !members.has(ref.id) ||
-      known.has(ref.id)
+      known.has(ref.id) ||
+      (ref.workspaceId && workspaces.has(ref.hostId + ":" + ref.workspaceId))
     )
       continue;
     known.add(ref.id);
@@ -45,6 +47,13 @@ export function recoverSessions(saved, live, hosts) {
 }
 
 export function restoreLayout(saved, sessions) {
+  // Another viewer may already have replaced a disconnected SSH session.
+  // Match its stable workspace identity before restoring names and ordering.
+  for (const ref of Array.isArray(saved?.sessionRefs) ? saved.sessionRefs : []) {
+    if (!ref.workspaceId || sessions.some(s => s.id === ref.id)) continue;
+    const replacement = sessions.find(s => s.workspaceId === ref.workspaceId && s.hostId === ref.hostId);
+    if (replacement && Array.isArray(saved.groups)) saved = replaceSession(saved, ref.id, replacement.id);
+  }
   const remaining = new Set(sessions.map((s) => s.id));
   const groups = [];
   for (const g of Array.isArray(saved?.groups) ? saved.groups : []) {
@@ -209,4 +218,25 @@ export function replaceSession(layout, oldId, newId) {
           },
     ),
   };
+}
+
+function titleKey(group, sessions) {
+  const session = sessions.find(s => s.id === group.id) || sessions.find(s => s.id === group.ids[0]);
+  return (group.ids.length === 1 ? "terminal:" : "workspace:") + (session?.workspaceId || group.id);
+}
+export function rememberTitle(titles, group, sessions, name) {
+  const key = titleKey(group, sessions);
+  return Object.fromEntries([...Object.entries(titles || {}).filter(([id]) => id !== key).slice(-511), [key, name]]);
+}
+export function restoreTitles(layout, sessions, titles) {
+  const valid = value => typeof value === "string" && value.trim() && value.length <= 120;
+  return { ...layout, groups: layout.groups.map(group => {
+    const sessionTitles = { ...group.sessionTitles };
+    for (const id of group.ids) {
+      const name = titles?.[titleKey({ id, ids: [id] }, sessions)];
+      if (valid(name)) sessionTitles[id] = name;
+    }
+    const name = titles?.[titleKey(group, sessions)];
+    return { ...group, sessionTitles, ...(valid(name) ? { title: name } : {}) };
+  }) };
 }
