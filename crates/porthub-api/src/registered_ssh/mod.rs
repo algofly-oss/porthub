@@ -21,6 +21,9 @@ use axum::{
     Json, Router,
 };
 pub use broker::Broker;
+#[cfg(unix)]
+pub async fn migrate_shares(app: &App, socket: &std::path::Path) -> anyhow::Result<usize> { broker::sharing::migrate(app, socket).await }
+pub fn maintain_shares(app: &Arc<App>) { broker::sharing::maintain(app); }
 use broker::{Input, Process};
 use mongodb::bson::{doc, oid::ObjectId, Document};
 use serde::{Deserialize, Serialize};

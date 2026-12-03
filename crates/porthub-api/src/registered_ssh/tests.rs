@@ -664,6 +664,7 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 && String::from_utf8_lossy(&buffer).contains("SHELL:survived")
         );
         let last_guest = share_tests::exercise(
+            &app,
             &http, &base, session, &cookie, &foreign_cookie, &password,
             method == "password", &mut next,
         ).await?;
@@ -691,13 +692,17 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 }
                 None
             })
-            .await?
+            .await.with_context(|| format!("waiting for {method} session close"))?
             .context("remote exit did not send a close frame")?;
             ensure!(
                 u16::from(close.code) == expected_code,
                 "unexpected exit code {:?}",
                 close.code
             );
+            if method == "key" && std::env::var("PORTHUB_TERMINAL_REDIS_URL").is_ok() {
+                // Transport interruption is recoverable; explicit owner close retires its durable grant.
+                http.delete(format!("{sessions}/{session}")).header("cookie", &cookie).send().await?.error_for_status()?;
+            }
             last_guest.expect_closed(&http).await?;
             let listed = http
                 .get(&sessions)

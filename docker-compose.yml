@@ -12,6 +12,20 @@ x-common: &common
     options: {max-size: 10m, max-file: "3"}
 
 services:
+  terminal-state:
+    <<: *common
+    image: redis:7.4.2-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, always, --maxmemory, 256mb, --maxmemory-policy, noeviction]
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 0.5
+    networks: [terminal-state]
+    volumes: ["terminal-state:/data"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
   pairdrop:
     <<: *common
     image: porthub:pairdrop
@@ -34,6 +48,7 @@ services:
 
   core:
     <<: *common
+    networks: [default, terminal-state]
     image: porthub:core
     container_name: ${PORTHUB_CONTAINER_PREFIX:-porthub}-core
     build:
@@ -42,6 +57,7 @@ services:
       args: {PORTHUB_VERSION: "${PORTHUB_VERSION:-1.9.0}", PORTHUB_SOURCE_REVISION: "${PORTHUB_SOURCE_REVISION:-unknown}", PORTHUB_BUILD_JOBS: "${PORTHUB_BUILD_JOBS:-4}"}
     env_file: [.env]
     environment:
+      PORTHUB_TERMINAL_REDIS_URL: redis://terminal-state:6379/0
       PORTHUB_MODE: ${PORTHUB_MODE:-prod}
       PORTHUB_PAIRDROP_UPSTREAM: http://pairdrop:3000
       PORTHUB_VERSION: ${PORTHUB_VERSION:-1.9.0}
@@ -74,6 +90,7 @@ services:
       start_period: 60s
       retries: 3
     depends_on:
+      terminal-state: {condition: service_healthy}
       firewall: {condition: service_healthy}
       pairdrop: {condition: service_healthy}
     develop:
@@ -166,3 +183,10 @@ services:
         - {path: Cargo.lock, action: rebuild}
         - {path: rust-toolchain.toml, action: rebuild}
         - {path: vendor, action: rebuild}
+
+networks:
+  terminal-state:
+    internal: true
+
+volumes:
+  terminal-state:

@@ -12,6 +12,7 @@ speech-cuda = ["transcribe-cpp/cuda"]
 speech-vulkan = ["transcribe-cpp/vulkan"]
 
 [dependencies]
+redis = { version = "=1.7.1", features = ["tokio-comp", "connection-manager"] }
 data-encoding = "2"
 russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa"] }
 zeroize = { version="1", features=["derive"] }

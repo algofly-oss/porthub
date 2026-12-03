@@ -129,6 +129,7 @@ async fn read_marker(socket: &mut Socket, marker: &str) -> Result<()> {
 }
 
 pub(super) async fn exercise(
+    app: &Arc<App>,
     http: &reqwest::Client,
     base: &str,
     session: &str,
@@ -554,6 +555,39 @@ pub(super) async fn exercise(
                 .status()
                 == StatusCode::NOT_FOUND
         );
+        // Expiry modifies the existing grant and disconnects guests only.
+        let deadline = chrono::Utc::now().timestamp_millis() + 60_000;
+        let changed: Value = http.patch(&config).header("cookie", owner).json(&json!({"expiresAt":deadline})).send().await?.error_for_status()?.json().await?;
+        ensure!(format!("{base}{}", changed["url"].as_str().unwrap()) == control);
+        ensure!(changed["expiresAt"] == deadline);
+        let unchanged: Value = http.patch(&config).header("cookie", owner).json(&json!({"expiresAt":null})).send().await?.error_for_status()?.json().await?;
+        ensure!(unchanged["expiresAt"].is_null() && unchanged["url"] == changed["url"]);
+        if std::env::var("PORTHUB_TERMINAL_REDIS_URL").is_ok() {
+            let protected: Value = http.post(&config).header("cookie", owner).json(&json!({"permission":"control","password":"Recovery phrase!","expiresAt":deadline})).send().await?.error_for_status()?.json().await?;
+            let protected_url = format!("{base}{}", protected["url"].as_str().unwrap());
+            let joined: Value = http.post(format!("{protected_url}/join")).json(&json!({"password":"Recovery phrase!"})).send().await?.error_for_status()?.json().await?;
+            app.registered_shells.interrupt_transport(Uuid::parse_str(session)?);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            http.get(&protected_url).header("accept", "application/json").send().await?.error_for_status()?;
+            // Recovered guest logins need no second password; original deadline is kept.
+            http.post(format!("{protected_url}/join")).json(&json!({"resumeToken":joined["resumeToken"]})).send().await?.error_for_status()?;
+            let recovered: Value = http.get(&config).header("cookie", owner).send().await?.error_for_status()?.json().await?;
+            ensure!(recovered["expiresAt"] == deadline && recovered["url"] == protected["url"]);
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+            let mut request = format!("{base}/api/ssh-sessions/{session}/stream").replacen("http://", "ws://", 1).into_client_request()?;
+            request.headers_mut().insert("cookie", owner.parse()?);
+            *owner_stream = connect_async(request).await?.0;
+            ensure!(matches!(owner_stream.next().await, Some(Ok(Message::Text(_)))));
+            let joined: Value = http.post(format!("{protected_url}/join")).json(&json!({"resumeToken":joined["resumeToken"]})).send().await?.error_for_status()?.json().await?;
+            let expiring = Guest { url: protected_url.clone(), token: joined["clientToken"].as_str().unwrap().into(), id: joined["participantId"].as_str().unwrap().into() };
+            let expiring = ActiveGuest { socket: expiring.socket().await?, guest: expiring };
+            http.patch(&config).header("cookie", owner).json(&json!({"expiresAt":chrono::Utc::now().timestamp_millis()+250})).send().await?.error_for_status()?;
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            expiring.expect_closed(http).await?;
+            owner_stream.send(Message::Binary(b"echo OWNER_AFTER_EXPIRY\n".to_vec().into())).await?;
+            read_marker(owner_stream, "OWNER_AFTER_EXPIRY").await?;
+        }
+        let control = share(http, base, &config, owner, "control").await?;
         let guest = Guest::join(http, &control, "Terminal API fixture").await?;
         verify_control(http, &control, &guest, owner_stream).await?;
         return Ok(ActiveGuest {

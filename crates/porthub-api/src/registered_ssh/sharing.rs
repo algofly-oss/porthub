@@ -18,6 +18,11 @@ use std::{future::IntoFuture, time::Instant};
 
 #[path = "share_password.rs"]
 mod share_password;
+#[path = "share_store.rs"]
+mod share_store;
+pub(super) use share_store::Store;
+use share_store::Record;
+use std::sync::atomic::AtomicI64;
 
 const LEASE: Duration = Duration::from_secs(30);
 const MAX_CLIENTS: usize = 32;
@@ -25,6 +30,8 @@ const PAGE: usize = 32768;
 
 pub(super) struct Share {
     token: String,
+    expires_at: AtomicI64,
+    expiry_changed: Arc<tokio::sync::Notify>,
     cancel: CancellationToken,
     clients: Mutex<HashMap<String, Client>>,
     streams: Arc<Semaphore>,
@@ -71,19 +78,31 @@ impl Share {
         clients.retain(|_, c| c.socket || c.seen.elapsed() < LEASE);
         clients
     }
+    fn expiry(&self) -> Option<i64> { let at = self.expires_at.load(Ordering::Acquire); (at > 0).then_some(at) }
+    fn active(&self) -> bool {
+        if self.expiry().is_some_and(|at| at <= chrono::Utc::now().timestamp_millis()) { self.cancel.cancel(); }
+        !self.cancel.is_cancelled()
+    }
     fn info(&self) -> Value {
-        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission,"passwordRequired":self.password_hash.is_some(),"password":self.owner_password})
+        if !self.active() { return inactive() }
+        json!({"active":true,"url":format!("/s/terminal/{}",self.token),"permission":self.permission,"passwordRequired":self.password_hash.is_some(),"password":self.owner_password,"expiresAt":self.expiry()})
     }
 }
 async fn owned(app: &Arc<App>, h: &HeaderMap, id: Uuid) -> ApiResult<Arc<Session>> {
     let user = owner(app, h).await?;
-    let session = app.registered_shells.find(user, id)?;
+    let session = match app.registered_shells.find(user, id) {
+        Ok(session) => session,
+        Err(_) => {
+            let record = app.registered_shells.store.session(app, user, id).await?.ok_or_else(missing)?;
+            shared(app, &record.token).await?.0
+        }
+    };
     if !session.scope.current(app, user).await? {
         return Err(missing());
     }
     Ok(session)
 }
-fn shared(app: &App, token: &str) -> ApiResult<(Arc<Session>, Arc<Share>)> {
+fn shared_memory(app: &App, token: &str) -> ApiResult<(Arc<Session>, Arc<Share>)> {
     if token.len() != 43 {
         return Err(invalid());
     }
@@ -94,18 +113,163 @@ fn shared(app: &App, token: &str) -> ApiResult<(Arc<Session>, Arc<Share>)> {
         let share = session.share.lock().unwrap();
         if let Some(share) = share
             .as_ref()
-            .filter(|g| g.token == token && !g.cancel.is_cancelled())
+            .filter(|g| g.token == token && g.active())
         {
             return Ok((session.clone(), share.clone()));
         }
     }
     Err(invalid())
 }
+async fn shared(app: &Arc<App>, token: &str) -> ApiResult<(Arc<Session>, Arc<Share>)> {
+    if token.len() != 43 { return Err(invalid()) }
+    if let Ok(found) = shared_memory(app, token) { return Ok(found) }
+    let record = app.registered_shells.store.get(app, token).await?.ok_or_else(invalid)?;
+    if !valid_record(app, &record).await? {
+        app.registered_shells.store.remove(&record).await?;
+        return Err(invalid());
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, format!("{}={}", app.config.session_cookie, record.login).parse().map_err(|_| unavailable())?);
+    // Same workspace namespace restores only this terminal's tracked tmux client.
+    let _ = super::super::create(State(app.clone()), headers, Json(super::super::Create {
+        host_id: record.profile.to_hex(), trusted_host_id: None, trusted_hop_index: None,
+        trusted_fingerprint: None, request_id: None, workspace_id: Some(Uuid::parse_str(&record.workspace).map_err(|_| unavailable())?),
+        cols: record.cols, rows: record.rows,
+    })).await?;
+    shared_memory(app, token)
+}
+async fn valid_record(app: &App, record: &Record) -> ApiResult<bool> {
+    Ok(!record.expires_at.is_some_and(|at| at <= chrono::Utc::now().timestamp_millis())
+        && crate::auth::user_id(app, &record.login).await?.as_deref() == Some(record.owner.to_hex().as_str())
+        && record.scope.current(app, record.owner).await?)
+}
+pub(super) async fn restore(app: &App, owner: ObjectId, profile: ObjectId, workspace: Uuid) -> ApiResult<Option<Record>> {
+    let Some(record) = app.registered_shells.store.workspace(app, owner, profile, workspace).await? else { return Ok(None) };
+    if valid_record(app, &record).await? { Ok(Some(record)) }
+    else { app.registered_shells.store.remove(&record).await?; Ok(None) }
+}
+pub(super) fn attach(session: &Arc<Session>, record: Record) {
+    let grant = Arc::new(Share { token: record.token, expires_at: AtomicI64::new(record.expires_at.unwrap_or(0)), expiry_changed: Default::default(),
+        cancel: session.cancel.child_token(), clients: Default::default(), streams: Arc::new(Semaphore::new(MAX_CLIENTS * 2)),
+        permission: record.permission, password_hash: record.password_hash, owner_password: record.password,
+        password_attempt: Mutex::new(None), browser_sessions: Mutex::new(record.resumes) });
+    expiry_timer(&grant);
+    *session.share.lock().unwrap() = Some(grant);
+}
+fn expiry_timer(grant: &Arc<Share>) {
+    let weak = Arc::downgrade(grant);
+    tokio::spawn(async move {
+        loop {
+            let Some(grant) = weak.upgrade() else { break };
+            if !grant.active() { break }
+            let delay = grant.expiry().map(|at| (at - chrono::Utc::now().timestamp_millis()).max(1) as u64).unwrap_or(3600000);
+            let cancel = grant.cancel.clone();
+            let changed = grant.expiry_changed.clone();
+            drop(grant);
+            tokio::select! { _ = cancel.cancelled() => break, _ = tokio::time::sleep(Duration::from_millis(delay)) => {}, _ = changed.notified() => {} }
+        }
+    });
+}
+pub(super) async fn forget(app: &App, session: &Session) -> ApiResult<()> {
+    let _write = app.registered_shells.share_write.lock().await;
+    let grant = session.share.lock().unwrap().clone();
+    if let Some(grant) = grant {
+        app.registered_shells.store.remove(&Record::capture(session, &grant)).await?;
+        grant.cancel.cancel();
+    }
+    Ok(())
+}
+pub(super) async fn forget_id(app: &App, owner: ObjectId, id: Uuid) -> ApiResult<()> {
+    let _write = app.registered_shells.share_write.lock().await;
+    if let Some(record) = app.registered_shells.store.session(app, owner, id).await? {
+        app.registered_shells.store.remove(&record).await?;
+    }
+    Ok(())
+}
+pub(in super::super) fn maintain(app: &Arc<App>) {
+    let weak = Arc::downgrade(app);
+    tokio::spawn(async move {
+        loop {
+            let Some(app) = weak.upgrade() else { break };
+            {
+                if app.registered_shells.store.sweep(&app).await.is_err() { tracing::warn!("Terminal share cleanup will retry"); }
+            }
+            drop(app);
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
+}
+fn checked_expiry(at: Option<i64>) -> ApiResult<Option<i64>> {
+    let now = chrono::Utc::now().timestamp_millis();
+    if at.is_some_and(|at| at <= now || at > now + 100 * 366 * 86400_000i64) {
+        return Err(ApiError::bad_request("Choose an expiry in the future, within 100 years."));
+    }
+    Ok(at)
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct Expiry { expires_at: Option<i64> }
+async fn update_expiry(State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<Uuid>, Json(req): Json<Expiry>) -> ApiResult<Json<Value>> {
+    let at = checked_expiry(req.expires_at)?;
+    let session = owned(&app, &h, id).await?;
+    let _write = app.registered_shells.share_write.lock().await;
+    let grant = session.share.lock().unwrap().clone().filter(|g| g.active()).ok_or_else(invalid)?;
+    let mut record = Record::capture(&session, &grant);
+    record.expires_at = at;
+    app.registered_shells.store.save(&app, &record).await?;
+    grant.expires_at.store(at.unwrap_or(0), Ordering::Release);
+    grant.expiry_changed.notify_one();
+    if grant.cancel.is_cancelled() {
+        app.registered_shells.store.remove(&record).await?;
+        return Err(invalid());
+    }
+    Ok(Json(grant.info()))
+}
+/// One-time, operator-only upgrade bridge from a running memory-only gateway.
+/// Prints counts only; capability material stays inside the process and Redis.
+#[cfg(unix)]
+pub(in super::super) async fn migrate(app: &App, socket: &std::path::Path) -> anyhow::Result<usize> {
+    use futures_util::TryStreamExt;
+    anyhow::ensure!(std::env::var("PORTHUB_TERMINAL_REDIS_URL").is_ok(), "Configure terminal Redis before migrating");
+    let http = reqwest::Client::builder().unix_socket(socket).timeout(Duration::from_secs(15)).build()?;
+    let rows: Vec<mongodb::bson::Document> = app.collection("user_sessions").find(mongodb::bson::doc!{"revoked_at":mongodb::bson::Bson::Null}).await?.try_collect().await?;
+    let mut owners = std::collections::HashSet::new();
+    let mut count = 0;
+    for row in rows {
+        let Ok(login) = row.get_str("_id") else { continue };
+        let Some(owner) = crate::auth::user_id(app, login).await.map_err(|_| anyhow::anyhow!("Could not validate account session"))?.and_then(|s| ObjectId::parse_str(s).ok()) else { continue };
+        if !owners.insert(owner) { continue }
+        let cookie = format!("{}={login}", app.config.session_cookie);
+        let sessions: Value = http.get("http://localhost/api/ssh-sessions").header(header::COOKIE, &cookie).send().await?.error_for_status()?.json().await?;
+        for session in sessions["sessions"].as_array().ok_or_else(|| anyhow::anyhow!("Invalid session response"))? {
+            let id = session["id"].as_str().ok_or_else(|| anyhow::anyhow!("Missing session ID"))?;
+            let id = Uuid::parse_str(id)?;
+            let share: Value = http.get(format!("http://localhost/api/ssh-sessions/{id}/share")).header(header::COOKIE, &cookie).send().await?.error_for_status()?.json().await?;
+            if share["active"] != true { continue }
+            let token = share["url"].as_str().and_then(|s| s.rsplit('/').next()).filter(|s| s.len() == 43).ok_or_else(|| anyhow::anyhow!("Invalid share capability"))?;
+            let profile = ObjectId::parse_str(session["hostId"].as_str().unwrap_or_default())?;
+            let workspace = Uuid::parse_str(session["workspaceId"].as_str().unwrap_or_default())?;
+            let profile_row = vault::row(app, owner, profile).await.map_err(|_| anyhow::anyhow!("Could not read shared host"))?.ok_or_else(|| anyhow::anyhow!("Shared host no longer exists"))?;
+            let (_, scope) = vault::resolve(app, owner, profile, profile_row).await.map_err(|_| anyhow::anyhow!("Could not validate shared host scope"))?;
+            let password = share["password"].as_str().map(str::to_owned);
+            anyhow::ensure!(share["passwordRequired"] != true || password.is_some(), "Cannot migrate a protected link without its owner password");
+            let password_hash = password.as_ref().map(|p| bcrypt::hash(share_password::digest(p), 10)).transpose()?;
+            let permission = share["permission"].as_str().unwrap_or("read").to_owned();
+            anyhow::ensure!(matches!(permission.as_str(), "read" | "control"), "Invalid share permission");
+            let record = Record { token: token.to_owned(), session: id.to_string(), owner, profile, workspace: workspace.to_string(), scope,
+                login: login.to_owned(), permission, password_hash, password, resumes: VecDeque::new(), expires_at: share["expiresAt"].as_i64(), cols: 80, rows: 24 };
+            app.registered_shells.store.save(app, &record).await.map_err(|_| anyhow::anyhow!("Could not persist share"))?;
+            anyhow::ensure!(app.registered_shells.store.get(app, token).await.map_err(|_| anyhow::anyhow!("Could not verify share"))?.is_some(), "Share migration verification failed");
+            count += 1;
+        }
+    }
+    Ok(count)
+}
 pub(in super::super) fn router() -> Router<Arc<App>> {
     Router::new()
         .route(
             "/api/ssh-sessions/{id}/share",
-            get(status).post(create_share).delete(revoke),
+            get(status).post(create_share).patch(update_expiry).delete(revoke),
         )
         .route("/api/ssh-sessions/{id}/participants", get(participants))
         .route("/s/terminal/{token}", get(landing))
@@ -148,8 +312,9 @@ async fn status(
     Ok(Json(out))
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
 struct CreateGrant {
+    expires_at: Option<i64>,
     #[serde(default)]
     #[serde(alias = "pin")]
     password: Option<String>,
@@ -178,40 +343,37 @@ async fn create_share(
         Some(tokio::task::spawn_blocking(move || bcrypt::hash(share_password::digest(&password), 10)).await
             .map_err(|_| unavailable())?.map_err(|_| unavailable())?)
     } else { None };
-    let mut state = session.share.lock().unwrap();
-    // Changing permissions rotates the capability and disconnects all old clients.
-    if state
-        .as_ref()
-        .is_some_and(|s| s.permission != req.permission || password_hash.is_some() || (req.password.is_some() && s.password_hash.is_some()))
-    {
-        if let Some(old) = state.take() {
-            old.cancel.cancel();
-        }
+    let expires_at = checked_expiry(req.expires_at)?;
+    let _write = app.registered_shells.share_write.lock().await;
+    let previous = session.share.lock().unwrap().clone();
+    if let Some(old) = previous.as_ref().filter(|s| s.active() && s.permission == req.permission && req.password.is_none()) {
+        return Ok(Json(old.info()));
     }
-    let grant = state.get_or_insert_with(|| {
-        Arc::new(Share {
-            token: secret(),
-            cancel: session.cancel.child_token(),
-            clients: Default::default(),
-            streams: Arc::new(Semaphore::new(MAX_CLIENTS * 2)),
-            permission: req.permission,
-            password_hash,
-            owner_password: req.password,
-            password_attempt: Mutex::new(None),
-            browser_sessions: Mutex::new(VecDeque::new()),
-        })
+    let grant = Arc::new(Share {
+        token: secret(), expires_at: AtomicI64::new(expires_at.unwrap_or(0)), expiry_changed: Default::default(),
+        cancel: session.cancel.child_token(), clients: Default::default(),
+        streams: Arc::new(Semaphore::new(MAX_CLIENTS * 2)), permission: req.permission,
+        password_hash, owner_password: req.password, password_attempt: Mutex::new(None), browser_sessions: Mutex::new(VecDeque::new()),
     });
+    // Persist before publishing. A failed Redis write never returns an undurable link.
+    if let Some(old) = previous {
+        app.registered_shells.store.remove(&Record::capture(&session, &old)).await?;
+        old.cancel.cancel();
+    }
+    app.registered_shells.store.save(&app, &Record::capture(&session, &grant)).await?;
+    *session.share.lock().unwrap() = Some(grant.clone());
+    expiry_timer(&grant);
     Ok(Json(grant.info()))
 }
+
 async fn revoke(
     State(app): State<Arc<App>>,
     h: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     let session = owned(&app, &h, id).await?;
-    if let Some(share) = session.share.lock().unwrap().take() {
-        share.cancel.cancel();
-    }
+    forget(&app, &session).await?;
+    session.share.lock().unwrap().take();
     Ok(Json(inactive()))
 }
 async fn participants(
@@ -256,7 +418,7 @@ async fn landing(
         // The exported app hydrates client-side. Supply the protocol in the
         // initial document as well, so non-JavaScript agents need no discovery hop.
         req.headers_mut().remove(header::ACCEPT_ENCODING);
-        let discovery = match shared(&app, &token) {
+        let discovery = match shared(&app, &token).await {
             Ok((s, share)) => themed_description(&app, &s, &share, &token).await?.to_string(),
             Err(_) => "This terminal share is unavailable. Ask the owner for a new link.".into(),
         };
@@ -291,7 +453,7 @@ async fn landing(
         parts.headers.remove(header::LAST_MODIFIED);
         return Ok(Response::from_parts(parts, Body::from(html)));
     }
-    let (s, share) = shared(&app, &token)?;
+    let (s, share) = shared(&app, &token).await?;
     Ok(Json(themed_description(&app, &s, &share, &token).await?).into_response())
 }
 async fn themed_description(app: &App, s: &Session, share: &Share, token: &str) -> ApiResult<Value> {
@@ -316,7 +478,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
     let (cols, rows) = *s.dimensions.borrow();
     let base = format!("/s/terminal/{token}");
     json!({
-        "passwordRequired":share.password_hash.is_some(), "protocol":"porthub-terminal-v1", "name":"Shared terminal", "permission":share.permission,
+        "expiresAt":share.expiry(), "passwordRequired":share.password_hash.is_some(), "protocol":"porthub-terminal-v1", "name":"Shared terminal", "permission":share.permission,
         "cols":cols,"rows":rows,"join":format!("{base}/join"),"output":format!("{base}/output"),
         "input":format!("{base}/input"),"leave":format!("{base}/leave"),"stream":format!("{base}/stream"),
         "instructions":[
@@ -324,7 +486,7 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
             "Resolve these endpoint paths against this URL's origin. POST join with Content-Type: application/json and {\"displayName\":\"Codex\",\"kind\":\"agent\"}. If passwordRequired is true, include the owner-provided password in the join JSON as password. Retain clientToken and nextSequence from the response.",
             "Use Authorization: Bearer <clientToken> for output, input and leave. GET output?cursor=0&waitMs=20000; response text is a readable ANSI preview and data is exact base64 bytes. Continue with cursor=nextCursor. Poll at least every 20 seconds to retain presence. If truncated is true, earlier history is no longer retained.",
             "For control permission, POST input with {\"sequence\":1,\"text\":\"pwd\\n\"}. Increment sequence after acceptance. Retry a lost response with the identical sequence and text; it will not execute twice. Text is raw terminal input, newline presses Enter, \\u0003 sends Ctrl+C. Maximum input 32768 UTF-8 bytes. Read permission cannot send input.",
-            "POST leave with no body when finished; this disconnects only you, not the shared shell. The owner can revoke access immediately. A 404 means the link or terminal ended; a 401 means rejoin with this link. After rejoining, inspect output before retrying any unacknowledged command from the old participant. A link never opens a replacement shell after a gateway restart.",
+            "POST leave with no body when finished; this disconnects only you, not the shared shell. The owner can revoke access immediately. A 404 means the link or terminal ended; a 401 means rejoin with this link. After rejoining, inspect output before retrying any unacknowledged command from the old participant. After a gateway restart, the same link reconnects SSH and resumes the tracked tmux session when available. Plain shell processes cannot survive a lost SSH connection. Rejoin to obtain a new clientToken; a remembered resumeToken still unlocks a password-protected link.",
             "Browser clients may connect stream as WebSocket and send {\"type\":\"join\",\"clientToken\":\"...\"} first. Binary frames are terminal output and, with control permission, input. ready/size JSON frames set the owner's terminal geometry; All guests may send resize frames with cols/rows to claim the viewport and release_viewport when hidden. Read-only guests cannot send terminal input."
         ]
     })
@@ -345,7 +507,9 @@ async fn join(
     Json(req): Json<Join>,
 ) -> ApiResult<Json<Value>> {
     access::check_origin(&h, &Method::POST)?;
-    let (_, share) = shared(&app, &token)?;
+    let (session, share) = shared(&app, &token).await?;
+    let _write = app.registered_shells.share_write.lock().await;
+    if !share.active() { return Err(invalid()) }
     let remembered = req.resume_token.as_ref().filter(|token| token.len() == 43)
         .is_some_and(|token| share.browser_sessions.lock().unwrap().contains(token));
     if let Some(hash) = share.password_hash.as_ref().filter(|_| !remembered) {
@@ -380,6 +544,11 @@ async fn join(
         sessions.push_back(token.clone());
         token
     };
+    app.registered_shells.store.save(&app, &Record::capture(&session, &share)).await?;
+    if !share.active() {
+        app.registered_shells.store.remove(&Record::capture(&session, &share)).await?;
+        return Err(invalid());
+    }
     let mut clients = share.current();
     if clients.len() >= MAX_CLIENTS {
         return Err(ApiError::new(
@@ -449,7 +618,7 @@ async fn tmux_status(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let (session, share) = shared(&app, &token)?;
+    let (session, share) = shared(&app, &token).await?;
     let participant = {
         let clients = share.current();
         clients.get(credential(&headers)?).ok_or_else(participant_missing)?.cancel.clone()
@@ -482,7 +651,7 @@ async fn upload_file(State(app): State<Arc<App>>, Path(token): Path<String>, req
 async fn upload_shared(app: Arc<App>, token: String, request: Request, file: bool) -> ApiResult<Json<Value>> {
     let headers = request.headers();
     access::check_origin(headers, &Method::POST)?;
-    let (session, share) = shared(&app, &token)?;
+    let (session, share) = shared(&app, &token).await?;
     if share.permission != "control" {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "This terminal share is view-only."));
     }
@@ -520,7 +689,7 @@ async fn input(
     Json(req): Json<Keystrokes>,
 ) -> ApiResult<Json<Value>> {
     access::check_origin(&h, &Method::POST)?;
-    let (s, share) = shared(&app, &token)?;
+    let (s, share) = shared(&app, &token).await?;
     if share.permission != "control" {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -576,7 +745,7 @@ async fn leave(
     h: HeaderMap,
 ) -> ApiResult<StatusCode> {
     access::check_origin(&h, &Method::POST)?;
-    let (_, share) = shared(&app, &token)?;
+    let (_, share) = shared(&app, &token).await?;
     let client = share
         .current()
         .remove(credential(&h)?)
@@ -590,7 +759,7 @@ async fn output(
     h: HeaderMap,
     Query(req): Query<Output>,
 ) -> ApiResult<Json<Value>> {
-    let (s, share) = shared(&app, &token)?;
+    let (s, share) = shared(&app, &token).await?;
     let token = credential(&h)?;
     let cancelled = {
         let mut clients = share.current();
@@ -621,7 +790,7 @@ async fn stream(
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     access::check_origin(&h, &Method::POST)?;
-    let (s, share) = shared(&app, &token)?;
+    let (s, share) = shared(&app, &token).await?;
     let slot = share.slot()?;
     Ok(ws
         .max_message_size(65536)
@@ -675,7 +844,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
         while let Ok(Some(Ok(frame))) =
             tokio::time::timeout(Duration::from_secs(35), source.next()).await
         {
-            if cancelled.is_cancelled() {
+            if cancelled.is_cancelled() || !share.active() {
                 break;
             }
             match frame {

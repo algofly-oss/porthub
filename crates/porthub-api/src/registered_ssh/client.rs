@@ -437,12 +437,14 @@ async fn shell(
                 }
             }
         }
+        // Signal terminal completion before potentially slow remote-file cleanup.
+        drop(outputs);
         uploads.abort_all();
         while uploads.join_next().await.is_some() {}
         let _ = tokio::time::timeout(Duration::from_secs(10),staging.expire(true)).await;
         let _ = tokio::time::timeout(Duration::from_secs(10),transfers.expire(true)).await;
         let dir = super::file_upload::quote(&transfers.context_directory);
-        let _ = super::file_upload::execute(&connection, format!("rm -f {dir}/identity; rmdir {dir} 2>/dev/null")).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), super::file_upload::execute(&connection, format!("rm -f {dir}/identity; rmdir {dir} 2>/dev/null"))).await;
         let _ = tokio::time::timeout(Duration::from_secs(1), ch.close()).await;
     });
     Ok(Process {

@@ -42,7 +42,7 @@ const { launchBrowser } = require("./browser.cjs");
       let virtualPresent = true;
       const virtualProfile = { ...host, id: "virtual-profile", name: "miro-via-luna", machineId: "virtual-machine" };
       const virtualMachine = { id: "virtual-machine", name: "miro-via-luna", kind: "virtual_host", privateAddresses: ["miro-via-luna.phub"] };
-      let share = false;
+      let share = false, expiresAt = null;
       let sharePassword;
       const customPassword = "My phrase 🔐 + symbols! " + "x".repeat(80);
       let guestStream;
@@ -66,11 +66,13 @@ const { launchBrowser } = require("./browser.cjs");
           if (req.method() === "POST") {
             assert.equal(req.postDataJSON().permission, permission);
             sharePassword = req.postDataJSON().password;
+            expiresAt = req.postDataJSON().expiresAt;
             share = true;
           }
           if (req.method() === "DELETE") share = false;
+          if (req.method() === "PATCH") expiresAt = req.postDataJSON().expiresAt;
           json = {
-            active: share,
+            expiresAt, active: share,
             url: share ? guestUrl : null,
             permission, passwordRequired: !!sharePassword, password: sharePassword,
           };
@@ -96,10 +98,10 @@ const { launchBrowser } = require("./browser.cjs");
         }
         await route.fulfill({ json: json ?? {} });
       });
-      let ownerStream, ownerInput = "";
+      let ownerStream, ownerInput = "", ownerSizes = 0, guestSizes = 0;
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
         ownerStream = ws;
-        ws.onMessage(m => { if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString(); });
+        ws.onMessage(m => { if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString(); else if (JSON.parse(m).type === "resize") ownerSizes++; });
         ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, participantId: "owner-viewer" }));
         ws.send(Buffer.from("Ready $ "));
       });
@@ -111,6 +113,14 @@ const { launchBrowser } = require("./browser.cjs");
       const screen = page.locator(".xterm-screen");
       await screen.waitFor();
       await page.waitForFunction(() => document.querySelector(".xterm-rows")?.childElementCount === 30);
+      await page.waitForTimeout(350);
+      const beforeOwnerHover = ownerSizes;
+      await page.locator(".xterm-screen").hover();
+      await page.waitForTimeout(350);
+      assert.equal(ownerSizes, beforeOwnerHover, "Hover never claims owner viewport dimensions");
+      await page.locator(".xterm-screen").click();
+      await page.waitForTimeout(100);
+      assert(ownerSizes > beforeOwnerHover, "Click claims owner viewport dimensions");
       await checkPresence(page, ownerStream, "owner-viewer", capture);
       await checkDrops(page, "/api/ssh-sessions/session/files", () => ownerInput, true, capture);
       const originalGrid = await screen.boundingBox();
@@ -207,6 +217,19 @@ const { launchBrowser } = require("./browser.cjs");
         await dialog.getByLabel("Shared terminal URL").inputValue(),
         guestUrl,
       );
+      await dialog.getByRole("button", {name:"Change", exact:true}).click();
+      await dialog.locator("label[for=share-expiry-enabled]").last().click();
+      await dialog.getByLabel("Expiry duration").fill("2");
+      await dialog.getByLabel("Expiry unit").selectOption("hours");
+      await dialog.getByRole("button", {name:"Save expiry", exact:true}).click();
+      await dialog.getByText(/remaining$/).waitFor();
+      assert(expiresAt > Date.now() + 7100000);
+      assert.equal(await dialog.getByLabel("Shared terminal URL").inputValue(), guestUrl);
+      if (sharePassword) {
+        const linkRow = await dialog.getByLabel("Shared terminal URL").evaluate(el => el.parentElement.getBoundingClientRect().toJSON());
+        const passwordRow = await dialog.getByRole("button", {name:"Copy password",exact:true}).evaluate(el => el.parentElement.getBoundingClientRect().toJSON());
+        assert(Math.abs(linkRow.height - passwordRow.height) < 1 && Math.abs(linkRow.width - passwordRow.width) < 1, "Link and password rows have matching geometry");
+      }
       await capture(page, "share-owner");
       await dialog.locator(".mantine-Modal-close").click();
       const actions = page.getByRole("button", { name: "Miro terminal actions" });
@@ -278,6 +301,7 @@ const { launchBrowser } = require("./browser.cjs");
           }
           const message = JSON.parse(m);
           if (message.type === "resize") {
+            guestSizes++;
             assert(message.cols > 0 && message.rows > 0);
             ws.send(JSON.stringify({ type: "size", cols: message.cols, rows: message.rows }));
             return;
@@ -322,7 +346,14 @@ const { launchBrowser } = require("./browser.cjs");
         .locator(".xterm-rows")
         .getByText("Live terminal output")
         .waitFor();
+      await guest.waitForTimeout(350);
+      const beforeHover = guestSizes;
+      await guest.locator(".xterm-screen").hover();
+      await guest.waitForTimeout(350);
+      assert.equal(guestSizes, beforeHover, "Hover never claims guest viewport dimensions");
       await guest.locator(".xterm-screen").click();
+      await guest.waitForTimeout(100);
+      assert(guestSizes > beforeHover, "Click claims dimensions, including for read-only viewers");
       await guest.keyboard.type("viewer");
       if (permission === "read") assert.equal(inputs, 0);
       else {

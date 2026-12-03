@@ -2,7 +2,7 @@
 use super::*;
 use std::net::Ipv4Addr;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Binding {
     pub(crate) child: ObjectId,
     pub(crate) provider: ObjectId,

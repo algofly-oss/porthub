@@ -199,6 +199,7 @@ pub(super) struct Hop {
     pub fingerprint: Option<String>,
     pub credential: Credential,
 }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Scope {
     pub profiles: Vec<(ObjectId, String)>,
     pub machines: Vec<ObjectId>,

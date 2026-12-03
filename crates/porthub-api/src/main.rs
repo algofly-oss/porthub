@@ -19,6 +19,17 @@ async fn main() -> Result<()> {
             println!("{}",serde_json::to_string(&status)?);
             return Ok(());
         }
+        #[cfg(unix)]
+        Some(argument) if argument == "--migrate-terminal-shares" => {
+            let socket = arguments.next().map(std::path::PathBuf::from).ok_or_else(|| anyhow::anyhow!("Missing source API socket"))?;
+            anyhow::ensure!(arguments.next().is_none(), "Usage: porthub-api --migrate-terminal-shares UNIX_SOCKET");
+            let config = Config::load()?;
+            let client = mongodb::Client::with_uri_str(&config.mongo_uri).await?;
+            let database = client.database(&config.mongo_database);
+            let count = porthub_api::registered_ssh::migrate_shares(&App::new(config, database), &socket).await?;
+            println!("Verified {count} terminal share recovery records. Existing guest browsers may need to enter the password once after this upgrade.");
+            return Ok(());
+        }
         Some(argument) if argument == "--check-artifacts" => {
             let root = arguments
                 .next()
@@ -70,6 +81,7 @@ async fn main() -> Result<()> {
     }
     let tcp_address = config.listen.clone();
     let app = Arc::new(App::connect(config).await?);
+    porthub_api::registered_ssh::maintain_shares(&app);
     porthub_api::private_migration_mode::startup_check(&app).await.map_err(|e|anyhow::anyhow!("private migration preflight failed: {}",e.detail))?;
     porthub_api::inventory_query::ensure_indexes(&app)
         .await

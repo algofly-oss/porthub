@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Switch } from "@mantine/core";
+import { expiryDeadline, expiryUnits, remainingExpiry } from "./share-expiry.mjs";
 import SharePasswordField from "./SharePasswordField";
 import { generateSharePassword, validSharePassword } from "./share-password.mjs";
 import {
@@ -19,6 +20,17 @@ import { writeTerminalClipboard } from "./clipboard.mjs";
 
 export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpen }) {
   const base = "/api/ssh-sessions/" + encodeURIComponent(id);
+  const [expiryEnabled, setExpiryEnabled] = useState(false);
+  const [expiryAmount, setExpiryAmount] = useState("24");
+  const [expiryUnit, setExpiryUnit] = useState("hours");
+  const [editingExpiry, setEditingExpiry] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [open]);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [password, setPassword] = useState("");
   const [share, setShare] = useState(null);
@@ -27,6 +39,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
   const [busy, setBusy] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [passwordCopied, setPasswordCopied] = useState(false);
   const [allowControl, setAllowControl] = useState(true);
   const running = useRef(true);
   useEffect(() => {
@@ -78,7 +91,19 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [base, share?.active, open]);
+  async function saveExpiry() {
+    const expiresAt = expiryEnabled ? expiryDeadline(expiryAmount, expiryUnit) : null;
+    if (expiryEnabled && !expiresAt) { setError("Choose a duration between 1 second and 100 years."); return; }
+    setBusy(true); setError("");
+    try {
+      const {data} = await axios.patch(base + "/share", {expiresAt});
+      if (running.current) { setShare(data); setEditingExpiry(false); }
+    } catch { if (running.current) setError("Could not update expiry. Please try again."); }
+    finally { if (running.current) setBusy(false); }
+  }
   async function change(revoke) {
+    const expiresAt = expiryEnabled ? expiryDeadline(expiryAmount, expiryUnit) : null;
+    if (!revoke && expiryEnabled && !expiresAt) { setError("Choose a duration between 1 second and 100 years."); return; }
     if (!revoke && passwordEnabled && !validSharePassword(password)) {
       setError("Use a password of 4–1,024 characters.");
       return;
@@ -88,12 +113,14 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
     try {
       const { data } = revoke
         ? await axios.delete(base + "/share")
-        : await axios.post(base + "/share", { permission: allowControl ? "control" : "read", ...(passwordEnabled ? {password} : {}) });
+        : await axios.post(base + "/share", { expiresAt, permission: allowControl ? "control" : "read", ...(passwordEnabled ? {password} : {}) });
       if (!running.current) return;
       setShare(revoke ? { active: false } : data);
       setPeople([]);
       setCopied(false);
+      setPasswordCopied(false);
       setConfirmRevoke(false);
+      setEditingExpiry(false);
     } catch {
       if (running.current)
         setError(
@@ -164,7 +191,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </div>
                   <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
                     <input aria-label="Shared terminal URL" readOnly value={url} onFocus={(e) => e.target.select()} className="h-9 min-w-0 flex-1 bg-transparent px-2 text-sm" />
-                    <Button size="sm" className="outline-none" onClick={async () => {
+                    <Button size="sm" className="min-w-[9rem] shrink-0 outline-none" onClick={async () => {
                       const ok = await writeTerminalClipboard(url);
                       setCopied(ok);
                       if (!ok) setError("Could not copy. Select the link and copy it manually.");
@@ -175,11 +202,13 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </div>
                   <div className="space-y-2 pt-2">
                     <p className="text-xs font-medium">{share.passwordRequired ? "Password protection active" : "No password protection"}</p>
-                    {share.passwordRequired && share.password && <div className="flex items-center gap-2">
-                      <div className="min-w-0 flex-1"><SharePasswordField aria-label="Share password" value={share.password} readOnly autoComplete="off" /></div>
-                      <Button size="icon" variant="ghost" aria-label="Copy password" title="Copy password" onClick={async () => {
-                        if (!await writeTerminalClipboard(share.password)) setError("Could not copy the password.");
-                      }}><IconCopy size={18} /></Button>
+                    {share.passwordRequired && share.password && <div className="flex min-w-0 items-center gap-1 rounded-lg bg-control p-1">
+                      <div className="min-w-0 flex-1"><SharePasswordField compact aria-label="Share password" value={share.password} readOnly autoComplete="off" /></div>
+                      <Button size="sm" className="min-w-[9rem] shrink-0 outline-none" aria-label="Copy password" onClick={async () => {
+                        const ok = await writeTerminalClipboard(share.password);
+                        setPasswordCopied(ok);
+                        if (!ok) setError("Could not copy the password.");
+                      }}>{passwordCopied ? <IconCheck size={15} /> : <IconCopy size={15} />}{passwordCopied ? "Copied" : "Copy password"}</Button>
                     </div>}
                   </div>
                   <p className="text-xs leading-5 text-muted-foreground">{share.passwordRequired ? "Guests need the link and password to join." : "Anyone with this link can join. No account needed."}</p>
@@ -235,6 +264,27 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   <p id="share-password-help" className="text-xs text-muted-foreground">4–1,024 characters. Share it separately from the link.</p>
                 </div>}
               </div>}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="share-expiry-enabled" className="text-sm font-medium">Expiry time</label>
+                  {url && !editingExpiry ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setExpiryEnabled(!!share.expiresAt); setEditingExpiry(true); }}>Change</Button>
+                    : <Switch id="share-expiry-enabled" role="switch" size="sm" checked={expiryEnabled} disabled={busy} onChange={event => setExpiryEnabled(event.currentTarget.checked)} />}
+                </div>
+                {url && !editingExpiry ? <div className="space-y-1 text-xs text-muted-foreground">
+                  {share.expiresAt ? <><p className="text-foreground">{remainingExpiry(share.expiresAt, now)}</p><p>Expires {new Date(share.expiresAt).toLocaleString()}</p></> : <p>No expiry. The link stays active until you revoke it or end the terminal.</p>}
+                </div> : <>
+                  {expiryEnabled && <>
+                    <div className="flex gap-2">
+                      <input aria-label="Expiry duration" type="number" min="0.001" step="any" value={expiryAmount} disabled={busy} onChange={event => setExpiryAmount(event.target.value)} className="h-11 min-w-0 flex-1 rounded-lg border-0 bg-control px-3 text-sm outline-none focus:ring-0" />
+                      <select aria-label="Expiry unit" value={expiryUnit} disabled={busy} onChange={event => setExpiryUnit(event.target.value)} className="h-11 rounded-lg border-0 bg-control px-3 text-sm capitalize outline-none focus:ring-0">
+                        {Object.keys(expiryUnits).map(unit => <option key={unit} value={unit}>{unit}</option>)}
+                      </select>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{expiryUnit === "months" ? "A month is 30 days. " : expiryUnit === "years" ? "A year is 365 days. " : ""}Expiry starts when you {url ? "save" : "create the link"}.</p>
+                  </>}
+                  {url && <div className="flex justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditingExpiry(false)}>Cancel</Button><Button size="sm" disabled={busy} onClick={saveExpiry}>{busy ? "Saving…" : "Save expiry"}</Button></div>}
+                </>}
+              </div>
               {url && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs"><span className="font-medium">Connected guests</span><span className="tabular-nums text-muted-foreground">{people.length}</span></div>

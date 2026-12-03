@@ -41,6 +41,7 @@ struct Session {
     created: i64,
     request: Option<Uuid>,
     workspace: Uuid,
+    login_token: String,
     share: Mutex<Option<Arc<sharing::Share>>>,
     dimensions: watch::Sender<(u16,u16)>,
     viewports: Mutex<Vec<(Uuid, (u16, u16))>>,
@@ -128,6 +129,8 @@ impl Session {
     }
 }
 pub struct Broker {
+    store: sharing::Store,
+    share_write: AsyncMutex<()>,
     sessions: Mutex<HashMap<Uuid, Arc<Session>>>,
     starts: [AsyncMutex<()>; 32],
     workspace_starts: [AsyncMutex<()>;32],
@@ -136,6 +139,8 @@ pub struct Broker {
 impl Default for Broker {
     fn default() -> Self {
         Self {
+            store: Default::default(),
+            share_write: Default::default(),
             sessions: Default::default(),
             starts: Default::default(),
             workspace_starts: Default::default(),
@@ -150,6 +155,11 @@ impl Default for Broker {
     }
 }
 impl Broker {
+    #[cfg(test)]
+    pub(super) fn interrupt_transport(&self, id: Uuid) {
+        if let Some(session) = self.sessions.lock().unwrap().get(&id) { session.cancel.cancel(); }
+    }
+
     pub(super) fn acquire_slot(&self) -> ApiResult<tokio::sync::OwnedSemaphorePermit> {
         self.slots.clone().try_acquire_owned().map_err(|_| {
             ApiError::new(
@@ -241,6 +251,7 @@ pub(super) async fn start(
         // PUT can rotate the profile before the broker's periodic check runs.
         old.retire();
     }
+    let recovered = sharing::restore(app, owner, profile, workspace).await?;
     let slot = broker.acquire_slot()?;
     let process = provider.await?;
     // Publish under the same lock as credential changes and machine retirement.
@@ -252,7 +263,7 @@ pub(super) async fn start(
             "The SSH profile changed while connecting.",
         ));
     }
-    let id = Uuid::new_v4();
+    let id = recovered.as_ref().and_then(|r| Uuid::parse_str(&r.session).ok()).unwrap_or_else(Uuid::new_v4);
     let (changed, _) = watch::channel(0);
     let s = Arc::new(Session {
         id,
@@ -265,6 +276,7 @@ pub(super) async fn start(
         created: chrono::Utc::now().timestamp_millis(),
         request,
         workspace,
+        login_token: login_token.clone(),
         share: Mutex::default(),
         viewports: Mutex::default(),
         dimensions: watch::channel((cols,rows)).0,
@@ -278,6 +290,9 @@ pub(super) async fn start(
         changed,
         typing: watch::channel(None).0,
     });
+    if let Some(record) = recovered {
+        if broker.store.get(app, &record.token).await?.is_some() { sharing::attach(&s, record); }
+    }
     let result = s.info();
     broker.sessions.lock().unwrap().insert(id, s.clone());
     drop(admission);
@@ -298,10 +313,14 @@ pub(super) async fn start(
                 bytes=rx.recv()=>match bytes{Some(b)=>s.append(&b),None=>break}
             }
         }
-        s.cancel.cancel();
         if let Some(app) = app.upgrade() {
-            app.registered_shells.sessions.lock().unwrap().remove(&id);
-        }
+            if s.exited.load(Ordering::Acquire) || s.revoked.load(Ordering::Acquire) {
+                if sharing::forget(&app, &s).await.is_err() { tracing::warn!("Could not remove retired terminal share recovery record"); }
+            }
+            s.cancel.cancel();
+            let mut sessions = app.registered_shells.sessions.lock().unwrap();
+            if sessions.get(&id).is_some_and(|current| Arc::ptr_eq(current, &s)) { sessions.remove(&id); }
+        } else { s.cancel.cancel(); }
     });
     Ok(Json(result))
 }
@@ -326,8 +345,11 @@ pub(super) async fn close(
 ) -> ApiResult<StatusCode> {
     let owner = owner(&app, &h).await?;
     if let Ok(session) = app.registered_shells.find(owner, id) {
+        sharing::forget(&app, &session).await?;
         session.exited.store(true, Ordering::Release);
         session.cancel.cancel();
+    } else {
+        sharing::forget_id(&app, owner, id).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -552,6 +574,7 @@ mod tests {
             created: 0,
             request: None,
             workspace: Uuid::new_v4(),
+            login_token: String::new(),
             share: Mutex::default(),
             viewports: Mutex::default(),
             dimensions: watch::channel((80,24)).0,

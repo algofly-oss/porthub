@@ -80,6 +80,9 @@ impl Master {
         ensure!(super::valid_id(owner), "invalid authenticator owner");
         derive(&self.seed, b"porthub-authenticator/totp/v1", &[owner])
     }
+    pub fn terminal_share_key(&self) -> Result<Zeroizing<[u8; 32]>> {
+        derive(&self.seed, b"porthub-terminal-sharing/v1", &[])
+    }
     pub fn terminal_vault_key(&self, owner: &str, machine: &str) -> Result<Zeroizing<[u8; 32]>> {
         ensure!(
             super::valid_id(owner) && super::valid_id(machine),

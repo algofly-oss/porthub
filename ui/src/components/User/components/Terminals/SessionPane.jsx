@@ -127,7 +127,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         const proposed = fit.proposeDimensions();
         if (!disposed && proposed) sendSize(proposed.cols, proposed.rows);
       }
-      function measure() {
+      function measure(claimSize = false) {
         if (!element.current?.clientWidth || !element.current?.clientHeight) return;
         const proposed = fit.proposeDimensions();
         if (!proposed) return;
@@ -135,14 +135,14 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (!followsRemoteSize) fit.fit();
         // Curses replays can start mid-screen or contain output from an older
         // geometry. A real PTY size transition asks the running app to redraw.
-        if (awaitingRepaint && socket.readyState === WebSocket.OPEN) {
+        if (claimSize && awaitingRepaint && socket.readyState === WebSocket.OPEN) {
           // A partial ANSI replay contains deltas, not a complete grid. Make the
           // remote TUI repaint even when the restored viewport has the same size.
           awaitingRepaint = false;
           probingSince = performance.now();
           sendSize(cols, rows > 1 ? rows - 1 : 2);
           recoveryTimer = setTimeout(restoreSize, 1500);
-        } else if (probingSince === null) {
+        } else if (claimSize && probingSince === null) {
           sendSize(cols, rows);
         }
       }
@@ -158,14 +158,13 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (now - lastClaim < 250) return;
         lastClaim = now;
         lastSize = undefined;
-        measure();
+        measure(true);
       }
-      for (const event of ["pointermove", "pointerdown", "keydown"]) {
+      for (const event of ["pointerdown", "keydown", "paste"]) {
         element.current.addEventListener(event, claim, {capture: true, signal: controller.signal});
       }
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) release();
-        else claim();
       }, {signal: controller.signal});
       measureTerminal.current = measure;
       function scheduleMeasure() {
@@ -250,6 +249,11 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           if ((event.type === "ready" || event.type === "size") &&
               [event.cols, event.rows].every(value => Number.isInteger(value) && value >= 1 && value <= 1000)) {
             followsRemoteSize = true;
+            if (event.type === "size" && `${event.cols}x${event.rows}` !== lastSize) {
+              clearTimeout(recoveryTimer);
+              probingSince = null;
+              awaitingRepaint = false;
+            }
             // Resize in stream order, after any previously received output.
             term.write("", () => { if (!disposed) term.resize(event.cols, event.rows); });
           }
@@ -260,7 +264,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             retries.current = 0;
             setPhase("ready");
             setMessage("");
-            measure();
+            claim();
             readyTerminal.current = term;
             inputHandlers.current.set(id, sendInput);
             onStreamState(id, true);

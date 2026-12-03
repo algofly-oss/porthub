@@ -12,6 +12,14 @@ import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/Us
 
 export default function GuestTerminal() {
   const container = useRef(null);
+  const retryTimer = useRef(null);
+  const retryCount = useRef(0);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
+  function reconnect() {
+    clearTimeout(retryTimer.current);
+    setStatus("Connection interrupted. Reconnecting…");
+    retryTimer.current = setTimeout(() => setAttempt(n => n + 1), Math.min(15000, 1000 * 2 ** Math.min(retryCount.current++, 4)));
+  }
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
   const [manifest, setManifest] = useState(null);
@@ -35,6 +43,7 @@ export default function GuestTerminal() {
         });
         if (!response.ok) {
           setClosed(response.status === 404 || response.status === 410);
+          if (response.status !== 404 && response.status !== 410) reconnect();
           throw new Error("This terminal link is unavailable.");
         }
         const data = await response.json();
@@ -46,7 +55,7 @@ export default function GuestTerminal() {
           if (saved?.token) { setName(saved.name || "Guest"); setJoined(true); }
         } catch {}
       } catch (e) {
-        if (!controller.signal.aborted) setStatus(e.message);
+        if (!controller.signal.aborted) { setStatus(e.message); if (e instanceof TypeError) reconnect(); }
       }
     }
     load();
@@ -75,6 +84,7 @@ export default function GuestTerminal() {
           if (response.status === 401 || response.status === 404 || response.status === 410) {
             try { sessionStorage.removeItem("porthub-share:" + location.pathname); } catch {}
           }
+          if (response.status >= 500 || response.status === 429) reconnect();
           const error = await response.json().catch(() => null);
           throw new Error(error?.detail || "Could not join this terminal.");
         }
@@ -111,15 +121,14 @@ export default function GuestTerminal() {
           lastClaim = performance.now();
           socket.send(JSON.stringify({ type: "resize", cols: Math.min(1000, size.cols), rows: Math.min(1000, size.rows) }));
         }
-        for (const event of ["pointermove", "pointerdown", "keydown"])
+        for (const event of ["pointerdown", "keydown", "paste"])
           container.current.addEventListener(event, claimViewport, { signal: controller.signal });
         document.addEventListener("visibilitychange", () => {
           if (document.hidden && socket?.readyState === WebSocket.OPEN)
             socket.send(JSON.stringify({ type: "release_viewport" }));
-          else claimViewport();
         }, { signal: controller.signal });
-        resizeObserver = new ResizeObserver(claimViewport);
-        resizeObserver.observe(container.current);
+        // Geometry is claimed by a deliberate click, tap, key or paste.
+        // Passive layout changes must not fight another viewer’s terminal size.
         disposeClipboard = attachTerminalClipboard(term, container.current, setCopySelection);
         const endpoint = new URL(base + "/stream", location.origin);
         endpoint.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -218,6 +227,7 @@ export default function GuestTerminal() {
               term.resize(frame.cols, frame.rows);
             setStatus(manifest.permission === "control" ? "Connected" : "Watching");
             if (frame.type === "ready") {
+              retryCount.current = 0;
               ready = true;
               if (manifest.permission === "control") term.focus();
               claimViewport();
@@ -234,6 +244,7 @@ export default function GuestTerminal() {
           setJoined(false);
           setManifest(null);
           setClosed(event.code === 1008 || event.code === 1000);
+          if (event.code !== 1008 && event.code !== 1000) reconnect();
         };
       } catch (e) {
         if (!controller.signal.aborted) {
