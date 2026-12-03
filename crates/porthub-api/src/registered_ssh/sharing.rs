@@ -114,6 +114,7 @@ pub(in super::super) fn router() -> Router<Arc<App>> {
         .route("/s/terminal/{token}/input", post(input))
         .route("/s/terminal/{token}/tmux", get(tmux_status))
         .route("/s/terminal/{token}/image", post(paste_image).layer(DefaultBodyLimit::disable()))
+        .route("/s/terminal/{token}/files", post(upload_file).layer(DefaultBodyLimit::disable()))
         .route("/s/terminal/{token}/leave", post(leave))
         .route("/s/terminal/{token}/stream", get(stream))
         .layer(DefaultBodyLimit::max(256 * 1024))
@@ -473,19 +474,25 @@ async fn paste_image(
     Path(token): Path<String>,
     request: Request,
 ) -> ApiResult<Json<Value>> {
+    upload_shared(app, token, request, false).await
+}
+async fn upload_file(State(app): State<Arc<App>>, Path(token): Path<String>, request: Request) -> ApiResult<Json<Value>> {
+    upload_shared(app, token, request, true).await
+}
+async fn upload_shared(app: Arc<App>, token: String, request: Request, file: bool) -> ApiResult<Json<Value>> {
     let headers = request.headers();
     access::check_origin(headers, &Method::POST)?;
     let (session, share) = shared(&app, &token)?;
     if share.permission != "control" {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "This terminal share is view-only."));
     }
-    let participant = {
+    let (participant, actor) = {
         let clients = share.current();
         let client = clients.get(credential(headers)?).ok_or_else(participant_missing)?;
         if !client.socket {
             return Err(participant_missing());
         }
-        client.cancel.clone()
+        (client.cancel.clone(), client.id.to_string())
     };
     if !session.scope.current(&app, session.owner).await? {
         session.retire();
@@ -496,7 +503,7 @@ async fn paste_image(
         _ = share.cancel.cancelled() => Err(invalid()),
         _ = participant.cancelled() => Err(participant_missing()),
         _ = session.cancel.cancelled() => Err(invalid()),
-        result = stage_image(&session, request) => result,
+        result = async { if file { transfer_file(&session, actor, request).await } else { stage_image(&session, request).await } } => result,
     }
 }
 
@@ -553,6 +560,7 @@ async fn input(
                     "Terminal input is busy. Retry the same sequence.",
                 )
             })?;
+        s.typed(c.id, &c.name);
         c.input_sequence = req.sequence;
         c.input_digest = digest;
     }
@@ -656,7 +664,11 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
         c.seen = Instant::now();
         c.cancel.clone()
     };
-    let viewer_id = Uuid::new_v4();
+    let viewer_id = {
+        let clients = share.current();
+        let Some(client) = clients.get(&hello.client_token) else { return; };
+        client.id
+    };
     let (mut sink, mut source) = ws.split();
     // Independent readers/writers prevent a busy output stream from starving input.
     let read = async {
@@ -674,6 +686,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
                     }
                     if let Some(c) = share.current().get_mut(&hello.client_token) {
                         c.seen = Instant::now();
+                        if !bytes.is_empty() { s.typed(c.id, &c.name); }
                     }
                 }
                 Message::Text(text) => {
@@ -701,6 +714,8 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
     let write = async {
         let mut changes = s.changed.subscribe();
         let mut dims = s.dimensions.subscribe();
+        let mut typing = s.typing.subscribe();
+        let mut typing_pending = true;
         let mut cursor = 0;
         let mut last_size = None;
         let mut next_ping = Instant::now() + Duration::from_secs(10);
@@ -715,11 +730,15 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
                 let kind = if last_size.is_some() { "size" } else { "ready" };
                 last_size = Some((cols, rows));
                 Some(Message::Text(
-                    json!({"type":kind,"cols":cols,"rows":rows,
+                    json!({"type":kind,"participantId":viewer_id,"cols":cols,"rows":rows,
                     "truncated":chunk.truncated,"permission":share.permission})
                     .to_string()
                     .into(),
                 ))
+            } else if typing_pending {
+                typing_pending = false;
+                let frame = Typing::frame(typing.borrow_and_update().as_ref());
+                Some(Message::Text(frame.to_string().into()))
             } else if !chunk.bytes.is_empty() {
                 cursor = chunk.next;
                 Some(Message::Binary(chunk.bytes.into()))
@@ -738,6 +757,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
             tokio::select! {
                 r = changes.changed() => if r.is_err() { return },
                 r = dims.changed() => if r.is_err() { return },
+                r = typing.changed() => { if r.is_err() { return } typing_pending = true; },
                 _ = tokio::time::sleep(next_ping.saturating_duration_since(Instant::now())) => {},
             }
         }

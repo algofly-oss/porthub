@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const { checkPresence, checkDrops } = require("./terminal-drop-presence.cjs");
 const { launchBrowser } = require("./browser.cjs");
 (async () => {
   const base = new URL(process.env.PORTHUB_TEST_UI_URL);
@@ -95,11 +96,11 @@ const { launchBrowser } = require("./browser.cjs");
         }
         await route.fulfill({ json: json ?? {} });
       });
-      let ownerStream;
+      let ownerStream, ownerInput = "";
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
         ownerStream = ws;
-        ws.onMessage(() => {});
-        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false }));
+        ws.onMessage(m => { if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString(); });
+        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, participantId: "owner-viewer" }));
         ws.send(Buffer.from("Ready $ "));
       });
       await page.goto(new URL("home?view=terminals", base).href);
@@ -110,6 +111,8 @@ const { launchBrowser } = require("./browser.cjs");
       const screen = page.locator(".xterm-screen");
       await screen.waitFor();
       await page.waitForFunction(() => document.querySelector(".xterm-rows")?.childElementCount === 30);
+      await checkPresence(page, ownerStream, "owner-viewer", capture);
+      await checkDrops(page, "/api/ssh-sessions/session/files", () => ownerInput, true, capture);
       const originalGrid = await screen.boundingBox();
       ownerStream.send(JSON.stringify({ type: "size", cols: 35, rows: 10 }));
       await page.waitForFunction(({ width, height }) => {
@@ -284,7 +287,7 @@ const { launchBrowser } = require("./browser.cjs");
             type: "join",
             clientToken: "ephemeral-test",
           });
-          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24 }));
+          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24, participantId: "person" }));
           ws.send(Buffer.from("Live terminal output"));
         });
       });
@@ -339,6 +342,8 @@ const { launchBrowser } = require("./browser.cjs");
         assert.equal(imageUploads, 0);
         assert.equal(inputs, 0);
       }
+      await checkPresence(guest, guestStream, "person", capture);
+      await checkDrops(guest, guestPath + "/files", () => inputText, permission === "control", capture, "ephemeral-test");
       assert.equal(
         await guest.evaluate(() => document.documentElement.scrollWidth),
         width,

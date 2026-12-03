@@ -827,6 +827,13 @@ export default function Terminals({ owner, active }) {
       ? { id: afterGap.dataset.tabSlot, type: "before" }
       : { type: "detach" };
   }
+  function tabHeaderTarget(element, x) {
+    const target = headerTarget(element, x);
+    if (!target) return null;
+    if (target.type !== "detach") return target;
+    const last = layout.groups[layout.groups.length - 1];
+    return last ? { id: last.id, type: "after" } : null;
+  }
   function touchDrag(id, pane = false) {
     function hit(event) {
       const element = document.elementFromPoint(event.clientX, event.clientY);
@@ -834,6 +841,8 @@ export default function Terminals({ owner, active }) {
       const section = element?.closest("[data-ssh-pane]");
       if (section && group && group.id !== id)
         return paneTarget(section, event.clientX, event.clientY);
+      if (element?.closest("[data-ssh-header]"))
+        return tabHeaderTarget(element, event.clientX);
       const tab = element?.closest("[data-ssh-group]");
       return tab && tab.dataset.sshGroup !== id
         ? { id: tab.dataset.sshGroup, type: dropType(tab, event.clientX) }
@@ -954,15 +963,27 @@ export default function Terminals({ owner, active }) {
           data-ssh-header
           className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4"
           onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("application/x-porthub-pane"))
-              return;
-            const target = headerTarget(e.target, e.clientX);
+            if (e.defaultPrevented) return;
+            const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
+            const tab = e.dataTransfer.types.includes("application/x-porthub-tab");
+            if (!pane && !tab) return;
+            const target = pane ? headerTarget(e.target, e.clientX) : tabHeaderTarget(e.target, e.clientX);
             if (target) {
               e.preventDefault();
               setDrop(target);
             }
           }}
           onDrop={(e) => {
+            const source = e.dataTransfer.getData("application/x-porthub-tab");
+            if (source) {
+              const target = tabHeaderTarget(e.target, e.clientX);
+              if (target) {
+                e.preventDefault();
+                setLayout(old => moveGroup(old, source, target.id, target.type));
+              }
+              setDrop(null);
+              return;
+            }
             const id = e.dataTransfer.getData("application/x-porthub-pane");
             if (!id) return;
             const target = headerTarget(e.target, e.clientX);

@@ -327,10 +327,16 @@ async fn shell(
     req: &Create,
     namespace: Option<&str>,
 ) -> ApiResult<Process> {
+    let transfers = Arc::new(super::file_upload::Transfers::new(namespace.map(str::to_owned)));
     let bootstrap = match namespace {
         Some(namespace) if has_tmux(&ssh).await => Some(tmux_bootstrap(namespace)),
         _ => None,
     };
+    let bootstrap = if super::file_upload::execute(&ssh, "sh -c 'test -r /proc/self/stat && printf porthub-context'".into()).await.ok().as_deref() == Some(b"porthub-context") {
+        let script = format!("mask=$(umask); umask 077; if mkdir {dir}; then cat /proc/$$/stat > {dir}/identity; fi; umask \"$mask\"; exec {shell}",
+            dir=super::file_upload::quote(&transfers.context_directory), shell=bootstrap.unwrap_or_else(||"\"${SHELL:-/bin/sh}\" -l".into()));
+        Some(format!("sh -c {}", super::file_upload::quote(&script)))
+    } else { bootstrap };
     let (mut ch, early_output) = match bootstrap {
         Some(command) => match open_pty(&ssh, req.cols, req.rows, Some(&command)).await {
             Ok(channel) => channel,
@@ -365,7 +371,8 @@ async fn shell(
                 _ = uploads.join_next(), if !uploads.is_empty() => {},
                 _ = expiry.tick(), if uploads.is_empty() => {
                     let staging = staging.clone();
-                    uploads.spawn(async move {let _ = tokio::time::timeout(Duration::from_secs(10),staging.expire(false)).await;});
+                    let transfers = transfers.clone();
+                    uploads.spawn(async move {let _ = tokio::time::timeout(Duration::from_secs(10),async { staging.expire(false).await; transfers.expire(false).await; }).await;});
                 },
                 _ = async { if let Some(deadline) = end_deadline { tokio::time::sleep_until(deadline).await; } }, if end_deadline.is_some() => break,
                 msg = ch.wait() => match msg {
@@ -412,6 +419,18 @@ async fn shell(
                             });
                             continue;
                         },
+                        Some(Input::File(mut upload)) => {
+                            let connection = connection.clone();
+                            let transfers = transfers.clone();
+                            uploads.spawn(async move {
+                                let result = tokio::select! {
+                                    _ = upload.reply.closed() => return,
+                                    result = transfers.handle(&connection, upload.actor, upload.command) => result.map_err(|error|error.to_string()),
+                                };
+                                let _ = upload.reply.send(result);
+                            });
+                            continue;
+                        },
                         None => break,
                     };
                     if result.is_err() { break; }
@@ -421,6 +440,9 @@ async fn shell(
         uploads.abort_all();
         while uploads.join_next().await.is_some() {}
         let _ = tokio::time::timeout(Duration::from_secs(10),staging.expire(true)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(10),transfers.expire(true)).await;
+        let dir = super::file_upload::quote(&transfers.context_directory);
+        let _ = super::file_upload::execute(&connection, format!("rm -f {dir}/identity; rmdir {dir} 2>/dev/null")).await;
         let _ = tokio::time::timeout(Duration::from_secs(1), ch.close()).await;
     });
     Ok(Process {

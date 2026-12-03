@@ -1,3 +1,5 @@
+import { attachFileDrop } from "./file-drop.mjs";
+import { attachTypingPresence } from "./typing-presence.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -211,6 +213,12 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           return result.path;
         },
       });
+      attachFileDrop(element.current, {
+        url: `/api/ssh-sessions/${encodeURIComponent(id)}/files`, signal: controller.signal,
+        ready: () => socket.readyState === WebSocket.OPEN,
+        paste: text => term.paste(text),
+      });
+      const presence = attachTypingPresence(term, element.current, controller.signal);
       const writeOutput = terminalOutput(term, () => disposed);
       term.onData((data) => sendInput(encoder.encode(data)));
       term.onBinary((data) =>
@@ -238,6 +246,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         }
         try {
           const event = JSON.parse(data);
+          presence(event);
           if ((event.type === "ready" || event.type === "size") &&
               [event.cols, event.rows].every(value => Number.isInteger(value) && value >= 1 && value <= 1000)) {
             followsRemoteSize = true;
@@ -352,7 +361,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           )}
         </div>
       )}
-      <div className="m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
+      <div className="relative m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
     </div>
   );
 }

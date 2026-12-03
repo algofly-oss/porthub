@@ -1087,6 +1087,13 @@ const { launchBrowser } = require("./browser.cjs");
           await surface.getByRole("tab").nth(1).textContent(),
           "Luna",
         );
+        const strip = surface.getByRole("tablist", { name: "Terminal workspaces" });
+        const stripBounds = await strip.boundingBox();
+        await tab1.dragTo(strip, { targetPosition: { x: stripBounds.width - 12, y: stripBounds.height / 2 } });
+        assert.equal(await surface.getByRole("tab").nth(2).textContent(), "Luna", "Blank header space moves the dragged tab to the end");
+        const restoreBounds = await renamedTab.boundingBox();
+        await tab1.dragTo(renamedTab, { targetPosition: { x: 3, y: restoreBounds.height / 2 } });
+        assert.equal(await surface.getByRole("tab").nth(1).textContent(), "Luna");
         await tab1.click();
         const pane = surface.getByRole("region", {
           name: "Luna terminal",

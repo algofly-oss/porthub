@@ -22,6 +22,7 @@ pub enum Input {
     Resize(u16, u16),
     Image(super::image_paste::Upload),
     TmuxStatus(tokio::sync::oneshot::Sender<bool>),
+    File(super::file_upload::Request),
 }
 pub struct Process {
     pub input: mpsc::Sender<Input>,
@@ -51,8 +52,26 @@ struct Session {
     exited: Arc<AtomicBool>,
     history: Mutex<(u64, VecDeque<u8>)>,
     changed: watch::Sender<u64>,
+    typing: watch::Sender<Option<Typing>>,
+}
+#[derive(Clone)]
+struct Typing { id: Uuid, name: String, at: std::time::Instant }
+impl Typing {
+    fn frame(value: Option<&Self>) -> Value {
+        match value.filter(|value| value.at.elapsed() < Duration::from_secs(2)) {
+            Some(value) => json!({"type":"typing","participantId":value.id,"name":value.name}),
+            None => json!({"type":"typing","participantId":null}),
+        }
+    }
 }
 impl Session {
+    fn typed(&self, id: Uuid, name: &str) {
+        self.typing.send_if_modified(|last| {
+            if last.as_ref().is_some_and(|last| last.id == id && last.at.elapsed() < Duration::from_millis(300)) { return false; }
+            *last = Some(Typing { id, name: name.chars().take(48).collect(), at: std::time::Instant::now() });
+            true
+        });
+    }
     fn viewport(&self, viewer: Uuid, dimensions: Option<(u16, u16)>) -> bool {
         let mut viewports = self.viewports.lock().unwrap();
         let previously_active = viewports.last().map(|(id, _)| *id) == Some(viewer);
@@ -257,6 +276,7 @@ pub(super) async fn start(
         revoked: AtomicBool::new(false),
         history: Mutex::new(Default::default()),
         changed,
+        typing: watch::channel(None).0,
     });
     let result = s.info();
     broker.sessions.lock().unwrap().insert(id, s.clone());
@@ -339,6 +359,39 @@ pub(super) async fn paste_image(
     stage_image(&session, request).await
 }
 
+pub(super) async fn upload_file(
+    State(app): State<Arc<App>>, Path(id): Path<Uuid>, request: axum::extract::Request,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, request.headers()).await?;
+    let session = app.registered_shells.find(owner, id)?;
+    if !session.scope.current(&app, owner).await? { return Err(missing()); }
+    transfer_file(&session, "owner".into(), request).await
+}
+async fn transfer_file(session: &Session, actor: String, request: axum::extract::Request) -> ApiResult<Json<Value>> {
+    use super::file_upload::{Command, Request, CHUNK};
+    static REQUESTS: Semaphore = Semaphore::const_new(16);
+    let _slot = REQUESTS.try_acquire().map_err(|_| ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Uploads are busy. Try again shortly."))?;
+    let query: HashMap<String,String> = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes()).into_owned().collect();
+    let bytes = tokio::time::timeout(Duration::from_secs(120), axum::body::to_bytes(request.into_body(), CHUNK)).await
+        .map_err(|_| ApiError::bad_request("Upload timed out"))?
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "Upload chunk is too large"))?;
+    let id = || query.get("id").and_then(|id|Uuid::parse_str(id).ok()).ok_or_else(||ApiError::bad_request("Invalid upload ID"));
+    let command = match query.get("action").map(String::as_str) {
+        Some("begin") => Command::Begin(serde_json::from_slice(&bytes).map_err(|_|ApiError::bad_request("Invalid upload details"))?),
+        Some("chunk") => Command::Chunk(id()?, query.get("part").and_then(|part|part.parse().ok()).ok_or_else(||ApiError::bad_request("Invalid upload part"))?, bytes),
+        Some("finish") => Command::Finish(id()?),
+        Some("cancel") => Command::Cancel(id()?),
+        _ => return Err(ApiError::bad_request("Invalid upload action")),
+    };
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::File(Request { actor, command, reply })).map_err(|_|unavailable())?;
+    let result = tokio::select! {
+        _ = session.cancel.cancelled() => return Err(unavailable()),
+        result = tokio::time::timeout(Duration::from_secs(180),result) => result.map_err(|_|ApiError::bad_request("File transfer timed out"))?.map_err(|_|unavailable())?,
+    };
+    result.map(Json).map_err(|message|ApiError::bad_request(&message))
+}
+
 async fn stage_image(session: &Session, request: axum::extract::Request) -> ApiResult<Json<Value>> {
     static UPLOADS: Semaphore = Semaphore::const_new(4);
     let busy = || ApiError::new(StatusCode::TOO_MANY_REQUESTS,"An image is already uploading. Try again shortly.");
@@ -375,6 +428,11 @@ pub(super) async fn stream(
 }
 async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket) {
     let viewer_id = Uuid::new_v4();
+    let user = crate::auth::current_user(&app, &h).await.unwrap_or_default();
+    let display_name = ["name", "display_name", "username"].iter()
+        .find_map(|key| user.get_str(*key).ok().filter(|value| !value.trim().is_empty()))
+        .unwrap_or("Owner").to_owned();
+    let mut typing = s.typing.subscribe();
     let mut changes = s.changed.subscribe();
     let mut dimensions = s.dimensions.subscribe();
     let mut last_size = *dimensions.borrow_and_update();
@@ -387,7 +445,7 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
     let truncated = cursor > replay.len() as u64;
     if ws
         .send(Message::Text(
-            json!({"type":"ready","truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true,"cols":last_size.0,"rows":last_size.1})
+            json!({"type":"ready","participantId":viewer_id,"truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true,"cols":last_size.0,"rows":last_size.1})
                 .to_string()
                 .into(),
         ))
@@ -439,8 +497,16 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             }if !s.scope.current(&app,s.owner).await.unwrap_or(false){s.retire();continue}},
             r=dimensions.changed()=>{if r.is_err(){break}},
             r=changes.changed()=>{if r.is_err(){break}},
+            r=typing.changed()=>{
+                if r.is_err(){break}
+                let frame = Typing::frame(typing.borrow_and_update().as_ref());
+                if ws.send(Message::Text(frame.to_string().into())).await.is_err(){break}
+            },
             frame=ws.recv()=>match frame {
-                Some(Ok(Message::Binary(b)))=>if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break},
+                Some(Ok(Message::Binary(b)))=>if !b.is_empty() {
+                    if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break}
+                    s.typed(viewer_id, &display_name);
+                },
                 Some(Ok(Message::Text(t))) => {
                     #[derive(Deserialize)]
                     #[serde(tag = "type", rename_all = "snake_case")]
@@ -495,7 +561,18 @@ mod tests {
             revoked: AtomicBool::new(false),
             history: Default::default(),
             changed,
+            typing: watch::channel(None).0,
         };
+        let mut notices = session.typing.subscribe();
+        let author = Uuid::new_v4();
+        session.typed(author, "Sam");
+        assert!(notices.has_changed().unwrap());
+        assert_eq!(Typing::frame(notices.borrow_and_update().as_ref())["name"], "Sam");
+        session.typed(author, "Sam");
+        assert!(!notices.has_changed().unwrap(), "Repeated typing is throttled");
+        session.typed(Uuid::new_v4(), "Alex");
+        assert!(notices.has_changed().unwrap(), "A different writer is visible immediately");
+        assert_eq!(Typing::frame(Some(&Typing { id: author, name: "Sam".into(), at: std::time::Instant::now() - Duration::from_secs(3) }))["participantId"], Value::Null);
         session.append(&[1, 2]);
         session.append(&vec![3; REPLAY]);
         session.append(&[4, 5]);

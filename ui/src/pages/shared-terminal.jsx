@@ -1,3 +1,5 @@
+import { attachFileDrop } from "@/components/User/components/Terminals/file-drop.mjs";
+import { attachTypingPresence } from "@/components/User/components/Terminals/typing-presence.mjs";
 import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
@@ -185,6 +187,12 @@ export default function GuestTerminal() {
         const dismissTmux = () => setTmuxMenu(null);
         document.addEventListener("pointerdown", dismissTmux, { signal: controller.signal });
         document.addEventListener("keydown", dismissTmux, { signal: controller.signal });
+        attachFileDrop(container.current, {
+          url: base + "/files", headers: {Authorization: `Bearer ${clientToken}`}, signal: controller.signal,
+          canWrite: manifest.permission === "control", ready: () => ready && socket.readyState === WebSocket.OPEN,
+          paste: text => term.paste(text),
+        });
+        const presence = attachTypingPresence(term, container.current, controller.signal);
         const writeOutput = terminalOutput(term, () => controller.signal.aborted);
         let replay = true;
         socket.onmessage = (event) => {
@@ -199,6 +207,7 @@ export default function GuestTerminal() {
           } catch {
             return;
           }
+          presence(frame);
           if (frame.type === "ready" || frame.type === "size") {
             if (
               Number.isInteger(frame.cols) &&
@@ -282,7 +291,7 @@ export default function GuestTerminal() {
         {joined ? (
           <>
             <div className="min-h-0 flex-1 overflow-auto p-3" style={{ backgroundColor: terminalTheme(manifest.terminalTheme).colors.background }}>
-              <div ref={container} className="h-full min-h-0 w-full" />
+              <div ref={container} className="relative h-full min-h-0 w-full" />
             </div>
             <span className="sr-only" role="status">
               {status}

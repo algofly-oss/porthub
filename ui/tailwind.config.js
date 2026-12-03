@@ -25,7 +25,7 @@ module.exports = {
     "./components/**/*.{js,ts,jsx,tsx}",
 
     // Or if using `src` directory:
-    "./src/**/*.{js,ts,jsx,tsx}",
+    "./src/**/*.{js,mjs,ts,jsx,tsx}",
   ],
   darkMode: "class",
   theme: {
