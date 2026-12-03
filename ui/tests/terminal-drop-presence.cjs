@@ -10,6 +10,9 @@ async function checkPresence(page, stream, ownId, capture) {
       inside: r.x >= 0 && r.right <= innerWidth && r.y >= 0 && r.bottom <= innerHeight, tabIndex: el.tabIndex };
   });
   assert.deepEqual(geometry, { pointer: 'none', select: 'none', hit: false, inside: true, tabIndex: -1 });
+  await badge.evaluate(el => new Promise(resolve => {
+    const check = () => getComputedStyle(el).opacity === '1' ? resolve() : requestAnimationFrame(check); check();
+  }));
   await capture(page, 'typing-name');
   stream.send(JSON.stringify({ type: 'typing', participantId: ownId, name: 'Me' }));
   await badge.waitFor({ state: 'hidden' });
