@@ -348,7 +348,7 @@ pub async fn renew_session(
     // a queued writer). Session renewal below still applies to their replies.
     let guarded_auth = request.method() == axum::http::Method::POST && matches!(path,
         "/api/auth/signin" | "/api/auth/2fa/enroll" | "/api/auth/2fa/verify" |
-        "/api/auth/2fa/confirm" | "/api/auth/2fa/recovery" | "/api/auth/2fa/disable"
+        "/api/auth/2fa/confirm" | "/api/auth/2fa/recovery" | "/api/auth/2fa/disable" | "/api/auth/secret-access"
     );
     let _lifecycle = if path.starts_with("/api/") && !guarded_auth
         && !deletion && !value.is_empty()

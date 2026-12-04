@@ -728,7 +728,7 @@ pub(super) async fn remove(
 pub(super) async fn reveal_credentials(State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let o = owner(&app, &h).await?;
     let id = parsed(&id)?;
-    let _guard = app.account_lifecycle.read().await;
+    // The outer browser middleware holds the account lifecycle read guard.
     crate::auth::secret_access::require(&app, &h, &format!("ssh-host:{id}")).await?;
     let d = row(&app,o,id).await?.ok_or_else(missing)?;
     if d.get_bool("credentials_forgotten") == Ok(true) { return Err(ApiError::bad_request("No saved credentials for this host.")); }

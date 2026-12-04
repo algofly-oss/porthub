@@ -342,10 +342,14 @@ async fn configuration_changes_and_revocation_reach_only_live_authorized_sockets
         let change=machine.expect(STC_CONFIG_CHANGED).await?;ensure!(change["machine_id"]==id.to_hex() && change["config"]["connections"].as_array().unwrap().len()==1);
         case.status("POST","/api/connections/delete",&cookie,json!({"data_id":mapped["data"]["_id"]}),StatusCode::OK).await?;
         ensure!(machine.expect(STC_CONFIG_CHANGED).await?["config"]["connections"]==json!([]));
-        let rotated=case.status("POST","/api/machines/refresh-token",&cookie,json!({"data_id":id.to_hex()}),StatusCode::OK).await?;
-        let token=rotated["data"]["token"].as_str().context("rotated token")?;
+        let grant=case.status("POST","/api/auth/secret-access",&cookie,json!({"scope":format!("machine:{id}"),"proof":"Original-Password1!"}),StatusCode::OK).await?;
+        let (status,_,rotated)=case.call("POST","/api/machines/refresh-token",&cookie,json!({"data_id":id.to_hex()}),&[("x-porthub-secret-access",grant["token"].as_str().unwrap())]).await?;
+        ensure!(status==StatusCode::OK);
+        ensure!(rotated["data"].get("token").is_none(),"rotation must not disclose credentials in inventory");
+        let saved=case.app.collection("machines").find_one(doc! {"_id":id}).await?.context("rotated machine")?;
+        let token=saved.get_str("token")?;
         machine.disconnected(Some(token)).await?;
-        ensure!(browser.expect(STC_CHANGED).await?["machine"]["token"]==token);
+        ensure!(browser.expect(STC_CHANGED).await?["machine"].get("token").is_none(),"socket inventory must not disclose credentials");
         browser.emit(CTS_SUBSCRIBE,Some(json!({"machine_id":id.to_hex()}))).await?;browser.expect(STC_LOG_STATUS).await?;
         case.status("POST","/api/auth/signout",&cookie,json!({}),StatusCode::OK).await?;
         browser.disconnected(None).await?;

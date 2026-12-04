@@ -6,7 +6,7 @@ use tower::ServiceExt;
 
 async fn call(r: &Router, method: &str, path: &str, cookie: &str, grant: &str, body: Value) -> Result<(StatusCode,HeaderMap,Value)> {
     let req = Request::builder().method(method).uri(path).header("content-type","application/json").header("cookie",cookie).header("host","test.invalid").header("x-porthub-secret-access",grant).body(Body::from(body.to_string()))?;
-    let res = r.clone().oneshot(req).await?;
+    let res = tokio::time::timeout(std::time::Duration::from_secs(5),r.clone().oneshot(req)).await??;
     let status=res.status(); let headers=res.headers().clone();
     let data=serde_json::from_slice(&to_bytes(res.into_body(),2*1024*1024).await?)?;
     Ok((status,headers,data))
@@ -29,7 +29,7 @@ async fn exercise(app:Arc<App>) -> Result<()> {
     app.collection("users").insert_many([u,doc! {"_id":foreign,"username":"foreign@fixture.test"}]).await?;
     for (token,id) in [("owner",user),("second-browser",user),("foreign",foreign)] { app.collection("user_sessions").insert_one(doc! {"_id":token,"user_id":id.to_hex()}).await?; }
     let cookie=format!("{}=owner",app.config.session_cookie); let other=format!("{}=foreign",app.config.session_cookie); let second=format!("{}=second-browser",app.config.session_cookie);
-    let r=router().merge(auth::two_factor::router()).merge(crate::registered_ssh::router()).merge(crate::routes::machines::router()).with_state(app.clone());
+    let r=crate::router(app.clone());
     let unlock=|scope:&str,proof:&str|json!({"scope":scope,"proof":proof});
     let mid=ObjectId::new(); let scope=format!("machine:{mid}"); let path=format!("/api/machines/command/{mid}");
     app.collection("machines").insert_one(doc! {"_id":mid,"user_id":user,"name":"Fixture","token":"machine-secret","client_version":"","last_seen_at":Bson::Null}).await?;
