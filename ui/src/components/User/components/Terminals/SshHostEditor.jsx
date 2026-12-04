@@ -1,3 +1,4 @@
+import SavedCredentials from "./SavedCredentials";
 import axios from "axios";
 import ThemeSettings from "./ThemeSettings";
 import { terminalTheme } from "./themes.mjs";
@@ -769,6 +770,7 @@ export default function SshHostEditor({
                 : terminalTheme(theme).name}
             </Button>
           </div>
+          {opened && existing && profile.hasCredentials !== false && <SavedCredentials key={profile.id} hostId={profile.id}/>}
           {confirmForget ? (
             <div className="space-y-3 rounded-lg bg-control p-3">
               <p className="text-sm font-medium">

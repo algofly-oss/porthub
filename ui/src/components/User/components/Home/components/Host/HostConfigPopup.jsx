@@ -1,3 +1,4 @@
+import SecretAccess, { secretHeaders, verificationRequired } from "@/components/ui/secret-access";
 import SearchDropdown from '@/components/ui/search-dropdown';
 import { useRouter } from "next/router";
 import useUrlTab from "@/shared/hooks/useUrlTab";
@@ -477,6 +478,27 @@ export default function HostConfigPopup({
   const [randomizingRuleId, setRandomizingRuleId] = useState(null);
   const [machineCommand, setMachineCommand] = useState("");
   const [bootstrapUrl, setBootstrapUrl] = useState("");
+  const [secretGrant, setSecretGrant] = useState(null);
+  const [askSecretProof, setAskSecretProof] = useState(false);
+  const [credentialLocked, setCredentialLocked] = useState(false);
+  const machineGrant = opened && secretGrant?.scope === `machine:${host?.id}` ? secretGrant : null;
+  const secretsLocked = (host?.registrationProtected || credentialLocked) && !machineGrant;
+  const secretView = useRef(null);
+  const secretViewKey = `${opened}:${host?.id}:${machineGrant?.token || ""}`;
+  secretView.current = secretViewKey;
+  useEffect(() => {
+    setSecretGrant(null); setAskSecretProof(false); setCredentialLocked(false);
+    setMachineCommand(""); setBootstrapUrl("");
+    machineCommandPreviewsRef.current = {identity:"", commands:new Map()};
+  }, [opened, host?.id]);
+  useEffect(() => {
+    if (!machineGrant) return;
+    const timer = setTimeout(() => {
+      setSecretGrant(null); setMachineCommand(""); setBootstrapUrl("");
+      machineCommandPreviewsRef.current = {identity:"", commands:new Map()};
+    }, Math.max(0,machineGrant.expiresAt-Date.now()));
+    return () => clearTimeout(timer);
+  }, [machineGrant]);
   const [setupOs, setSetupOs] = useState("linux");
   const machineCommandPreviewsRef = useRef({ identity: "", commands: new Map() });
   const [isLoadingMachineCommand, setIsLoadingMachineCommand] = useState(false);
@@ -950,7 +972,8 @@ export default function HostConfigPopup({
   }, [opened, selectedRule?.dataId, selectedRule?.localId, showRuleAdvanced]);
 
   useEffect(() => {
-    if (!opened || !host?.id) {
+    if (!opened || !host?.id || secretsLocked) {
+      machineCommandPreviewsRef.current = {identity:"", commands:new Map()};
       setMachineCommand("");
       setBootstrapUrl("");
       setIsLoadingMachineCommand(false);
@@ -961,7 +984,7 @@ export default function HostConfigPopup({
 
     let isActive = true;
     const controller = new AbortController();
-    const identity = `${host.id}:${host.token || ""}`;
+    const identity = host.id;
     if (machineCommandPreviewsRef.current.identity !== identity) {
       machineCommandPreviewsRef.current = { identity, commands: new Map() };
       setMachineCommand("");
@@ -971,7 +994,7 @@ export default function HostConfigPopup({
       setIsLoadingMachineCommand(true);
 
       try {
-        const response = await axios.get(apiRoutes.getMachineCommand(host.id), { signal: controller.signal });
+        const response = await axios.get(apiRoutes.getMachineCommand(host.id), { signal: controller.signal, headers:secretHeaders(machineGrant) });
         if (isActive) {
           const setup = response.data?.data?.client_setup || {};
           const defaults = mapClientSetupValues(setup.defaults);
@@ -994,7 +1017,10 @@ export default function HostConfigPopup({
           setClientSetupFields(fields);
         }
       } catch (machineCommandError) {
-        // Keep the last known command instead of flashing "Unavailable" on transient failures.
+        if (isActive && verificationRequired(machineCommandError)) {
+          setCredentialLocked(true); setSecretGrant(null); setMachineCommand(""); setBootstrapUrl("");
+          machineCommandPreviewsRef.current = {identity:"",commands:new Map()};
+        }
       } finally {
         if (isActive) {
           setIsLoadingMachineCommand(false);
@@ -1008,10 +1034,10 @@ export default function HostConfigPopup({
       isActive = false;
       controller.abort();
     };
-  }, [opened, host?.id, host?.token]);
+  }, [opened, host?.id, machineGrant, secretsLocked]);
 
   useEffect(() => {
-    if (!opened || !host?.id || !showClientSetupAdvanced) {
+    if (!opened || !host?.id || secretsLocked || !showClientSetupAdvanced) {
       return undefined;
     }
 
@@ -1025,7 +1051,7 @@ export default function HostConfigPopup({
     const key = JSON.stringify(commandOverrides);
     // Expanding advanced settings is not an input change. Reuse commands for
     // saved or previously previewed values, scoped to this machine and token.
-    if (cache.identity !== `${host.id}:${host.token || ""}` || !cache.commands.size ||
+    if (cache.identity !== host.id || !cache.commands.size ||
         valuesDiffer(debouncedClientSetupFields, clientSetupFields)) {
       return undefined;
     }
@@ -1042,7 +1068,7 @@ export default function HostConfigPopup({
       try {
         const response = await axios.get(
           apiRoutes.getMachineCommand(host.id, commandOverrides),
-          { signal: controller.signal }
+          { signal: controller.signal, headers:secretHeaders(machineGrant) }
         );
         if (isActive) {
           const command = response.data?.data?.command || "";
@@ -1052,8 +1078,8 @@ export default function HostConfigPopup({
           setMachineCommand(command);
           setBootstrapUrl(installUrl);
         }
-      } catch {
-        // Keep the last known command while the user is editing advanced values.
+      } catch (e) {
+        if (isActive && verificationRequired(e)) { setCredentialLocked(true); setSecretGrant(null); setMachineCommand(""); setBootstrapUrl(""); }
       } finally {
         if (isActive) {
           setIsLoadingMachineCommand(false);
@@ -1071,11 +1097,11 @@ export default function HostConfigPopup({
   }, [
     opened,
     host?.id,
-    host?.token,
     clientSetupFields,
     showClientSetupAdvanced,
     debouncedClientSetupFields,
     clientSetupDefaults,
+    machineGrant, secretsLocked,
   ]);
 
   useEffect(() => {
@@ -1834,14 +1860,17 @@ export default function HostConfigPopup({
     }
 
     setIsRefreshingMachineToken(true);
+    const view = secretViewKey;
 
     try {
-      const refreshedHost = await onRefreshMachineToken(host.id);
-      if (!refreshedHost) {
+      const refreshedHost = await onRefreshMachineToken(host.id, secretHeaders(machineGrant));
+      if (!refreshedHost || secretView.current !== view) {
         return;
       }
 
-      const response = await axios.get(apiRoutes.getMachineCommand(host.id));
+      machineCommandPreviewsRef.current = {identity:host.id, commands:new Map()};
+      const response = await axios.get(apiRoutes.getMachineCommand(host.id), {headers:secretHeaders(machineGrant)});
+      if (secretView.current !== view) return;
       setMachineCommand(response.data?.data?.command || "");
       setBootstrapUrl(response.data?.data?.bootstrap_url || "");
       setIsRefreshMachineTokenConfirmOpen(false);
@@ -1864,9 +1893,11 @@ export default function HostConfigPopup({
       return;
     }
 
+    const view = secretViewKey;
     setIsLoadingMachineCommand(true);
     try {
-      const response = await axios.get(apiRoutes.getMachineCommand(host.id));
+      const response = await axios.get(apiRoutes.getMachineCommand(host.id), {headers:secretHeaders(machineGrant)});
+      if (secretView.current !== view) return;
       const setup = response.data?.data?.client_setup || {};
       const defaults = mapClientSetupValues(setup.defaults);
       const overrides = mapClientSetupValues(setup.overrides);
@@ -1879,7 +1910,7 @@ export default function HostConfigPopup({
       const command = response.data?.data?.command || "";
       const installUrl = response.data?.data?.bootstrap_url || "";
       machineCommandPreviewsRef.current = {
-        identity: `${host.id}:${host.token || ""}`,
+        identity: host.id,
         commands: new Map([[JSON.stringify(getChangedClientSetupValues(fields, defaults)), { command, installUrl }]]),
       };
       setMachineCommand(command);
@@ -2604,6 +2635,11 @@ export default function HostConfigPopup({
                   <div hidden={machineSection !== "credentials"}>
                     <h2 className="px-4 py-3 text-base font-semibold">Client Setup</h2>
 
+                    {secretsLocked ? <div className="space-y-3 px-4 pb-4">
+                      <p className="text-sm text-muted-foreground">This machine has registered before. Verify your identity to reveal its installation credentials.</p>
+                      {askSecretProof ? <SecretAccess scope={`machine:${host.id}`} onCancel={() => setAskSecretProof(false)} onVerified={grant => { setCredentialLocked(true); setSecretGrant({...grant,scope:`machine:${host.id}`}); setAskSecretProof(false); }}/> : <WorkspaceButton type="button" size="sm" onClick={() => setAskSecretProof(true)}>Reveal bootstrap command</WorkspaceButton>}
+                    </div> : <>
+                    {machineGrant && <div className="px-4 pb-2"><WorkspaceButton type="button" size="sm" variant="ghost" onClick={() => setSecretGrant(null)}>Lock credentials</WorkspaceButton><span className="text-xs text-muted-foreground">Visible for up to five minutes.</span></div>}
                     <div>
                       <div className="space-y-1 px-4 pb-2 pt-1.5">
                         <div>
@@ -2638,34 +2674,7 @@ export default function HostConfigPopup({
                                 <IconRefresh size={14} />
                               </ActionIcon>
                             </Tooltip>
-                            <Tooltip
-                              label="Copy machine token"
-                              withArrow
-                              position="top"
-                              classNames={{
-                                tooltip: isDark
-                                  ? "!border !border-border !bg-dialog !text-zinc-100"
-                                  : "!border !border-border !bg-dialog !text-zinc-900",
-                                arrow: isDark
-                                  ? "!border-border !bg-dialog"
-                                  : "!border-border !bg-dialog",
-                              }}
-                            >
-                              <ActionIcon
-                                type="button"
-                                variant="subtle"
-                                onClick={() => handleCopy("Machine token", host?.token || "")}
-                                aria-label="Copy machine token"
-                                disabled={!host?.token}
-                                className={
-                                  isDark
-                                    ? "!h-6 !w-6 !text-zinc-400 hover:!bg-accent hover:!text-zinc-200 disabled:!opacity-40"
-                                    : "!h-6 !w-6 !text-muted-foreground hover:!bg-accent hover:!text-zinc-700 disabled:!opacity-40"
-                                }
-                              >
-                                <IconCopy size={14} />
-                              </ActionIcon>
-                            </Tooltip>
+
                           </div>
                           <div className="mt-2">
                             <div className="mb-3 space-y-3">
@@ -2896,6 +2905,7 @@ export default function HostConfigPopup({
                         </div>
                       </div>
                     </div>
+                    </>}
                   </div>
 
                   <div hidden={machineSection !== "logs"} className={machineSection === "logs" ? "flex min-h-0 flex-1 flex-col" : undefined}>

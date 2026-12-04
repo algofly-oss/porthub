@@ -189,7 +189,7 @@ const mapMachineToHost = (machine) => ({
   localIp: machine.target_ip || machine.local_ip || "",
   publicIp: machine.public_ip || "",
   ...(Array.isArray(machine.private_ips) ? { privateIps: machine.private_ips } : machine.private_ip ? { privateIps: [machine.private_ip] } : {}),
-  token: machine.token || "",
+  registrationProtected: machine.registration_protected === true,
   connectionStatus:
     machine.connection_status ||
     (machine.enabled === false
@@ -495,7 +495,7 @@ export default function Home({ onStatsChange, active = true }) {
             hostname_override: currentHost.hostnameOverride,
             local_ip: currentHost.localIp,
             public_ip: currentHost.publicIp,
-            token: currentHost.token,
+            registration_protected: currentHost.registrationProtected,
             is_active: currentHost.isActive,
             connection_status:
               currentHost.connectionStatus ||
@@ -697,11 +697,11 @@ export default function Home({ onStatsChange, active = true }) {
     }
   };
 
-  const handleRefreshMachineToken = async (hostId) => {
+  const handleRefreshMachineToken = async (hostId, headers = {}) => {
     try {
       const response = await axios.post(apiRoutes.refreshMachineToken, {
         data_id: hostId,
-      });
+      }, {headers});
       const refreshedHost = mapMachineToHost(response.data.data);
 
       setHosts((currentHosts) =>
@@ -709,7 +709,7 @@ export default function Home({ onStatsChange, active = true }) {
           host.id === hostId
             ? {
               ...host,
-              token: refreshedHost.token,
+              registrationProtected: refreshedHost.registrationProtected,
             }
             : host
         )
@@ -1044,7 +1044,7 @@ export default function Home({ onStatsChange, active = true }) {
                     No machines yet
                   </p>
                   <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
-                    Create the first machine, copy its token or bootstrap command, then
+                    Create the first machine, copy its bootstrap command, then
                     start adding port pairs.
                   </p>
                   <WorkspaceButton className="mt-4" onClick={() => setIsCreateModalOpen(true)}><IconPlus size={16} />Create machine</WorkspaceButton>
