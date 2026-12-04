@@ -37,7 +37,7 @@ exports.verifyNativeBrowserTouch=async fixture=>{
  const idle=await pad.evaluate(el=>getComputedStyle(el).borderColor);records.length=0;
  await touch('touchStart');await touch('touchMove',20);await page.waitForTimeout(180);
  assert.equal(await pad.evaluate(el=>getComputedStyle(el).borderColor),idle,'ordinary actual finger movement never highlights border');await touch('touchEnd');await page.waitForTimeout(500);
- records.length=0;await touch('touchStart');await touch('touchEnd');await page.waitForTimeout(100);await touch('touchStart');await page.waitForTimeout(180);
+ records.length=0;await touch('touchStart');await touch('touchEnd');await page.waitForTimeout(100);await touch('touchStart');await page.waitForTimeout(230);
  assert.equal(records.filter(r=>r.command.action==='click').length,1,'first tap clicks once after StrictMode remount');
  assert.equal(records.filter(r=>r.command.action==='press').length,1,'stationary second tap presses once');
  assert.notEqual(await pad.evaluate(el=>getComputedStyle(el).borderColor),idle,'hold alone highlights border');

@@ -57,6 +57,8 @@ pub(super) fn permissions(request: bool) -> Result<()> {
 
 pub struct Desktop {
     native: Option<Native>,
+    #[cfg(target_os = "macos")]
+    pointer: Option<super::macos_pointer::Pointer>,
     clipboard: Option<arboard::Clipboard>,
     keys: Vec<String>,
     buttons: Vec<Button>,
@@ -71,6 +73,8 @@ impl Desktop {
     pub fn new() -> Result<Self> {
         Ok(Self {
             native: None,
+            #[cfg(target_os = "macos")]
+            pointer: None,
             clipboard: None,
             keys: Vec::new(),
             buttons: Vec::new(),
@@ -94,6 +98,8 @@ impl Desktop {
             Enigo::new(&settings())
                 .context("Cannot initialize desktop input; on macOS run `porthub keyboard permissions` to check Accessibility access for this release")?,
         );
+        #[cfg(target_os = "macos")]
+        { self.pointer = Some(super::macos_pointer::Pointer::new()?); }
         self.native = Some(native);
         Ok(())
     }
@@ -228,6 +234,11 @@ impl Desktop {
                     let Some(Native::Enigo(native)) = &mut self.native else {
                         unreachable!()
                     };
+                    #[cfg(target_os = "macos")]
+                    if *action != PointerAction::Scroll {
+                        self.pointer.as_mut().expect("initialized pointer").execute(*action,*dx,*dy,*button)?;
+                    } else {pointer(native,*action,*dx,*dy,*button)?;}
+                    #[cfg(not(target_os = "macos"))]
                     pointer(native, *action, *dx, *dy, *button)?;
                 }
                 match action {
@@ -264,6 +275,9 @@ impl Desktop {
                 let Some(Native::Enigo(n)) = &mut self.native else {
                     continue;
                 };
+                #[cfg(target_os = "macos")]
+                { let _ = n; if let Some(pointer)=&mut self.pointer {let _=pointer.execute(PointerAction::Release,0,0,button);} }
+                #[cfg(not(target_os = "macos"))]
                 let _ = pointer(n, PointerAction::Release, 0, 0, button);
             }
         }

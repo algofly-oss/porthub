@@ -194,10 +194,10 @@ function renderVkb(){
 (function touchpad(){
   const fingers=new Map(),move={x:0,y:0},scroll={x:0,y:0};
   const SCROLL_PX=18;  // finger travel per scroll step
-  // Tap and drag, as on Windows: a finger that lands within DRAG_WINDOW of a tap
-  // holds the left button once it moves, until it lifts.
-  const DRAG_WINDOW=450,DRAG_START_PX=6;
-  let gesture=null,frame=0,lastTap=-1e9,dragging=false,holdTimer=0,heldRenew=0;
+  // A deliberate second tap-and-hold grabs. A quick moving second stroke is
+  // pointer movement, even just after a click; it must never grab by accident.
+  const DRAG_WINDOW=300,HOLD_MS=180,HOLD_SLOP=8,TAP_RADIUS=24;
+  let gesture=null,frame=0,lastTap=null,dragging=false,holdTimer=0,heldRenew=0;
   const send=m=>{if(read().connected)command({type:'pointer',...m})};
   const flush=()=>{frame=0;
     const mx=Math.round(move.x),my=Math.round(move.y);
@@ -212,14 +212,21 @@ function renderVkb(){
   const release=()=>{cancelHold();if(!dragging)return;dragging=false;now();send({action:'release',button:'left'});pad.classList.remove('dragging');stopRenew()};
   // A finger (or the mouse) goes down, moves, lifts: the same for touch and pointer events.
   const down=(id,x,y,t)=>{if(!read().connected)return;fingers.set(id,{x,y,t});
-    if(fingers.size===1)gesture={start:t,travel:0,most:1,drag:t-lastTap<DRAG_WINDOW};else if(gesture)gesture.most=Math.max(gesture.most,fingers.size);
-    if(fingers.size===1&&gesture.drag)holdTimer=window.setTimeout(beginDrag,80);else if(fingers.size>1){cancelHold();gesture.drag=false;}
+    if(fingers.size===1){gesture={start:t,x,y,travel:0,most:1,drag:!!lastTap&&t-lastTap.t<DRAG_WINDOW&&Math.hypot(x-lastTap.x,y-lastTap.y)<=TAP_RADIUS,pendingX:0,pendingY:0};lastTap=null;}
+    else if(gesture)gesture.most=Math.max(gesture.most,fingers.size);
+    if(fingers.size===1&&gesture.drag)holdTimer=window.setTimeout(beginDrag,HOLD_MS);else if(fingers.size>1){release();cancelHold();gesture.drag=false;}
     pad.classList.add('touching')};
   const moved=(id,x,y,t)=>{const f=fingers.get(id);if(!f||!gesture)return;
     const dx=x-f.x,dy=y-f.y,dt=Math.max(1,t-f.t);Object.assign(f,{x,y,t});
     gesture.travel+=Math.abs(dx)+Math.abs(dy);
-    if(gesture.drag&&!dragging&&fingers.size===1&&gesture.travel>DRAG_START_PX){
-      beginDrag()}
+    if(gesture.drag&&!dragging&&fingers.size===1){
+      gesture.pendingX+=dx;gesture.pendingY+=dy;
+      // Keep small finger jitter at the grab point. A moving stroke cancels the
+      // hold candidate and replays its motion without sending any button press.
+      if(Math.hypot(x-gesture.x,y-gesture.y)<=HOLD_SLOP)return;
+      cancelHold();gesture.drag=false;
+      move.x+=gesture.pendingX*1.3;move.y+=gesture.pendingY*1.3;later();return;
+    }
     if(fingers.size===1){  // faster swipes go further, like a laptop touchpad
       const gain=(1.3+Math.min(2.2,Math.hypot(dx,dy)/dt*1.4))*(buttonsDown.size?DRAG_SPEED:1);move.x+=dx*gain;move.y+=dy*gain}
     else{  // two fingers: scroll, the content following the fingers; each finger adds half
@@ -231,7 +238,7 @@ function renderVkb(){
     if(dragging)release();
     else if(gesture&&gesture.travel<12&&t-gesture.start<320){  // a tap: a click (the second of a double tap too)
       send({action:'click',button:gesture.most>=2?'right':'left'});navigator.vibrate?.(8);
-      lastTap=gesture.most>=2?-1e9:t}
+      lastTap=gesture.most>=2?null:{t,x:gesture.x,y:gesture.y}}
     gesture=null};
   // Never leave the button held: leaving the page or losing the socket ends a drag.
   addEventListener('pagehide',release);document.addEventListener('visibilitychange',()=>{if(document.hidden)release()});
@@ -290,7 +297,7 @@ function renderVkb(){
     ['pointerup','pointercancel','lostpointercapture'].forEach(n=>listen(b,n,e=>releaseButton(e.pointerId)));
   });
   const releaseAll=()=>{for(const id of [...buttonsDown.keys()])releaseButton(id)};
-  resetPad=()=>{cancelHold();release();releaseAll();if(heldRenew){clearInterval(heldRenew);heldRenew=0}fingers.clear();gesture=null;lastTap=-1e9;setActive(false);cancelAnimationFrame(frame);frame=0;move.x=move.y=scroll.x=scroll.y=0;pad.classList.remove('touching','holding')};  // never leave a button held
+  resetPad=()=>{cancelHold();release();releaseAll();if(heldRenew){clearInterval(heldRenew);heldRenew=0}fingers.clear();gesture=null;lastTap=null;setActive(false);cancelAnimationFrame(frame);frame=0;move.x=move.y=scroll.x=scroll.y=0;pad.classList.remove('touching','holding')};  // never leave a button held
   addEventListener('pagehide',()=>resetPad());addEventListener('blur',()=>resetPad());
   document.addEventListener('visibilitychange',()=>{if(document.hidden)resetPad()});
   listen(pad,'contextmenu',e=>e.preventDefault());

@@ -14,13 +14,13 @@ const {chromium}=require('playwright');const fs=require('node:fs/promises');cons
  await page.evaluate(()=>{commands=[];pointer('[data-key=backspace]','pointerdown')});await page.waitForTimeout(360);await page.evaluate(()=>pointer('[data-key=backspace]','pointerup'));const count=await page.evaluate(()=>commands.length);assert(count>=4);await page.waitForTimeout(180);assert.equal(await page.evaluate(()=>commands.length),count,'repeat stops on release');
  await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50],[2,80,50]],1000);touch('touchend',[[1,50,50],[2,80,50]],1100)});assert.deepEqual(await page.evaluate(()=>commands),[{type:'pointer',action:'click',button:'right'}]);
  await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50],[2,80,50]],2000);touch('touchmove',[[1,50,86],[2,80,86]],2030);touch('touchend',[[1,50,86],[2,80,86]],2100)});await page.waitForTimeout(30);assert((await page.evaluate(()=>commands)).some(c=>c.action==='scroll'&&c.dy<0));
- await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],3000);touch('touchend',[[1,50,50]],3050);touch('touchstart',[[1,50,50]],3150);touch('touchmove',[[1,80,50]],3170);touch('touchend',[[1,80,50]],3250)});const drag=await page.evaluate(()=>commands);assert(drag.some(c=>c.action==='press'&&c.button==='left'));assert(drag.some(c=>c.action==='release'&&c.button==='left'));
+ await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],3000);touch('touchend',[[1,50,50]],3050);touch('touchstart',[[1,50,50]],3150)});await page.waitForTimeout(220);await page.evaluate(()=>{touch('touchmove',[[1,80,50]],3370);touch('touchend',[[1,80,50]],3450)});const drag=await page.evaluate(()=>commands);assert(drag.some(c=>c.action==='press'&&c.button==='left'));assert(drag.some(c=>c.action==='release'&&c.button==='left'));
  await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],4000);touch('touchcancel',[[1,50,50]],4010)});assert(!(await page.evaluate(()=>commands)).some(c=>c.action==='click'),'cancellation never clicks');
  await page.evaluate(()=>{commands=[];pointer('.tp-btn','pointerdown',8);window.dispatchEvent(new Event('blur'))});assert((await page.evaluate(()=>commands)).some(c=>c.action==='release'&&c.button==='left'),'blur releases held mouse buttons');
  // A stationary second tap must hold before any movement and renew the native
  // five-second deadman. A quick second tap still produces a normal double click.
- await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],5000);touch('touchend',[[1,50,50]],5050);touch('touchstart',[[1,50,50]],5350)});
- await page.waitForTimeout(120);
+ await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],5000);touch('touchend',[[1,50,50]],5050);touch('touchstart',[[1,50,50]],5250)});
+ await page.waitForTimeout(220);
  assert.equal((await page.evaluate(()=>commands)).filter(c=>c.action==='press').length,1,'stationary second tap presses once');
  await page.waitForTimeout(6100);
  const held=await page.evaluate(()=>commands);assert(!held.some(c=>c.action==='release'),'holding never releases early');assert(held.filter(c=>c.action==='move'&&c.dx===0&&c.dy===0).length>=5,'stationary hold renews native deadman');
@@ -31,5 +31,20 @@ const {chromium}=require('playwright');const fs=require('node:fs/promises');cons
  await page.waitForTimeout(120);assert.equal((await page.evaluate(()=>commands)).filter(c=>c.action==='click').length,2,'quick double tap stays a double click');
  await page.evaluate(()=>{commands=[];touch('touchstart',[[1,50,50]],14000);touch('touchend',[[1,50,50]],14050);touch('touchstart',[[1,50,50]],14100);touch('touchcancel',[[1,50,50]],14120)});
  await page.waitForTimeout(120);assert(!(await page.evaluate(()=>commands)).some(c=>c.action==='press'),'cancelled hold timer cannot press later');
+
+ // A tap followed by an ordinary moving stroke must never latch, even within
+ // the double-tap window. A distant second touch is a new gesture as well.
+ for(const distant of [false,true]){
+  await page.evaluate(distant=>{surface.release();commands=[];touch('touchstart',[[1,50,50]],15000);touch('touchend',[[1,50,50]],15050);touch('touchstart',[[1,distant?150:50,50]],15150);if(!distant)touch('touchmove',[[1,70,50]],15170);},distant);
+  await page.waitForTimeout(230);
+  assert(!(await page.evaluate(()=>commands)).some(c=>c.action==='press'),'ordinary movement / distant re-touch cannot grab');
+  await page.evaluate(()=>touch('touchend',[[1,70,50]],15400));
+ }
+ // Small jitter during the hold cannot move off the title bar before pressing.
+ await page.evaluate(()=>{surface.release();commands=[];touch('touchstart',[[1,50,50]],16000);touch('touchend',[[1,50,50]],16050);touch('touchstart',[[1,50,50]],16150);touch('touchmove',[[1,53,52]],16170);});
+ await page.waitForTimeout(220);
+ assert.deepEqual(await page.evaluate(()=>commands.map(c=>c.action)),['click','press']);
+ await page.evaluate(()=>touch('touchcancel',[[1,53,52]],16400));
+ assert.equal((await page.evaluate(()=>commands)).filter(c=>c.action==='release').length,1,'cancellation releases intentional hold');
  await page.evaluate(()=>surface.destroy());console.log('PASS: touch-down typing, sticky/held modifiers, Caps Lock, repeat, two-finger right-click/scroll, tap-and-drag, cancellation and held-button cleanup');
  }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1});

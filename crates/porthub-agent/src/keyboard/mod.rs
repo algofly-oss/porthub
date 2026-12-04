@@ -7,6 +7,8 @@ mod desktop;
 mod linux_refresh;
 mod direct;
 mod input;
+#[cfg(target_os = "macos")]
+mod macos_pointer;
 mod startup;
 #[cfg(target_os = "linux")]
 mod uinput;
