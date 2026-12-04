@@ -9,7 +9,7 @@ export function SecretValue({ label, value, multiline = false }) {
   const [visible, setVisible] = useState(false);
   return <label className="block text-sm font-medium">{label}
     <div className="mt-1 flex items-center gap-1 rounded-md bg-control p-2">
-      {multiline && visible ? <textarea aria-label={label} readOnly spellCheck={false} rows={5} value={value} className="min-w-0 flex-1 resize-y bg-transparent font-mono text-sm outline-none" /> : <input aria-label={label} readOnly type={visible ? "text" : "password"} value={value} autoComplete="off" className="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm" />}
+      {multiline && visible ? <textarea aria-label={label} readOnly spellCheck={false} rows={5} value={value} className="min-w-0 flex-1 resize-y !border-0 !bg-transparent !shadow-none focus:!ring-0 font-mono text-sm outline-none" /> : <input aria-label={label} readOnly type={visible ? "text" : "password"} value={value} autoComplete="off" className="min-w-0 flex-1 !border-0 !bg-transparent !shadow-none focus:!ring-0 text-base outline-none sm:text-sm" />}
       <Button type="button" size="icon" variant="ghost" aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`} onClick={() => setVisible(!visible)}>{visible ? <IconEyeOff size={18}/> : <IconEye size={18}/>}</Button>
     </div>
   </label>;
@@ -42,7 +42,7 @@ export default function SecretAccess({ scope, onVerified, onCancel }) {
     <p className="text-sm text-muted-foreground">{method === "totp" ? "Enter the current six-digit code from your authenticator to reveal credentials." : method === "password" ? "Enter your PortHub account password to reveal credentials." : "Loading verification settings…"}</p>
     {method && <label className="block text-sm font-medium">{method === "totp" ? "Authenticator code" : "Account password"}
       <div className="mt-1 flex items-center rounded-md bg-control p-2">
-        <input autoFocus aria-label={method === "totp" ? "Authenticator code" : "Account password"} type={method === "totp" || visible ? "text" : "password"} inputMode={method === "totp" ? "numeric" : "text"} autoComplete={method === "totp" ? "one-time-code" : "current-password"} maxLength={method === "totp" ? 6 : 256} value={proof} onChange={e => setProof(e.target.value)} onKeyDown={e => { if(e.key === "Enter") { e.preventDefault(); e.stopPropagation(); verify(); } }} className="min-w-0 flex-1 bg-transparent text-base outline-none sm:text-sm" />
+        <input autoFocus aria-label={method === "totp" ? "Authenticator code" : "Account password"} type={method === "totp" || visible ? "text" : "password"} inputMode={method === "totp" ? "numeric" : "text"} autoComplete={method === "totp" ? "one-time-code" : "current-password"} maxLength={method === "totp" ? 6 : 256} value={proof} onChange={e => setProof(e.target.value)} onKeyDown={e => { if(e.key === "Enter") { e.preventDefault(); e.stopPropagation(); verify(); } }} className="min-w-0 flex-1 !border-0 !bg-transparent !shadow-none focus:!ring-0 text-base outline-none sm:text-sm" />
         {method === "password" && <Button type="button" size="icon" variant="ghost" aria-label={visible ? "Hide account password" : "Show account password"} onClick={() => setVisible(!visible)}>{visible ? <IconEyeOff size={18}/> : <IconEye size={18}/>}</Button>}
       </div>
     </label>}
