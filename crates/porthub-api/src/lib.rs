@@ -264,6 +264,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .merge(routes::router())
         .merge(auth::two_factor::router())
+        .merge(auth::secret_access::router())
         .merge(docs::router())
         .route("/api/auth/settings", get(auth::settings))
         .route("/api/ping", get(ping))

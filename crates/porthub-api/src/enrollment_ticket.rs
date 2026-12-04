@@ -112,6 +112,7 @@ pub async fn command(
         .find_one(doc! {"_id":id,"user_id":user.get("_id"),"deletion_pending":{"$ne":true}})
         .await?
         .ok_or_else(|| ApiError::bad_request("Machine not found"))?;
+    auth::secret_access::require_machine(app, headers, &machine).await?;
     let (setup, uri) = public_link(app, headers, &machine, query).await?;
     Ok(
         json!({"msg":"Machine command generated successfully","data":{"machine":inventory::machine(app,&machine),

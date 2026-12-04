@@ -723,3 +723,20 @@ pub(super) async fn remove(
     app.registered_shells.revoke_profile(o, id);
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Secrets are only read from the vault after owner-scoped step-up verification.
+pub(super) async fn reveal_credentials(State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let o = owner(&app, &h).await?;
+    let id = parsed(&id)?;
+    let _guard = app.account_lifecycle.read().await;
+    crate::auth::secret_access::require(&app, &h, &format!("ssh-host:{id}")).await?;
+    let d = row(&app,o,id).await?.ok_or_else(missing)?;
+    if d.get_bool("credentials_forgotten") == Ok(true) { return Err(ApiError::bad_request("No saved credentials for this host.")); }
+    let k = encryption_key(&app,o,id).await?;
+    let mut entries = Vec::new();
+    for (index,e) in std::iter::once((None,&d)).chain(embedded(&d).enumerate().map(|(i,e)|(Some(i),e))) {
+        let c = unseal(&k,&context(o,id,index),e.get_binary_generic("sealed").map_err(|_|unavailable())?)?;
+        entries.push(json!({"hopIndex":index,"credential":c}));
+    }
+    Ok(Json(json!({"entries":entries})))
+}

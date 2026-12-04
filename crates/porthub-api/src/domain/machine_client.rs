@@ -551,7 +551,7 @@ async fn sync_inner(
     .into_iter()
     .find(|s| !s.is_empty())
     .unwrap_or("");
-    let mut set = doc! {"hostname":hostname,"client_hostname":client_hostname,"local_ip":input.local_ip.trim(),"public_ip":public_ip,"auth_required":false,"last_seen_at":now};
+    let mut set = doc! {"hostname":hostname,"client_hostname":client_hostname,"local_ip":input.local_ip.trim(),"public_ip":public_ip,"auth_required":false,"last_seen_at":now,"has_registered":true};
     let ssh_state = match headers.get("x-porthub-ssh-capable").map(|value|value.as_bytes()) {
         Some(b"1") if !legacy => "ready",
         Some(b"disabled") if !legacy => "disabled",

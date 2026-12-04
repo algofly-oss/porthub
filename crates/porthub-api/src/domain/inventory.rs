@@ -140,7 +140,7 @@ pub fn machine(app: &App, machine: &Document) -> Value {
         "hostname":hostname(machine),"group_ids":group_ids(machine).iter().map(|id|id.to_hex()).collect::<Vec<_>>(),
         "enabled":default_field(machine,"enabled",json!(true)),"telegram_alerts_excluded":machine.get_bool("telegram_alerts_excluded").unwrap_or(false),
         "local_ip":default_field(machine,"local_ip",default_field(machine,"ip_address",json!(""))),"public_ip":default_field(machine,"public_ip",json!("")),
-        "token":default_field(machine,"token",json!("")),"is_active":matches!(status,"online"|"auth_required"),"connection_status":status,
+        "registration_protected":crate::auth::secret_access::protected(machine),"is_active":matches!(status,"online"|"auth_required"),"connection_status":status,
         "ssh_terminal_state":machine.get_str("ssh_terminal_state").unwrap_or("upgrade_required"),
         "auth_required":status=="auth_required","client_version":version,"latest_client_version":latest_client_version,
         "client_update_available":!version.is_empty() && super::machine_client::client_update_available(version, &latest_client_version),"client_update_requested":!request.is_empty() && request!=handled,

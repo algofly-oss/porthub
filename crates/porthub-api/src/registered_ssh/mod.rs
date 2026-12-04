@@ -40,7 +40,7 @@ pub fn router() -> Router<Arc<App>> {
             "/api/ssh-hosts/{id}",
             get(vault::get).put(vault::put).delete(vault::remove),
         )
-        .route("/api/ssh-hosts/{id}/credentials", axum::routing::delete(vault::forget_credentials))
+        .route("/api/ssh-hosts/{id}/credentials", axum::routing::delete(vault::forget_credentials).get(vault::reveal_credentials))
         .route("/api/ssh-hosts/{id}/tmux", axum::routing::patch(vault::set_tmux))
         .route("/api/ssh-hosts/{id}/theme", axum::routing::patch(vault::set_theme))
         .route("/api/ssh-groups", axum::routing::post(groups::create))

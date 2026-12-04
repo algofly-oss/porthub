@@ -63,6 +63,7 @@ async fn enroll(
                 "You cannot enroll this machine",
             ));
         }
+        crate::auth::secret_access::require_machine(&app, &headers, &machine).await?;
         if machine.get_bool("enabled") == Ok(false) {
             return Err(conflict(
                 "Enable the machine before enrolling private access",
@@ -227,6 +228,7 @@ async fn bootstrap(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiRes
         if result.modified_count != 1 {
             return Err(conflict("Enrollment was already completed or superseded"));
         }
+        app.collection("machines").update_one(doc! {"_id":peer.get("machine_id")},doc! {"$set":{"has_registered":true}}).await?;
         if let Ok(owner)=peer.get_object_id("workspace_id"){app.private_changes.changed(owner);}
         Ok(([(header::CACHE_CONTROL,"no-store"),(header::REFERRER_POLICY,"no-referrer")],Json(json!({"peer_id":store::field(&peer,"_id"),"token":credential,"workspace":store::field(&peer,"workspace_id"),"clock_origin":crate::gateway_origin::clock_origin(&app)}))).into_response())
     }).await

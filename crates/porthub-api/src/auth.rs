@@ -1,3 +1,5 @@
+#[path="secret_access.rs"]
+pub(crate) mod secret_access;
 #[path="two_factor.rs"]
 pub(crate) mod two_factor;
 use crate::{

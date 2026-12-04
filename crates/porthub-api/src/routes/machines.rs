@@ -29,6 +29,10 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/machines/refresh-token", post(refresh_token))
         .route("/api/machines/request-client-update", post(request_update))
         .route("/api/machines/{first}/{second}", get(pair))
+        .layer(axum::middleware::from_fn(|req: axum::extract::Request, next: axum::middleware::Next| async move {
+            let mut r = next.run(req).await;
+            r.headers_mut().insert("cache-control", "private, no-store".parse().unwrap()); r
+        }))
 }
 
 async fn membership(
@@ -172,6 +176,7 @@ async fn refresh_token(
             .find_one(filter.clone())
             .await?
             .ok_or_else(|| ApiError::bad_request("Machine not found"))?;
+        auth::secret_access::require_machine(&app, &headers, &previous).await?;
         if previous.contains_key("native_deletion") {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,

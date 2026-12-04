@@ -53,7 +53,7 @@ pub async fn touch(app: &App, id: &str, token: &str) -> ApiResult<(Document, boo
         .collection("machines")
         .find_one_and_update(
             doc! {"_id":id,"token":machine.get("token"),"deletion_pending":{"$ne":true}},
-            doc! {"$set":{"auth_required":required,"last_seen_at":DateTime::now()}},
+            doc! {"$set":{"auth_required":required,"last_seen_at":DateTime::now(),"has_registered":true}},
         )
         .return_document(ReturnDocument::After)
         .await?

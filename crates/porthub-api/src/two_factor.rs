@@ -339,6 +339,7 @@ enum Action<'a> {
     Login(&'a str),
     Disable,
     Recovery,
+    Reveal,
 }
 async fn consume(
     app: &App,
@@ -373,6 +374,7 @@ async fn consume(
         set.insert("last_step", step);
     }
     match action {
+        Action::Reveal => {},
         Action::Login(challenge) => {
             f.insert(
                 "challenges",
@@ -527,3 +529,24 @@ pub(crate) async fn require_session_for_deletion(
 #[cfg(test)]
 #[path = "two_factor/tests.rs"]
 mod tests;
+
+/// Step-up verification for credential disclosure. Recovery codes are deliberately
+/// excluded: enabled accounts must supply a current authenticator code.
+pub(crate) async fn disclosure_policy(app: &App, user: &Document) -> ApiResult<(bool, String)> {
+    let row = app.collection(RECORDS).find_one(doc! {"_id":owner(user)?,"enabled":true}).await?;
+    let epoch = row.as_ref().and_then(|r|r.get_str("epoch").ok()).unwrap_or("");
+    Ok((row.is_some(), token_digest(&format!("{}:{epoch}", accounts::password_hash(user)))))
+}
+pub(crate) async fn disclosure_proof(app: &App, user: &Document, proof: String) -> ApiResult<()> {
+    let id = owner(user)?;
+    // Also maintain an attempt budget for accounts without an authenticator.
+    app.collection(RECORDS).update_one(doc! {"_id":id}, doc! {"$setOnInsert":{"enabled":false}}).upsert(true).await?;
+    budget(app, id).await?;
+    if let Some(row) = app.collection(RECORDS).find_one(doc! {"_id":id,"enabled":true}).await? {
+        if proof.len() > 16 || backup(&proof).is_some() { return Err(invalid()); }
+        consume(app, id, &row, &proof, Action::Reveal).await?;
+        Ok(())
+    } else {
+        password(user, proof).await.map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Incorrect account password."))
+    }
+}
