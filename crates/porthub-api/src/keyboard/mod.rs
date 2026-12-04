@@ -57,7 +57,7 @@ fn lock(hub: &Hub) -> std::sync::MutexGuard<'_, Registry> {
 fn unavailable() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
-        "VKeyboard desktop module is offline or already controlled",
+        "VKeyboard desktop module is offline",
     )
 }
 fn id() -> String {
@@ -181,7 +181,7 @@ impl EndCause {
         Self::HostEnded=>"host_ended",Self::Busy=>"busy",Self::Rate=>"rate",
     }}
     fn closed(self, phase: EndPhase) -> Value {
-        let error=match self {Self::Replaced=>"Desktop reconnected",Self::Busy=>"Input channel is busy; reconnect",_=>"VKeyboard disconnected"};
+        let error=match (self,phase) {(Self::Replaced,EndPhase::Controller)=>"Control moved to another device",(Self::Replaced,_)=>"Desktop reconnected",(Self::Busy,_)=>"Input channel is busy; reconnect",_=>"VKeyboard disconnected"};
         json!({"type":"closed","phase":phase.id(),"cause":self.id(),"error":error})
     }
 }
@@ -297,7 +297,7 @@ async fn control(
     authorize_target(&app, &headers, &target).await?;
     {
         let hub = lock(&app.keyboard);
-        if !hub.hosts.contains_key(&target) || hub.controllers.contains_key(&target) {
+        if !hub.hosts.contains_key(&target) {
             return Err(unavailable());
         }
     }
@@ -316,29 +316,26 @@ async fn controller_socket(
     let (tx, mut rx) = mpsc::channel(64);
     let host = {
         let mut hub = lock(&app.keyboard);
-        if hub.controllers.contains_key(&target) {
-            return;
-        }
         let Some(host) = hub.hosts.get(&target).cloned() else {
             return;
         };
-        hub.controllers.insert(
+        // Serialize takeover with forwarding. The desktop releases held input
+        // and closes the previous direct channel when it receives this start.
+        // If its queue is full, preserve the existing controller.
+        if host.send.try_send(json!({"type":"start","session":identity})).is_err() {
+            return;
+        }
+        if let Some(previous) = hub.controllers.insert(
             target.clone(),
             Controller {
                 id: identity.clone(),
                 send: tx,
             },
-        );
+        ) {
+            let _ = previous.send.try_send(EndCause::Replaced.closed(EndPhase::Controller));
+        }
         host
     };
-    if host
-        .send
-        .try_send(json!({"type":"start","session":identity}))
-        .is_err()
-    {
-        lock(&app.keyboard).controllers.remove(&target);
-        return;
-    }
     let _ = send(
         &mut socket,
         &json!({"type":"ready","session":identity,"direct":!host.board,"clipboard":!host.board}),
@@ -357,6 +354,7 @@ async fn controller_socket(
             outgoing=rx.recv()=>{
                 let Some(message)=outgoing else{break EndCause::HostEnded;};
                 if !send(&mut socket,&message).await{break EndCause::Send;}
+                if message["type"]=="closed" && message["cause"]=="replaced" && message["phase"]=="controller"{break EndCause::Replaced;}
                 if message["type"]=="closed"{break EndCause::HostEnded;}
             }
             incoming=socket.next()=>{
@@ -375,13 +373,18 @@ async fn controller_socket(
                     _=>break EndCause::Frame
                 }
                 value["session"]=identity.clone().into();
-                if host.send.try_send(value).is_err(){let _=send(&mut socket,&EndCause::Busy.closed(EndPhase::Controller)).await;break EndCause::Busy;}
+                let forwarded = {
+                    let hub = lock(&app.keyboard);
+                    if !hub.controllers.get(&target).is_some_and(|c|c.id==identity) {
+                        Err(EndCause::Replaced)
+                    } else {
+                        host.send.try_send(value).map_err(|_|EndCause::Busy)
+                    }
+                };
+                if let Err(cause)=forwarded {let _=send(&mut socket,&cause.closed(EndPhase::Controller)).await;break cause;}
             }
         }
     };
-    let _ = host
-        .send
-        .try_send(json!({"type":"stop","session":identity}));
     {
         let mut hub = lock(&app.keyboard);
         if hub
@@ -389,6 +392,7 @@ async fn controller_socket(
             .get(&target)
             .is_some_and(|c| c.id == identity)
         {
+            let _ = host.send.try_send(json!({"type":"stop","session":identity}));
             hub.controllers.remove(&target);
         }
     }

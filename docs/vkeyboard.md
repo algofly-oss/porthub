@@ -62,6 +62,9 @@ standalone local `porthub forward` jobs remain explicit OS-user actions.
 
 Only a machine's account owner can control it. A private-network rule or workspace
 membership does not grant keyboard access. One portal controls a target at a time.
+Connecting from another device in the same account takes control and disconnects
+the previous controller. The desktop releases held input and closes the old direct
+channel during handoff; late commands from the previous controller are ignored.
 Keyboard, mouse and clipboard commands are bounded, ephemeral and never stored in
 MongoDB or logs. Disconnects release held input; a five-second idle guard releases
 keys/buttons whose release was lost. Commands are acknowledged and deduplicated

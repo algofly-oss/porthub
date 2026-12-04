@@ -52,7 +52,7 @@ async fn controller(
 }
 #[tokio::test]
 #[ignore = "requires isolated MongoDB via PORTHUB_TEST_MONGO_URI"]
-async fn ownership_exclusive_control_acknowledgement_and_revocation() -> Result<()> {
+async fn ownership_latest_controller_acknowledgement_and_revocation() -> Result<()> {
     let case = Case::new(Default::default()).await?;
     let result:Result<()>=async{
         let(owner,cookie)=case.user("keyboard-owner@example.invalid","admin").await?;let(_,other)=case.user("keyboard-other@example.invalid","user").await?;
@@ -65,7 +65,20 @@ async fn ownership_exclusive_control_acknowledgement_and_revocation() -> Result<
         ensure!(controller(&base,&id,&other,None).await.is_err(),"network visibility must not confer HID ownership");
         ensure!(controller(&base,&id,&cookie,Some("https://foreign.invalid")).await.is_err(),"cross-origin management must fail");
         let mut client=controller(&base,&id,&cookie,None).await?;let ready=next(&mut client).await?;ensure!(ready["type"]=="ready");let start=next(&mut host).await?;ensure!(start["type"]=="start");
-        ensure!(controller(&base,&id,&cookie,None).await.is_err(),"one controller per desktop");
+        let mut replacement=controller(&base,&id,&cookie,None).await?;
+        let replacement_ready=next(&mut replacement).await?;
+        ensure!(replacement_ready["type"]=="ready" && replacement_ready["session"]!=ready["session"]);
+        let new_start=next(&mut host).await?;
+        ensure!(new_start["type"]=="start" && new_start["session"]==replacement_ready["session"]);
+        // A late command from the previous device must never reach the host.
+        let _=send(&mut client,json!({"type":"input","input":{"id":uuid::Uuid::new_v4().to_string(),"command":{"type":"text","text":"STALE-CONTROLLER"}}})).await;
+        let (notice,reason)=classified_close(&mut client,true,Duration::from_secs(5)).await?;
+        ensure!(notice.as_ref().is_some_and(|n|n["cause"]=="replaced" && n["phase"]=="controller"));
+        ensure!(reason=="keyboard:controller:replaced");
+        let mut client=replacement;
+        let start=new_start;
+        ensure!(controller(&base,&id,&other,None).await.is_err(),"another account cannot take over");
+        ensure!(controller(&base,&id,&cookie,Some("https://foreign.invalid")).await.is_err(),"cross-origin takeover remains forbidden");
         let input=json!({"id":uuid::Uuid::new_v4().to_string(),"command":{"type":"clipboard","text":"https://example.invalid/link","paste":true}});
         send(&mut client,json!({"type":"input","input":input})).await?;let forwarded=next(&mut host).await?;ensure!(forwarded["input"]==input && forwarded["session"]==start["session"]);
         send(&mut host,json!({"type":"ack","session":start["session"],"ack":{"id":input["id"],"ok":true}})).await?;let ack=next(&mut client).await?;ensure!(ack["ack"]["id"]==input["id"]);
