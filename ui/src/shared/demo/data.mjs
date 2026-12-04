@@ -80,6 +80,13 @@ export function handleDemoRequest(state, method, rawPath, payload = {}) {
     throw new Error("Image hosting requires a connected PortHub account. Exit demo to upload.");
   }
   const body = typeof payload === "string" ? JSON.parse(payload) : payload || {};
+  if (path.startsWith("/auth/ui-state/")) {
+    const section=path.split("/").pop(); state.uiState ||= {};
+    const record=state.uiState[section] || {revision:0,state:null};
+    if (read) return record;
+    if (body.revision!==record.revision) throw Object.assign(new Error("Workspace changed"),{status:409});
+    return state.uiState[section]={revision:record.revision+1,state:body.state};
+  }
   const virtual = path.match(/^\/machines\/([^/]+)\/virtual-hosts(?:\/([^/]+))?$/);
   if (virtual) return demoVirtualHosts(state,method,virtual[1],virtual[2],body,id);
   if (path.startsWith("/access/")) return demoAccess(state,method,path,body,id);

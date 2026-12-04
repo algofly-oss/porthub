@@ -6,6 +6,7 @@ import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import axios from 'axios';
 import { IconBluetooth,IconDeviceMobile,IconDeviceTablet,IconKeyboard,IconRefresh,IconMicrophone,IconPlayerStop,IconSettings,IconX,IconPointer,IconServer,IconDeviceDesktop } from '@tabler/icons-react';
 import useAuth from '@/shared/hooks/useAuth';
+import useAccountUiState from '@/shared/hooks/useAccountUiState';
 import { KeyboardTransport } from '@/lib/keyboardTransport.mjs';
 import { VoiceRecorder } from '@/lib/keyboardRecorder.mjs';
 import Controls from './Controls';
@@ -16,6 +17,9 @@ import DeviceSettings from './DeviceSettings';
 const button='inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg border border-border px-4 text-sm font-medium hover:bg-control disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
 const input='mt-1 block h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary';
 const names={en:'English',hi:'Hindi',hinglish:'Hinglish (Hindi in Latin letters)',te:'Telugu',ta:'Tamil',kn:'Kannada',ml:'Malayalam',mr:'Marathi',gu:'Gujarati',bn:'Bengali',pa:'Punjabi',ur:'Urdu',es:'Spanish',fr:'French',de:'German',ja:'Japanese',zh:'Chinese',ko:'Korean',auto:'Detect language'};
+const keyboardDefaults={layout:'auto',padView:false,preferences:{touchpad:true,mouseButtons:true,functionKeys:false,reverseScroll:false}};
+const keyboardKeys=['porthub.keyboard.layout','porthub.keyboard.padView','porthub.keyboard.preferences'];
+function cleanKeyboard(){for(const key of keyboardKeys){try{localStorage.removeItem(key);}catch{}}}
 export default function VKeyboard({active=true}){
   const {user}=useAuth();const isAdmin=user?.role==='admin';
   const [targets,setTargets]=useState([]),[selected,setSelected]=useState(''),[connection,setConnection]=useState({state:'disconnected'}),[error,setError]=useState(''),[status,setStatus]=useState(null),[text,setText]=useState(''),[recording,setRecording]=useState(false),[processing,setProcessing]=useState(false),[level,setLevel]=useState(0),[language,setLanguage]=useState('en'),[translate,setTranslate]=useState(false),[live,setLive]=useState(true),[after,setAfter]=useState('space'),[failedAudio,setFailedAudio]=useState(null),[loading,setLoading]=useState(false);
@@ -67,22 +71,24 @@ export default function VKeyboard({active=true}){
   const languages=useMemo(()=>model?[...(model.auto_language?['auto']:[]),...model.languages,...(model.languages.includes('hi')?['hinglish']:[])]:['en'],[model]);
   useEffect(()=>{if(model&&!languages.includes(language))setLanguage(model.languages.includes('en')?'en':model.languages[0]);if(model&&!model.translate)setTranslate(false);},[model,languages,language]);
   const clientAction=async type=>{try{transport.current.device(type==='pairing'?{type,seconds:120}:type==='bluetooth'?{type,on:true}:{type});}catch(e){setError(e.message);}};
-  const [layout,setLayout]=useState('auto');
-  useEffect(()=>{try{setLayout(localStorage.getItem('porthub.keyboard.layout')||'auto');}catch{}},[]);
-  const [sheet,setSheet]=useState('general'),[padView,setPadView]=useState(false),[preferences,setPreferences]=useState({touchpad:true,mouseButtons:true,functionKeys:false,reverseScroll:false});
+  const [keyboard,setKeyboard,keyboardSyncError]=useAccountUiState(user?.username,'keyboard',keyboardDefaults,cleanKeyboard);
+  const {layout,padView,preferences}=keyboard;
+  const setLayout=value=>setKeyboard(current=>({...current,layout:value}));
+  const setPadView=value=>setKeyboard(current=>({...current,padView:typeof value==='function'?value(current.padView):value}));
+  const [sheet,setSheet]=useState('general');
   const [settingsOpen,setSettingsOpen]=useState(false);
-  useEffect(()=>{try{const saved=JSON.parse(localStorage.getItem('porthub.keyboard.preferences')||'{}');setPreferences(current=>({...current,...Object.fromEntries(Object.entries(saved).filter(([key,value])=>['touchpad','mouseButtons','functionKeys','reverseScroll'].includes(key)&&typeof value==='boolean'))}));setPadView(localStorage.getItem('porthub.keyboard.padView')==='true');}catch{}},[]);
-  const preference=(key,value)=>setPreferences(current=>{const next={...current,[key]:value};try{localStorage.setItem('porthub.keyboard.preferences',JSON.stringify(next));}catch{}return next;});
+  const preference=(key,value)=>setKeyboard(current=>({...current,preferences:{...current.preferences,[key]:value}}));
   const openSheet=tab=>{setSheet(tab);void transport.current?.send({type:'release_all'}).catch(()=>{});setSettingsOpen(true);};
   useEffect(()=>{if(!active)setSettingsOpen(false);},[active]);
   const micDisabled=!recording&&(!status?.settings.enabled||!model?.installed||processing);
   const speechMessage=recording?'Listening…':processing?'Transcribing…':!status?.settings.enabled?'Dictation off':!model?.installed?'Choose a dictation model in Settings':'Ready';
   return <div className="relative h-full min-h-0" aria-label="VKeyboard content">
+    {keyboardSyncError&&<div role="status">{keyboardSyncError}</div>}
     <Controls send={send} connected={connected} preferences={preferences} platform={target?.platform} recording={recording} processing={processing} microphoneDisabled={micDisabled} microphone={()=>{if(!micDisabled)recording?stop():start();}} padView={padView} layout={layout}
       header={<header className={styles.header}>
         <div className={styles.toolbar} role="toolbar" aria-label="Keyboard controls"><button type="button" className={styles.iconButton} aria-label="Keyboard clients" title={`${targets.filter(item=>item.online).length} clients available`} onClick={()=>openSheet('clients')}><IconServer size={20}/></button><button type="button" title={connected?`Disconnect · ${connection.route==='local'?'Local connection':'Gateway relay'}`:'Connect'} aria-label={connected?'Disconnect':connection.state==='connecting'?'Connecting…':'Connect'} className={`${styles.iconButton} ${connected?styles.connected:''}`} disabled={!selected||!target?.online||connection.state==='connecting'} onClick={connected?disconnect:connect}><IconDeviceDesktop size={20}/></button>
-        <button type="button" className={styles.iconButton} title={layout==='portrait'?'Switch to landscape layout':'Switch to portrait layout'} aria-label={layout==='portrait'?'Switch to landscape layout':'Switch to portrait layout'} onClick={()=>{const next=layout==='portrait'?'landscape':'portrait';setLayout(next);try{localStorage.setItem('porthub.keyboard.layout',next);}catch{}}}>{layout==='portrait'?<IconDeviceTablet size={20}/>:<IconDeviceMobile size={20}/>}</button>
-        <button type="button" aria-label={padView?'Show the keyboard':'Show the touchpad'} title={padView?'Show keyboard':'Show touchpad'} className={`${styles.iconButton} ${styles.layoutToggle}`} onClick={()=>setPadView(current=>{try{localStorage.setItem('porthub.keyboard.padView',String(!current));}catch{}return !current;})}>{padView?<IconKeyboard size={20}/>:<IconPointer size={20}/>}</button>
+        <button type="button" className={styles.iconButton} title={layout==='portrait'?'Switch to landscape layout':'Switch to portrait layout'} aria-label={layout==='portrait'?'Switch to landscape layout':'Switch to portrait layout'} onClick={()=>{const next=layout==='portrait'?'landscape':'portrait';setLayout(next);}}>{layout==='portrait'?<IconDeviceTablet size={20}/>:<IconDeviceMobile size={20}/>}</button>
+        <button type="button" aria-label={padView?'Show the keyboard':'Show the touchpad'} title={padView?'Show keyboard':'Show touchpad'} className={`${styles.iconButton} ${styles.layoutToggle}`} onClick={()=>setPadView(current=>!current)}>{padView?<IconKeyboard size={20}/>:<IconPointer size={20}/>}</button>
         {target?.kind==='esp32'&&<button type="button" disabled={!connected} className={`${styles.iconButton} ${connection.bluetooth==='connected'?styles.connected:''}`} aria-label={connection.bluetooth==='off'?'Enable Bluetooth keyboard':'Temporarily disable Bluetooth keyboard'} title={`Bluetooth: ${connection.bluetooth||'unknown'}. ${connection.bluetooth==='off'?'Enable keyboard':'Turn off to use the receiving device’s native keyboard'}`} aria-pressed={connection.bluetooth!=='off'} onClick={()=>{try{transport.current.device({type:'bluetooth',on:connection.bluetooth==='off'});}catch(e){setError(e.message);}}}><IconBluetooth size={20}/></button>}
         <button type="button" aria-label="VKeyboard settings" className={`${styles.iconButton} ${styles.settingsButton}`} onClick={()=>openSheet('general')}><IconSettings size={20}/></button>
         </div>

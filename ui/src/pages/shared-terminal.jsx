@@ -1,5 +1,6 @@
 import { attachFileDrop } from "@/components/User/components/Terminals/file-drop.mjs";
 import { attachTypingPresence } from "@/components/User/components/Terminals/typing-presence.mjs";
+import { attachTouchScroll } from "@/components/User/components/Terminals/touch-scroll.mjs";
 import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
@@ -108,6 +109,17 @@ export default function GuestTerminal() {
           theme: terminalTheme(manifest.terminalTheme).colors,
         });
         term.open(container.current);
+        attachTouchScroll(term, container.current, {
+          signal: controller.signal, canControl: manifest.permission === "control",
+          scrollTmux: async lines => {
+            const response = await fetch(base + "/tmux/scroll", {
+              method: "POST", headers: { Authorization: `Bearer ${clientToken}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ lines }), signal: controller.signal,
+            });
+            if (!response.ok) throw Error("History unavailable");
+            return (await response.json()).handled === true;
+          },
+        });
         const { FitAddon } = await import("@xterm/addon-fit/lib/addon-fit.js");
         if (controller.signal.aborted) return;
         const fit = new FitAddon();

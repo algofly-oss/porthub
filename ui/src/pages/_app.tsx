@@ -4,26 +4,35 @@ import "@/styles/globals.css";
 import "@/styles/boards.css";
 import Head from "next/head";
 import { AppProps } from "next/app";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Provider } from "react-redux";
 import {
   MantineProvider,
   ColorSchemeProvider,
   ColorScheme,
 } from "@mantine/core";
-import { useHotkeys, useLocalStorage } from "@mantine/hooks";
+import { useHotkeys } from "@mantine/hooks";
 import store from "../redux/store";
+import axios from "axios";
+import { authActions } from "@/redux/features/authSlice";
 import { socket, SocketContext } from "../shared/contexts/socket";
 import toast, { Toaster } from "react-hot-toast";
 import DemoProvider from "@/shared/demo/DemoProvider";
 const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export default function App({ Component, pageProps }: AppProps) {
-  const [colorScheme, setColorScheme] = useLocalStorage<ColorScheme>({
-    key: "mantine-color-scheme",
-    defaultValue: "dark",
-    getInitialValueInEffect: true,
-  });
+  const [colorScheme, setColorScheme] = useState<ColorScheme>("dark");
+  useEffect(() => {
+    const sync = () => {
+      const user = store.getState().auth.user as any;
+      if (!user?.username) return;
+      setColorScheme(user.preferences?.color_scheme === "light" ? "light" : "dark");
+      try { localStorage.removeItem("mantine-color-scheme"); localStorage.removeItem("theme"); localStorage.removeItem("porthub-navigation-v1"); } catch {}
+
+    };
+    sync();
+    return store.subscribe(sync);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -54,7 +63,13 @@ export default function App({ Component, pageProps }: AppProps) {
   const toggleColorScheme = (value?: ColorScheme) => {
     if (value === colorScheme) return;
     document.documentElement.classList.add("theme-changing");
-    setColorScheme(value || (colorScheme === "dark" ? "light" : "dark"));
+    const next = value || (colorScheme === "dark" ? "light" : "dark");
+    setColorScheme(next);
+    const user = store.getState().auth.user as any;
+    if (user?.username) {
+      store.dispatch(authActions.updateAccountInfo({ preferences: { ...user.preferences, color_scheme: next } }));
+      axios.patch("/api/auth/preferences", { color_scheme: next }).catch(() => toast.error("Could not save your color preference."));
+    }
   };
   useHotkeys([["mod+J", () => toggleColorScheme()]]);
 

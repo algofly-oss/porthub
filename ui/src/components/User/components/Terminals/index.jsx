@@ -26,10 +26,10 @@ import ShareTerminal from "./ShareTerminal";
 import TabActions from "./TabActions";
 import Loading from "./Loading";
 import { retryDelay, shouldRetryConnection } from "./retry.mjs";
+import { WorkspaceSync, accountWorkspace, emptyWorkspace, clearTerminalBrowserState } from "./workspace-sync.mjs";
 import HostCatalog from "./HostCatalog";
 import {
   recoverSessions,
-  savedWorkspace,
   restoreLayout,
   rememberTitle,
   restoreTitles,
@@ -95,11 +95,10 @@ export default function Terminals({ owner, active }) {
   const socket = useContext(SocketContext);
 
   const [themeSettings, setThemeSettings] = useState(false);
-  const key = owner && "porthub:ssh-layout:" + owner;
-  const titlesKey = owner && "porthub:ssh-titles:" + owner;
-  const storedTitles = useCallback(() => {
-    try { return JSON.parse(localStorage.getItem(titlesKey)) || {}; } catch { return {}; }
-  }, [titlesKey]);
+  const workspaceSync = useRef(null);
+  const titles = useRef({});
+  const [syncError, setSyncError] = useState("");
+  const latestWorkspace = useRef({});
   const [machineGroups, setMachineGroups] = useState([]);
   const [folders, setFolders] = useState([]),
     [folderId, setFolderId] = useState(null);
@@ -130,23 +129,10 @@ export default function Terminals({ owner, active }) {
   const [machineQuery, setMachineQuery] = useState("");
   const [hosts, setHosts] = useState([]),
     [machines, setMachines] = useState([]);
-  const recencyKey = owner && "porthub:ssh-recent:" + owner;
   const [recent, setRecent] = useState({});
   const recentRef = useRef({});
-  useEffect(() => {
-    try {
-      const saved = recencyKey && JSON.parse(localStorage.getItem(recencyKey));
-      recentRef.current =
-        saved && typeof saved === "object" && !Array.isArray(saved)
-          ? saved
-          : {};
-    } catch {
-      recentRef.current = {};
-    }
-    setRecent(recentRef.current);
-  }, [recencyKey]);
   function touchHost(host) {
-    if (!host || !recencyKey) return;
+    if (!host || !owner) return;
     const known = new Set([
       ...hosts.map((h) =>
         h.machineId ? "machine:" + h.machineId : "host:" + h.id,
@@ -159,9 +145,6 @@ export default function Terminals({ owner, active }) {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 511);
     const next = Object.fromEntries([[id, Date.now()], ...entries]);
-    try {
-      localStorage.setItem(recencyKey, JSON.stringify(next));
-    } catch {}
     recentRef.current = next;
     setRecent(next);
   }
@@ -391,49 +374,79 @@ export default function Terminals({ owner, active }) {
     draggedGroup = useRef(null),
     resize = useRef(null),
     area = useRef(null);
+  latestWorkspace.current = { sessions, hosts };
   useEffect(() => {
-    let active = true;
+    if (!owner) return;
+    let alive = true;
+    const controller = new AbortController();
+    const endpoint = "/api/auth/ui-state/terminals";
+    const config = { signal: controller.signal };
+    const sync = new WorkspaceSync({
+      read: async () => (await axios.get(endpoint, config)).data,
+      write: async value => {
+        const { data } = await axios.put(endpoint, value, config);
+        clearTerminalBrowserState(owner);
+        return data;
+      },
+      changed: state => {
+        if (!alive) return;
+        const current = latestWorkspace.current;
+        const wanted = new Set(state.layout.sessionRefs.map(ref => ref.workspaceId || ref.id));
+        const retained = current.sessions.filter(session => wanted.has(session.workspaceId || session.id));
+        const all = recoverSessions(state.layout, retained, current.hosts);
+        titles.current = state.titles;
+        recentRef.current = state.recent;
+        setRecent(state.recent);
+        setSessions(all);
+        setLayout(restoreTitles(restoreLayout(state.layout, all), all, state.titles));
+        setMissing(all.filter(session => session.recovering).map(session => session.id));
+      },
+      failed: message => { if (alive) setSyncError(message); },
+    });
+    workspaceSync.current = sync;
     setReady(false);
     setError("");
-    Promise.all([axios.get(base), axios.get("/api/ssh-hosts")])
-      .then(([{ data }, { data: catalog }]) => {
-        if (!active) return;
+    Promise.all([axios.get(base, config), axios.get("/api/ssh-hosts", config), sync.read()])
+      .then(([{ data }, { data: catalog }, record]) => {
+        if (!alive) return;
+        const saved = record.state || emptyWorkspace();
+        const all = recoverSessions(saved.layout, data.sessions, catalog.hosts);
+        const restored = restoreTitles(restoreLayout(saved.layout, all), all, saved.titles);
+        titles.current = saved.titles;
+        recentRef.current = saved.recent;
+        setRecent(saved.recent);
         setHosts(catalog.hosts);
         setFolders(catalog.groups || []);
         setMachines(catalog.machines);
-        let saved;
-        try {
-          if (key) saved = JSON.parse(localStorage.getItem(key));
-        } catch {}
-        const all = recoverSessions(saved, data.sessions, catalog.hosts);
         setSessions(all);
-        setLayout(restoreTitles(restoreLayout(saved, all), all, storedTitles()));
-        setMissing(all.filter((s) => s.recovering).map((s) => s.id));
+        setLayout(restored);
+        setMissing(all.filter(session => session.recovering).map(session => session.id));
+        const state = accountWorkspace(restored, all, saved.titles, saved.recent);
+        sync.initialize(record, state);
+        clearTerminalBrowserState(owner);
         setReady(true);
+        void sync.sync();
       })
-      .catch((err) => {
-        if (active) setError(errorText(err, "Could not load sessions."));
-      });
+      .catch(err => { if (alive) setError(errorText(err, "Could not load your saved terminal workspace.")); });
+    const refresh = () => { if (!document.hidden) void sync.sync(); };
+    const timer = setInterval(refresh, 3000);
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
-      active = false;
+      alive = false;
+      sync.close();
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      if (workspaceSync.current === sync) workspaceSync.current = null;
     };
-  }, [key, retry, storedTitles]);
+  }, [owner, retry]);
   useEffect(() => {
-    try {
-      if (ready && key)
-        localStorage.setItem(
-          key,
-          JSON.stringify(savedWorkspace(layout, sessions)),
-        );
-    } catch {}
-  }, [ready, key, layout, sessions]);
-  useEffect(() => {
-    const syncTitles = event => {
-      if (event.key === titlesKey) setLayout(old => restoreTitles(old, sessions, storedTitles()));
-    };
-    window.addEventListener("storage", syncTitles);
-    return () => window.removeEventListener("storage", syncTitles);
-  }, [titlesKey, sessions, storedTitles]);
+    if (ready) workspaceSync.current?.edit(accountWorkspace(layout, sessions, titles.current, recent));
+  }, [ready, layout, sessions, recent]);
   // Catalog changes must not recreate live terminal sessions or reset their layout.
   useEffect(() => {
     if (!active || !ready) return;
@@ -529,9 +542,9 @@ export default function Terminals({ owner, active }) {
     if (!name) return;
     const renamed = layout.groups.find(g => g.id === rename.id);
     if (!renamed) return;
-    // Persist the user's explicit name immediately, separately from automatic
-    // layout writes in other browser windows and transient SSH session IDs.
-    try { localStorage.setItem(titlesKey, JSON.stringify(rememberTitle(storedTitles(), renamed, sessions, name))); } catch {}
+    // Names are keyed by stable workspace identity and merged independently
+    // from tab order and transient SSH connection IDs.
+    titles.current = rememberTitle(titles.current, renamed, sessions, name);
     setLayout((old) => ({
       ...old,
       groups: old.groups.map((g) => {
@@ -977,6 +990,7 @@ export default function Terminals({ owner, active }) {
       className="relative flex h-full min-h-0 min-w-0 overflow-hidden"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
           className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4"

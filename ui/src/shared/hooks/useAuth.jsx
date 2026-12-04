@@ -45,11 +45,7 @@ export default function useAuth() {
 
   const clearStorage = () => {
     invalidateAccountRequest();
-    // remove all user data except theme preference
-    const theme = localStorage.theme || "light";
-    localStorage.clear();
-    sessionStorage.clear();
-    localStorage.theme = theme;
+    try { localStorage.clear(); sessionStorage.clear(); } catch {}
     dispatch(authActions.resetAccountInfo());
   };
 

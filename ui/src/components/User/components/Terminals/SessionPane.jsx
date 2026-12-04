@@ -1,5 +1,6 @@
 import { attachFileDrop } from "./file-drop.mjs";
 import { attachTypingPresence } from "./typing-presence.mjs";
+import { attachTouchScroll } from "./touch-scroll.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -182,6 +183,18 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       document.fonts?.addEventListener("loadingdone", scheduleMeasure, {signal: controller.signal});
       measure();
       let scrollGesture = 0;
+      attachTouchScroll(term, element.current, {
+        signal: controller.signal,
+        activity: () => { scrollGesture++; },
+        scrollTmux: async lines => {
+          const response = await fetch(`/api/ssh-sessions/${encodeURIComponent(id)}/tmux/scroll`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lines }), signal: controller.signal,
+          });
+          if (!response.ok) throw Error("History unavailable");
+          return (await response.json()).handled === true;
+        },
+      });
       for (const event of ["wheel", "pointerdown", "keydown"]) {
         element.current.addEventListener(event, () => { scrollGesture++; }, {
           signal: controller.signal, capture: true, passive: true,
@@ -284,7 +297,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (disposed) return;
         inputHandlers.current.delete(id);
         onStreamState(id, false);
-        if (event.code === 1000) {
+        if (event.code === 1000 && event.reason === "SSH session closed") {
           endCallback.current(id);
           return;
         }
