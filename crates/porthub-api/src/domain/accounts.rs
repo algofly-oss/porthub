@@ -58,6 +58,7 @@ pub fn preferences(user: &Document) -> Value {
         .filter(|theme| valid_terminal_theme(theme)).unwrap_or("default");
     json!({
         "nav_collapsed": prefs.and_then(|p| p.get_bool("nav_collapsed").ok()).unwrap_or(false),
+        "color_scheme": prefs.and_then(|p|p.get_str("color_scheme").ok()).filter(|v|matches!(*v,"dark"|"light")),
         "terminal_theme": theme
     })
 }

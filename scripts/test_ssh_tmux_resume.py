@@ -79,7 +79,7 @@ class TmuxResumeTest(unittest.TestCase):
         self.fail("condition timed out")
 
     def active(self, pane):
-        script = (SOURCE / "tmux-status.sh").read_text().replace("PH_NAMESPACE", pane)
+        script = (SOURCE / "tmux-status.sh").read_text().replace("PH_NAMESPACE", pane).replace("PH_SCROLL", "0")
         env = {**os.environ, "HOME": str(self.home)}
         return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True).stdout == "active\n"
 
@@ -113,6 +113,7 @@ class TmuxResumeTest(unittest.TestCase):
         self.wait_for(lambda: self.active(pane))
         os.write(resumed[1], b"\x02d")
         self.wait_for(lambda: not self.marker(pane).exists())
+
         self.assertFalse(self.active(pane))
         self.assertEqual(self.tmux("has-session", "-t", "renamed").returncode, 0)
         os.write(resumed[1], ("tmux -S " + shlex.quote(self.sock) + " attach -t renamed\n").encode())
@@ -120,6 +121,29 @@ class TmuxResumeTest(unittest.TestCase):
         self.assertTrue(self.active(pane))
         self.tmux("kill-session", "-t", "renamed")
         self.wait_for(lambda: not self.marker(pane).exists())
+
+    def test_scroll_without_mouse_is_scoped_to_current_attached_pane(self):
+        pane = "mobile-scroll"
+        terminal = self.start(pane)
+        self.wait_for(lambda: self.marker(pane).parent.is_dir())
+        os.write(terminal[1], ("tmux -S " + shlex.quote(self.sock) + " new-session -s scroll\n").encode())
+        self.wait_for(lambda: self.marker(pane).exists())
+        self.tmux("set-option", "-g", "mouse", "off")
+        os.write(terminal[1], b"seq 1 300\n")
+        self.wait_for(lambda: int(self.tmux("display-message", "-p", "#{history_size}").stdout.strip() or 0) > 100)
+        def scroll(lines):
+            script = (SOURCE / "tmux-status.sh").read_text().replace("PH_NAMESPACE", pane).replace("PH_SCROLL", str(lines))
+            return subprocess.run(["sh", "-c", script], env={**os.environ, "HOME": str(self.home)}, capture_output=True, text=True).stdout
+        self.assertEqual(scroll(-12), "active\n")
+        self.assertEqual(self.tmux("display-message", "-p", "#{pane_mode}").stdout.strip(), "copy-mode")
+        self.assertGreater(int(self.tmux("display-message", "-p", "#{scroll_position}").stdout.strip()), 0)
+        self.assertEqual(scroll(120), "active\n")
+        self.assertEqual(self.tmux("display-message", "-p", "#{pane_mode}").stdout.strip(), "")
+        self.assertEqual(self.tmux("show-option", "-gv", "mouse").stdout.strip(), "off")
+        self.tmux("detach-client")
+        self.wait_for(lambda: not self.active(pane))
+        self.assertEqual(scroll(-12), "")
+
 
 
 if __name__ == "__main__":

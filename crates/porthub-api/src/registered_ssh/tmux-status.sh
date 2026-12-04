@@ -21,5 +21,21 @@ fi
 expected="$tty|$pid|$start|$session|$created"
 "$binary" -S "$socket" list-clients -F '#{client_tty}|#{pid}|#{start_time}|#{session_id}|#{session_created}' 2>/dev/null |
     while IFS= read -r client; do
-        if [ "$client" = "$expected" ]; then printf 'active\n'; break; fi
+        if [ "$client" = "$expected" ]; then
+            lines=PH_SCROLL
+            if [ "$lines" != 0 ]; then
+                pane=$("$binary" -S "$socket" display-message -p -c "$tty" '#{pane_id}') || exit 0
+                mode=$("$binary" -S "$socket" display-message -p -t "$pane" '#{pane_mode}') || exit 0
+                case "$mode" in ''|copy-mode) ;; *) exit 0 ;; esac
+                if [ "$lines" -lt 0 ]; then
+                    [ "$mode" = copy-mode ] || "$binary" -S "$socket" copy-mode -t "$pane" || exit 0
+                    "$binary" -S "$socket" send-keys -t "$pane" -X -N "$((-lines))" scroll-up || exit 0
+                elif [ "$mode" = copy-mode ]; then
+                    "$binary" -S "$socket" send-keys -t "$pane" -X -N "$lines" scroll-down || exit 0
+                    position=$("$binary" -S "$socket" display-message -p -t "$pane" '#{scroll_position}')
+                    [ "$position" != 0 ] || "$binary" -S "$socket" send-keys -t "$pane" -X cancel
+                fi
+            fi
+            printf 'active\n'; break
+        fi
     done

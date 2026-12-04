@@ -22,6 +22,7 @@ pub enum Input {
     Resize(u16, u16),
     Image(super::image_paste::Upload),
     TmuxStatus(tokio::sync::oneshot::Sender<bool>),
+    TmuxScroll(i16, tokio::sync::oneshot::Sender<bool>),
     File(super::file_upload::Request),
 }
 pub struct Process {
@@ -369,6 +370,26 @@ pub(super) async fn tmux_status(
         result = tokio::time::timeout(Duration::from_secs(4), result) => result.ok().and_then(Result::ok).unwrap_or(false),
     };
     Ok(Json(json!({"active":active})))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Scroll { lines: i16 }
+pub(super) async fn scroll_tmux(State(app): State<Arc<App>>, h: HeaderMap, Path(id): Path<Uuid>, Json(req): Json<Scroll>) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &h).await?;
+    let session = app.registered_shells.find(owner, id)?;
+    if !session.scope.current(&app, owner).await? { return Err(missing()); }
+    scroll_session(&session, req.lines).await
+}
+async fn scroll_session(session: &Session, lines: i16) -> ApiResult<Json<Value>> {
+    if lines == 0 || !(-120..=120).contains(&lines) { return Err(ApiError::bad_request("Invalid scroll distance.")); }
+    let _slot = session.tmux_slot.try_acquire().map_err(|_| unavailable())?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::TmuxScroll(lines, reply)).map_err(|_| unavailable())?;
+    let handled = tokio::select! {
+        _ = session.cancel.cancelled() => false,
+        result = tokio::time::timeout(Duration::from_secs(4), result) => result.ok().and_then(Result::ok).unwrap_or(false),
+    };
+    Ok(Json(json!({"handled":handled})))
 }
 pub(super) async fn paste_image(
     State(app): State<Arc<App>>,

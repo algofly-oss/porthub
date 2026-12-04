@@ -299,7 +299,10 @@ async fn has_tmux(ssh: &client::Handle<Verify>) -> bool {
     result
 }
 async fn tmux_active(ssh: &client::Handle<Verify>, namespace: &str) -> bool {
-    let script = include_str!("tmux-status.sh").replace("PH_NAMESPACE", namespace);
+    tmux_scroll(ssh, namespace, 0).await
+}
+async fn tmux_scroll(ssh: &client::Handle<Verify>, namespace: &str, lines: i16) -> bool {
+    let script = include_str!("tmux-status.sh").replace("PH_NAMESPACE", namespace).replace("PH_SCROLL", &lines.to_string());
     let command = format!("sh -c '{}'", script.replace('\'', "'\\''"));
     let Ok(Ok(mut channel)) = tokio::time::timeout(Duration::from_secs(1), ssh.channel_open_session()).await else { return false; };
     let probe = async {
@@ -402,6 +405,18 @@ async fn shell(
                                     result = async { match namespace { Some(namespace) => tmux_active(&connection, &namespace).await, None => false } } => result,
                                 };
                                 let _ = reply.send(active);
+                            });
+                            continue;
+                        },
+                        Some(Input::TmuxScroll(lines, mut reply)) => {
+                            let connection = connection.clone();
+                            let namespace = namespace.clone();
+                            uploads.spawn(async move {
+                                let handled = tokio::select! {
+                                    _ = reply.closed() => return,
+                                    result = async { match namespace { Some(namespace) => tmux_scroll(&connection, &namespace, lines).await, None => false } } => result,
+                                };
+                                let _ = reply.send(handled);
                             });
                             continue;
                         },

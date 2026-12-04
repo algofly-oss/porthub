@@ -18,11 +18,14 @@ use mongodb::{
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, LazyLock};
+#[path = "account_workspace.rs"]
+mod workspace;
 
 pub fn router() -> Router<Arc<App>> {
     Router::new()
         .route("/api/auth/signup", post(signup))
         .route("/api/auth/preferences", patch(preferences))
+        .route("/api/auth/ui-state/{section}", axum::routing::get(workspace::get).put(workspace::put))
         .route("/api/auth/account", patch(update_account))
         .route("/api/auth/password", patch(update_password))
         .route("/api/auth/settings/password", put(strong_password))
@@ -150,6 +153,11 @@ async fn preferences(
                 let theme = value.as_str().filter(|t| accounts::valid_terminal_theme(t))
                     .ok_or_else(|| ApiError::bad_request("Invalid terminal theme ID."))?;
                 changes.insert("preferences.terminal_theme", theme);
+            }
+            "color_scheme" => {
+                let scheme = value.as_str().filter(|v| matches!(*v,"dark"|"light"))
+                    .ok_or_else(||ApiError::bad_request("Invalid color scheme."))?;
+                changes.insert("preferences.color_scheme", scheme);
             }
             _ => return Err(ApiError::bad_request("Unknown account preference.")),
         }

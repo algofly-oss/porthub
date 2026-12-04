@@ -277,6 +277,7 @@ pub(in super::super) fn router() -> Router<Arc<App>> {
         .route("/s/terminal/{token}/output", get(output))
         .route("/s/terminal/{token}/input", post(input))
         .route("/s/terminal/{token}/tmux", get(tmux_status))
+        .route("/s/terminal/{token}/tmux/scroll", post(scroll_tmux))
         .route("/s/terminal/{token}/image", post(paste_image).layer(DefaultBodyLimit::disable()))
         .route("/s/terminal/{token}/files", post(upload_file).layer(DefaultBodyLimit::disable()))
         .route("/s/terminal/{token}/leave", post(leave))
@@ -638,6 +639,19 @@ async fn tmux_status(
     Ok(Json(json!({"active":active})))
 }
 
+async fn scroll_tmux(State(app): State<Arc<App>>, Path(token): Path<String>, headers: HeaderMap, Json(req): Json<Scroll>) -> ApiResult<Json<Value>> {
+    access::check_origin(&headers, &Method::POST)?;
+    let (session, share) = shared(&app, &token).await?;
+    let participant = share.current().get(credential(&headers)?).ok_or_else(participant_missing)?.cancel.clone();
+    if share.permission != "control" { return Err(ApiError::new(StatusCode::FORBIDDEN, "This terminal is view-only.")); }
+    if !session.scope.current(&app, session.owner).await? { return Err(invalid()); }
+    tokio::select! {
+        biased;
+        _ = share.cancel.cancelled() => Err(invalid()),
+        _ = participant.cancelled() => Err(participant_missing()),
+        result = scroll_session(&session, req.lines) => result,
+    }
+}
 async fn paste_image(
     State(app): State<Arc<App>>,
     Path(token): Path<String>,
