@@ -15,8 +15,16 @@ pub struct Signal {
     pub session: String,
     pub description: Description,
 }
+#[derive(serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetHealth {
+    pub reachable: bool,
+    pub age_ms: u32,
+}
 #[derive(Serialize)]
 pub struct Sync {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub virtual_target_health: Option<TargetHealth>,
     #[serde(skip_serializing_if = "is_false")]
     pub refresh_clock_origin: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,6 +112,11 @@ pub fn parse(raw: Value) -> ApiResult<Sync> {
     let virtual_host_provider=match raw.get("virtual_host_provider"){
         None=>false, Some(v) if v.as_u64()==Some(1)=>true, Some(_)=>return Err(crate::error::ApiError::bad_request("Unsupported virtual host provider capability")),
     };
+    let virtual_target_health = raw.get("virtual_target_health").filter(|v| !v.is_null()).map(|v| {
+        let report: TargetHealth = serde_json::from_value(v.clone()).map_err(|_| crate::error::ApiError::bad_request("Invalid virtual target health"))?;
+        if report.age_ms >= 60_000 { return Err(crate::error::ApiError::bad_request("Virtual target observation expired")); }
+        Ok(report)
+    }).transpose()?;
     let mut model = Model::new(raw)?;
     let peer_id = string(&mut model, "peer_id", 0, 60);
     let token = string(&mut model, "token", 32, 200);
@@ -175,6 +188,7 @@ pub fn parse(raw: Value) -> ApiResult<Sync> {
     }
     model.finish()?;
     Ok(Sync {
+        virtual_target_health,
         clock_nonce,
         refresh_clock_origin,
         virtual_host_provider,

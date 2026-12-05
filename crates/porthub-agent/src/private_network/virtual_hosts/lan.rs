@@ -126,6 +126,30 @@ impl Lan {
         socket.set_nonblocking(true)?;
         Ok(socket)
     }
+    pub(super) async fn echo(&self) -> Result<()> {
+        let socket = self.socket(Type::DGRAM, Protocol::ICMPV4, true)
+            .or_else(|_| self.socket(Type::RAW, Protocol::ICMPV4, true))?;
+        let socket = UdpSocket::from_std(socket.into())?;
+        let mut request = [0_u8; 24];
+        request[0] = 8;
+        getrandom::fill(&mut request[4..]).map_err(|_| anyhow::anyhow!("probe randomness unavailable"))?;
+        let mut sum: u32 = request.chunks_exact(2).map(|v| u16::from_be_bytes([v[0],v[1]]) as u32).sum();
+        while sum > 0xffff { sum = (sum & 0xffff) + (sum >> 16); }
+        request[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+        socket.send_to(&request, SocketAddrV4::new(self.target, 0)).await?;
+        let mut response = [0_u8; 2048];
+        loop {
+            let (len, from) = socket.recv_from(&mut response).await?;
+            if from.ip() != self.target { continue; }
+            let packet = &response[..len];
+            let offset = if packet.first().is_some_and(|v| v >> 4 == 4) { ((packet[0] & 15) as usize) * 4 } else { 0 };
+            // Ping sockets may rewrite the identifier; correlate unpredictable
+            // payload and sequence as well as source and echo-reply type.
+            if let Some(reply) = packet.get(offset..) {
+                if reply.len() == request.len() && reply[..2] == [0,0] && reply[6..] == request[6..] { return Ok(()); }
+            }
+        }
+    }
     pub(super) async fn tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
         self.connect_tcp(port, true).await
     }

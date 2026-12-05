@@ -25,6 +25,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 mod flows;
+mod health;
 mod ssh;
 pub(crate) use ssh::ssh_target;
 mod lan;
@@ -223,6 +224,9 @@ async fn run(
     let (config_tx, config_rx) = watch::channel(None);
     let (relay, packets) = relay::channel();
     let mut owners = JoinSet::new();
+    let lan = Lan::find(parent.spec.target_ip, &interfaces.borrow())?;
+    let (health_tx, health_rx) = watch::channel(None);
+    owners.spawn(health::monitor(lan.clone(), parent.clone(), health_tx, stop.clone()));
     let authority_owner = authority_event::Owner::new();
     owners.spawn(controller::run_endpoint(
         profile.clone(),
@@ -231,6 +235,7 @@ async fn run(
         event_tx.clone(),
         config_tx,
         controller::LocalIdentity {
+            target_health: Some(health_rx),
             traffic: None,
             instance: instance.clone(),
             certificate: porthub_mesh::Identity::new()?,
@@ -260,7 +265,6 @@ async fn run(
     let mut paths = porthub_network::paths::Pinned::default();
     let mut own = None;
     let mut refreshed = HashMap::<String, std::time::Instant>::new();
-    let lan = Lan::find(parent.spec.target_ip, &interfaces.borrow())?;
     let mut audit = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {

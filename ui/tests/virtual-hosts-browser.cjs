@@ -72,11 +72,12 @@ async function pick(page, editor, label, search, option) {
       await row.getByText(`Virtual host via ${provider.name}`, { exact: true }).waitFor();
       await row.getByText(/Agent update needed/).waitFor();
       assert(await row.locator("span.bg-amber-400").count());
-      for (const [status, label, dot] of [["offline", "Agent offline", "bg-red-600"], ["online", "Agent online", "bg-emerald-500"]]) {
+      for (const [status, label, dot] of [["offline", "Serving agent offline", "bg-red-600"], ["online", "Target status unavailable", "bg-zinc-500"], ["reachable", "Target reachable", "bg-emerald-500"], ["unreachable", "Target unreachable", "bg-red-600"], ["stale", "Target status unavailable", "bg-zinc-500"]]) {
         await page.evaluate(({id, status}) => {
           const state = JSON.parse(sessionStorage.getItem("porthub-demo-v1"));
           const agent = state.machines.find(machine => machine._id === id);
-          agent.connection_status = status;
+          agent.connection_status = status === "offline" ? "offline" : "online";
+          state.virtualHosts[0].target_health = ["reachable", "unreachable", "stale"].includes(status) ? { state: status === "stale" ? "reachable" : status, checked_at: Date.now() - (status === "stale" ? 61000 : 0) } : null;
           agent.supports_virtual_hosts = true;
           sessionStorage.setItem("porthub-demo-v1", JSON.stringify(state));
         }, {id: provider._id, status});

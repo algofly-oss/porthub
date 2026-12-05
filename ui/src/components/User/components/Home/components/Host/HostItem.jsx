@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { virtualHostHealth } from "@/shared/utils/virtual-host-health.mjs";
 import { Tooltip } from "@/components/ui/tooltip";
 import MachineOsIcon from "@/components/ui/machine-os-icon";
 import { countryDetails, platformLabel } from "@/shared/utils/machine-platform.mjs";
@@ -7,7 +9,15 @@ import useToast from "@/shared/hooks/useToast";
 import TrafficSparkline from "@/components/ui/traffic-sparkline";
 import { formatClientVersion } from "@/shared/utils/client-version.mjs";
 
-export default function HostItem({ name, hostname, kind, via, enabled, privateDomain = "", groupLabels = [], localIp, privateIps = [], clientVersion, clientUpdateAvailable, latestClientVersion, clientOs = "", clientOsId = "", clientOsName = "", clientArch = "", clientCountry = "", forwardingConfigs = [], isActive, connectionStatus, lastSeen, trafficSamples = [], onClick }) {
+export default function HostItem({ name, hostname, kind, via, targetHealth, enabled, privateDomain = "", groupLabels = [], localIp, privateIps = [], clientVersion, clientUpdateAvailable, latestClientVersion, clientOs = "", clientOsId = "", clientOsName = "", clientArch = "", clientCountry = "", forwardingConfigs = [], isActive, connectionStatus, lastSeen, trafficSamples = [], onClick }) {
+  const [, refreshHealth] = useState(0);
+  useEffect(() => {
+    if (kind !== "virtual_host" || !Number.isFinite(targetHealth?.checked_at)) return;
+    const delay = targetHealth.checked_at + 60_000 - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => refreshHealth(value => value + 1), delay + 10);
+    return () => clearTimeout(timer);
+  }, [kind, targetHealth?.checked_at]);
   const { success, error } = useToast();
   const copyValue = async (event, value, label) => {
     event.stopPropagation();
@@ -43,11 +53,9 @@ export default function HostItem({ name, hostname, kind, via, enabled, privateDo
   let indicator = status;
   let providerLabel = "";
   if (virtual) {
-    if (enabled === false) [indicator, providerLabel] = ["disabled", "Disabled"];
-    else if (via?.online === false) [indicator, providerLabel] = ["offline", "Agent offline"];
-    else if (via?.online && via.supports_virtual_hosts === false) [indicator, providerLabel] = ["warning", "Agent update needed"];
-    else if (via?.online && via.supports_virtual_hosts) [indicator, providerLabel] = ["online", "Agent online"];
-    else [indicator, providerLabel] = ["unknown", "Agent status unknown"];
+    const health = virtualHostHealth({ enabled, via, targetHealth });
+    indicator = health.indicator;
+    providerLabel = health.label;
   }
   const dotColor = { online: "bg-emerald-500", offline: "bg-red-600 dark:bg-red-400", auth_required: "bg-amber-400", warning: "bg-amber-400" }[indicator] || "bg-zinc-500";
   const statusLabel = virtual ? `Virtual host via ${via?.name || "serving agent"}` : { online: "Online", offline: "Offline", disabled: "Disabled", auth_required: "Auth required" }[status] || "Offline";
@@ -58,7 +66,7 @@ export default function HostItem({ name, hostname, kind, via, enabled, privateDo
   const latestClientVersionLabel = formatClientVersion(latestClientVersion);
   const osLabel = platformLabel(clientOs, clientOsName, clientArch);
   const { flag, name: countryName } = countryDetails(clientCountry);
-  return <TableRow className="group cursor-pointer" data-machine-status={status} onClick={onClick}>
+  return <TableRow className="group cursor-pointer" data-machine-status={indicator} onClick={onClick}>
     <TableCell className="py-3">
       <div className="flex min-w-0 items-start gap-3">
         <span className="min-w-0 flex-1">
@@ -88,7 +96,7 @@ export default function HostItem({ name, hostname, kind, via, enabled, privateDo
               </Tooltip>}
             </span>}
           </span>
-          <span className="mt-1 block truncate pl-5 text-xs text-muted-foreground"><span className={virtual ? "" : status === "online" ? "text-emerald-700 dark:text-emerald-400" : status === "offline" ? "text-red-700 dark:text-red-400" : status === "auth_required" ? "text-amber-700 dark:text-amber-400" : ""}>{statusLabel}</span>{virtual && <> · {providerLabel}</>}{!virtual && <> · <span title={hostname || "Awaiting client"}>{hostname || "Awaiting client"}</span></>}{!virtual && status !== "online" && lastSeen ? <> · {lastSeen}</> : null}{clientVersionLabel ? <> · <span className={clientUpdateAvailable ? "text-amber-700 dark:text-amber-400" : ""} title={clientUpdateAvailable ? `Update available: ${latestClientVersionLabel}` : "Latest client version"}>{clientVersionLabel}</span></> : ""}</span>
+          <span className="mt-1 block pl-5 text-xs text-muted-foreground"><span className={virtual ? "" : status === "online" ? "text-emerald-700 dark:text-emerald-400" : status === "offline" ? "text-red-700 dark:text-red-400" : status === "auth_required" ? "text-amber-700 dark:text-amber-400" : ""}>{statusLabel}</span>{virtual && <> · {providerLabel}</>}{!virtual && <> · <span title={hostname || "Awaiting client"}>{hostname || "Awaiting client"}</span></>}{!virtual && status !== "online" && lastSeen ? <> · {lastSeen}</> : null}{clientVersionLabel ? <> · <span className={clientUpdateAvailable ? "text-amber-700 dark:text-amber-400" : ""} title={clientUpdateAvailable ? `Update available: ${latestClientVersionLabel}` : "Latest client version"}>{clientVersionLabel}</span></> : ""}</span>
         </span>
       </div>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 pl-5 text-xs text-muted-foreground lg:hidden">{localIp && <span className="inline-flex items-center gap-1 font-mono">LAN {localIp}<button type="button" onClick={event => copyValue(event, localIp, "LAN IP")} aria-label={`Copy LAN IP ${localIp}`} title="Copy LAN IP" className="inline-flex shrink-0 items-center rounded p-1 hover:bg-accent hover:text-foreground focus-visible:outline focus-visible:outline-2"><IconCopy size={12} /></button></span>}{privateIps.length > 0 && <span className="inline-flex items-center gap-2 font-mono">PAN {privateAddress}</span>}{labels.length > 0 && <span>{labels.join(" · ")}</span>}</div>

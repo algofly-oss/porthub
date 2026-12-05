@@ -232,6 +232,9 @@ async fn sync(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult<R
     if peer.contains_key("virtual_parent") && (!super::virtual_hosts::parent_valid(&app,&peer).await? || input.virtual_host_provider || input.native_repair.is_some() || input.exit_pick.is_some() || input.exit_pair_protocol.is_some() || input.exit_ready || input.lan_exit || input.tor_exit || input.application_proxy || !input.lan_networks.is_empty()){
         return Err(forbidden("Virtual provider unavailable or unsupported agent capability"));
     }
+    if input.virtual_target_health.is_some() && !peer.contains_key("virtual_parent") {
+        return Err(forbidden("Target health requires an assigned virtual host"));
+    }
     #[cfg(feature="private-sparse")]
     let workspace=Some(peer.get_object_id("workspace_id").map_err(|_|forbidden("Invalid workspace"))?.to_hex());
     #[cfg(not(feature="private-sparse"))]
@@ -321,8 +324,20 @@ async fn sync_admitted(app:&Arc<App>,input:&private_sync::Sync,peer:Document,has
     }
     indexes(&app).await?;
     let now = DateTime::now();
-    let fields=doc!{"virtual_host_provider":input.virtual_host_provider,"fingerprint":&input.fingerprint,"instance":&input.instance,"stream_transport":&input.stream_transport,"tor_exit":input.tor_exit,"lan_networks":&input.lan_networks,"lan_exit":input.lan_exit,"application_proxy":input.application_proxy,"exit_pair_protocol":input.exit_pair_protocol,"exit_ready":input.exit_ready,"last_seen_at":now,
+    let mut fields=doc!{"virtual_host_provider":input.virtual_host_provider,"fingerprint":&input.fingerprint,"instance":&input.instance,"stream_transport":&input.stream_transport,"tor_exit":input.tor_exit,"lan_networks":&input.lan_networks,"lan_exit":input.lan_exit,"application_proxy":input.application_proxy,"exit_pair_protocol":input.exit_pair_protocol,"exit_ready":input.exit_ready,"last_seen_at":now,
         "paths":mongodb::bson::to_document(&input.paths).expect("string map")};
+    let mut health = Document::new();
+    if peer.contains_key("virtual_parent") {
+        if let Some(report) = &input.virtual_target_health {
+            health.insert("virtual_target_reachable", report.reachable);
+            health.insert("virtual_target_checked_at", DateTime::from_millis(now.timestamp_millis() - i64::from(report.age_ms)));
+        } else {
+            // Older agents and expired observations must not renew a green state.
+            health.insert("virtual_target_reachable", mongodb::bson::Bson::Null);
+            health.insert("virtual_target_checked_at", mongodb::bson::Bson::Null);
+        }
+        fields.extend(health.clone());
+    }
     let mut pinned=filter.clone();
     let identity_fields=["instance","fingerprint","virtual_host_provider","lan_exit","tor_exit","application_proxy"];
     let changed=identity_fields.iter().any(|key|peer.get(*key)!=fields.get(*key));
@@ -335,6 +350,13 @@ async fn sync_admitted(app:&Arc<App>,input:&private_sync::Sync,peer:Document,has
             .ok_or_else(||ApiError::new(StatusCode::CONFLICT,"Private identity changed during sync; retry"))
     };
     let updated=if changed {crate::private_continuity::write(app,Some(owner),heartbeat).await?}else{heartbeat.await?};
+    if !health.is_empty() {
+        app.collection("machines").update_one(doc!{
+            "_id":peer.get("machine_id"), "user_id":owner,
+            "virtual_parent":peer.get("virtual_parent"), "target_ip":peer.get("target_ip"),
+            "deletion_pending":{"$ne":true},
+        }, doc!{"$set":health}).await?;
+    }
     #[cfg(feature="private-sparse")]
     if let Some(repair)=&input.native_repair{crate::private_renumber::native_repair::record(app,owner,&updated,repair).await?;}
     for p in &mut peers {

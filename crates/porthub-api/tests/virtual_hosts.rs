@@ -64,6 +64,33 @@ async fn virtual_host_has_a_separate_acl_identity_and_requires_its_enrolled_pare
         let token=assignment["token"].as_str().unwrap();
         let child=message(&peer,token);
         case.status("POST",sync,"",child.clone(),StatusCode::OK).await?;
+        // Target observations are authenticated by the child credential, expire,
+        // and cannot be forged by an ordinary peer or renewed by an older agent.
+        let mut health = child.clone();
+        health["virtual_target_health"] = json!({"reachable":true,"age_ms":2000});
+        case.status("POST",sync,"",health.clone(),StatusCode::OK).await?;
+        let listed = case.status("GET",&endpoint,&cookie,json!({}),StatusCode::OK).await?;
+        ensure!(listed["virtual_hosts"][0]["target_health"]["state"] == "reachable");
+        let machines = case.status("GET","/api/inventory/machines",&cookie,json!({}),StatusCode::OK).await?;
+        let virtual_row = machines["data"].as_array().unwrap().iter().find(|row| row["_id"] == id).unwrap();
+        ensure!(virtual_row["target_health"]["state"] == "reachable" && virtual_row["connection_status"] == "online");
+        let filtered = case.status("GET","/api/inventory/machines?status=online",&cookie,json!({}),StatusCode::OK).await?;
+        ensure!(filtered["data"].as_array().unwrap().iter().any(|row|row["_id"] == id));
+        let summary = case.status("GET","/api/inventory/summary",&cookie,json!({}),StatusCode::OK).await?;
+        ensure!(summary["data"]["machines"]["online"].as_i64().unwrap_or(0) >= 1);
+        health["virtual_target_health"]["reachable"] = json!(false);
+        case.status("POST",sync,"",health.clone(),StatusCode::OK).await?;
+        ensure!(case.status("GET",&endpoint,&cookie,json!({}),StatusCode::OK).await?["virtual_hosts"][0]["target_health"]["state"] == "unreachable");
+        health["virtual_target_health"]["age_ms"] = json!(60_000);
+        case.status("POST",sync,"",health.clone(),StatusCode::BAD_REQUEST).await?;
+        health["virtual_target_health"]["age_ms"] = json!(0);
+        let mut forged = message(&condor,consumer_token);
+        forged["virtual_target_health"] = health["virtual_target_health"].clone();
+        case.status("POST",sync,"",forged,StatusCode::FORBIDDEN).await?;
+        case.app.collection("private_peers").update_one(doc!{"_id":&peer},doc!{"$set":{"virtual_target_checked_at":mongodb::bson::DateTime::from_millis(1)}}).await?;
+        ensure!(case.status("GET",&endpoint,&cookie,json!({}),StatusCode::OK).await?["virtual_hosts"][0]["target_health"]["state"] == "unknown");
+        case.status("POST",sync,"",child.clone(),StatusCode::OK).await?;
+        ensure!(case.status("GET",&endpoint,&cookie,json!({}),StatusCode::OK).await?["virtual_hosts"][0]["target_health"]["state"] == "unknown");
         let mut nested=child.clone();nested["virtual_host_provider"]=json!(1);
         case.status("POST",sync,"",nested,StatusCode::FORBIDDEN).await?;
         case.status("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),StatusCode::FORBIDDEN).await?;

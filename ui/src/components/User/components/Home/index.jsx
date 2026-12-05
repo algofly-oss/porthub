@@ -163,6 +163,7 @@ const mapMachineToHost = (machine) => ({
   id: machine._id,
   kind: machine.kind,
   via: machine.via,
+  targetHealth: machine.target_health,
   name: machine.name || "Untitled machine",
   aliases: machine.aliases || [],
   createdAt: machine.created_at || "",
@@ -325,7 +326,7 @@ export default function Home({ onStatsChange, active = true }) {
     const states = new Map(statusInventory.rows.map(row => [row._id, row]));
     setHosts(previous => previous.map(host => {
       const row = states.get(host.id);
-      return row ? { ...host, enabled: row.enabled, connectionStatus: row.connection_status, via: row.via ?? host.via,
+      return row ? { ...host, enabled: row.enabled, connectionStatus: row.connection_status, via: row.via ?? host.via, targetHealth: row.target_health ?? null,
         isActive: row.is_active, lastSeenAt: row.last_seen_at, lastSeen: formatLastSeen(row),
         clientVersion: row.client_version, clientUpdateAvailable: row.client_update_available,
         latestClientVersion: row.latest_client_version, clientUpdateRequested: row.client_update_requested } : host;
@@ -1081,6 +1082,7 @@ export default function Home({ onStatsChange, active = true }) {
                               hostname={host.hostname}
                               kind={host.kind}
                               via={host.via}
+                              targetHealth={host.targetHealth}
                               enabled={host.enabled}
                               clientOs={host.clientOs}
                               clientOsId={host.clientOsId}

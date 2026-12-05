@@ -64,7 +64,8 @@ async fn authenticated_private_rejection_cancels_whole_controller_authority_imme
             events,
             relay,
             controller::LocalIdentity {
-                traffic: None,
+                target_health: None,
+            traffic: None,
                 instance: "instance-0123456789".into(),
                 certificate: Identity::new()?,
             },

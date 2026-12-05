@@ -5,6 +5,7 @@ function project(state, row) {
     id: row.id, peer_id: `demo-user:${row.id}`, name, target_ip: row.target_ip, private_ip: row.ip,
     hostname: `${name}.${state.access?.network?.dns_suffix || "phub"}`,
     kind: "virtual_host",
+    target_health: row.target_health || { state: "unknown", checked_at: null },
     via: { id: row.provider, name: provider?.name, online: provider?.connection_status === "online", supports_virtual_hosts: provider?.supports_virtual_hosts ?? true },
   };
 }

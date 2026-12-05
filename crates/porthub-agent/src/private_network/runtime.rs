@@ -564,6 +564,7 @@ async fn run_authorized_worker(
         events.clone(),
         relay_config,
         controller::LocalIdentity {
+            target_health: None,
             traffic:Some(traffic.clone()),
             instance,
             certificate: identity.clone(),

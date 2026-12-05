@@ -1,3 +1,4 @@
+import { virtualHostHealth } from "@/shared/utils/virtual-host-health.mjs";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,7 @@ export function VirtualHostDetails({ host, privateDomain, onClose }) {
         <Addresses host={{ hostname: privateDomain, private_ip: host.privateIps?.[0], target_ip: host.localIp }} />
         <div className="space-y-1 text-sm text-muted-foreground">
           <p>Serving agent’s private connection {host.via?.online === true ? "is online" : host.via?.online === false ? "is offline" : "status is unavailable"}.</p>
-          <p>This virtual host reports {host.via?.name || "the serving machine"}’s private connection. PortHub cannot verify the LAN device’s status through this entry.</p>
+          <p>{virtualHostHealth(host).label}. Reachability is checked from the serving agent; individual services may still be unavailable.</p>
           <ProviderNotice name={host.via?.name || "The serving machine"} online={host.via?.online} supported={host.via?.supports_virtual_hosts} />
         </div>
         <div className="flex flex-wrap justify-end gap-2">
@@ -86,6 +87,21 @@ export default function VirtualHosts({ host, onChanged }) {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [resource, revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      axios.get(resource, { signal: controller.signal }).then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setHosts(data.virtual_hosts);
+        setProvider({ online: data.provider_online, supported: data.provider_supported });
+      }).catch(() => {
+        if (!controller.signal.aborted) setHosts(rows => rows.map(row => ({ ...row, target_health: null })));
+      });
+    }, 15000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [resource]);
 
   async function create(event) {
     event.preventDefault();
@@ -142,7 +158,7 @@ export default function VirtualHosts({ host, onChanged }) {
     <section className={sectionStyle} aria-label="Virtual hosts">
       <div>
         <h2 className="text-base font-semibold">Virtual hosts</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Give a device on {host.name}’s directly attached IPv4 LAN a private IP and DNS name. Select the virtual host in Access Rules to allow private TCP and UDP connections through {host.name}. The host list shows the serving agent’s status. Shells and device metrics require an agent on the LAN device.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Give a device on {host.name}’s directly attached IPv4 LAN a private IP and DNS name. Select the virtual host in Access Rules to allow private TCP and UDP connections through {host.name}. Status shows whether the LAN device responds through this agent. Shells and device metrics require an agent on the LAN device.</p>
       </div>
       {loading ? <p role="status" className="text-sm text-muted-foreground">Loading virtual hosts…</p> : loadError ? (
         <div className="flex items-center gap-3"><p className={errorStyle} role="alert">{loadError}</p><Button type="button" size="sm" variant="secondary" onClick={() => reload(v => v + 1)}>Retry</Button></div>
@@ -155,6 +171,7 @@ export default function VirtualHosts({ host, onChanged }) {
                 <Button type="button" size="sm" variant="secondary" disabled={busy || !row.peer_id} aria-label={`Edit private DNS for ${row.name}`} onClick={() => { setEditing(row.id); setRemoving(null); setDnsLabel(row.name); setError(""); }}>Edit</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${row.name}`} onClick={() => { setEditing(null); setRemoving(row.id); setError(""); }}>Remove</Button></div>}
             </div>
+            <p className="text-xs text-muted-foreground">{virtualHostHealth(row).label}</p>
             <Addresses host={row} />
             {editing === row.id && <form className="space-y-2" onSubmit={event => rename(event, row)}>
               <label className="block text-sm font-medium">Private DNS name

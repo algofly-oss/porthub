@@ -92,7 +92,7 @@ async fn actual_direct_and_gateway_carriers_upload_observed_tx() -> Result<()> {
             let (relay, relay_input) = super::super::relay::channel();
             let instance = controller::nonce()?;
             tasks.spawn(super::super::relay::run(profile.clone(), instance.clone(), relay.clone(), relay_input, relay_rx, events.clone(), cancel.child_token()));
-            tasks.spawn(controller::run_watched_identity(profile, interface_rx, live.clone(), events, relay_config, controller::LocalIdentity { traffic: Some(tracker.clone()), instance, certificate: porthub_mesh::Identity::new()? }, cancel.child_token()));
+            tasks.spawn(controller::run_watched_identity(profile, interface_rx, live.clone(), events, relay_config, controller::LocalIdentity { target_health: None, traffic: Some(tracker.clone()), instance, certificate: porthub_mesh::Identity::new()? }, cancel.child_token()));
             trackers.push(tracker); sessions.push(live); inputs.push(receiver); relay_senders.push(relay);
         }
         let mut counters = Vec::new();

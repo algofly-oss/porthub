@@ -331,7 +331,7 @@ fn base(kind: &str, owner: Bson, p: &Params, app: &App) -> ApiResult<(String, Ve
     }
     if kind == "machines" {
         filter.insert("deletion_pending", doc! {"$ne":true});
-        if p.agents_only || ["online", "offline", "auth_required"].contains(&p.status.as_str()) {
+        if p.agents_only {
             filter.insert("kind", doc! {"$ne":"virtual_host"});
         }
         match p.status.as_str() {
@@ -341,26 +341,7 @@ fn base(kind: &str, owner: Bson, p: &Params, app: &App) -> ApiResult<(String, Ve
             "disabled" => {
                 filter.insert("enabled", false);
             }
-            "online" | "offline" | "auth_required" => {
-                filter.insert("enabled", doc! {"$ne":false});
-                let cutoff = bson::DateTime::from_millis(
-                    bson::DateTime::now().timestamp_millis() - app.config.machine_online_ttl_millis,
-                );
-                if p.status == "offline" {
-                    filter.insert(
-                        "$or",
-                        vec![
-                            doc! {"last_seen_at":{"$lt":cutoff}},
-                            doc! {"last_seen_at":{"$not":{"$type":"date"}}},
-                        ],
-                    );
-                } else {
-                    filter.insert("last_seen_at", doc! {"$gte":cutoff});
-                    if p.status == "auth_required" {
-                        filter.insert("auth_required", true);
-                    }
-                }
-            }
+            "online" | "offline" | "auth_required" => {}
             "all" => {}
             _ => return Err(ApiError::bad_request("Invalid machine status")),
         }
@@ -401,6 +382,13 @@ fn base(kind: &str, owner: Bson, p: &Params, app: &App) -> ApiResult<(String, Ve
         }
     }
     let mut pipeline = vec![doc! {"$match":filter}];
+    if kind == "machines" && ["online", "offline", "auth_required"].contains(&p.status.as_str()) {
+        pipeline.push(inventory::serving_machine_lookup(owner.clone()));
+        let cutoff = bson::DateTime::from_millis(bson::DateTime::now().timestamp_millis() - app.config.machine_online_ttl_millis);
+        let wanted = if p.status == "online" { vec!["online", "auth_required"] } else { vec![p.status.as_str()] };
+        pipeline.push(doc!{"$match":{"$expr":{"$in":[inventory::status_expression(cutoff),wanted]}}});
+    }
+
     if kind == "accounts" {
         if !p.q.trim().is_empty() {
             for (collection, fields, output) in [
@@ -1002,6 +990,7 @@ fn options(kind: &str, row: &Value) -> Value {
             "kind",
             "via",
             "target_ip",
+            "target_health",
         ],
         "connections" => &[
             "_id",
@@ -1132,6 +1121,7 @@ async fn status(
                 "auth_required",
                 "connection_status",
                 "is_active",
+                "target_health",
                 "last_seen_at",
                 "client_version",
                 "latest_client_version",
@@ -1161,7 +1151,8 @@ async fn summary(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<R
     );
     let pipeline = vec![
         doc! {"$match":{"user_id":&owner,"deletion_pending":{"$ne":true}}},
-        doc! {"$group":{"_id":{"$cond":[{"$eq":["$kind","virtual_host"]},"unknown",{"$cond":[{"$eq":["$enabled",false]},"disabled",{"$cond":[{"$lt":[{"$ifNull":["$last_seen_at",bson::DateTime::from_millis(0)]},cutoff]},"offline",{"$cond":[{"$eq":["$auth_required",true]},"auth_required","online"]}]}]}]},"count":{"$sum":1}}},
+        inventory::serving_machine_lookup(owner.clone()),
+        doc! {"$group":{"_id":inventory::status_expression(cutoff),"count":{"$sum":1}}},
     ];
     let counts = app
         .collection("machines")

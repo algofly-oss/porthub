@@ -92,6 +92,36 @@ pub fn provider_health(machine: &Document, peer: Option<&Document>) -> (bool, bo
     (online, active.is_some_and(|p| p.get_bool("virtual_host_provider") == Ok(true)))
 }
 
+/// Missing/expired reports are deliberately unknown, including older agents.
+pub fn status_expression(native_cutoff: DateTime) -> Document {
+    let now = DateTime::now();
+    let target_cutoff = DateTime::from_millis(now.timestamp_millis() - 60_000);
+    let provider_cutoff = DateTime::from_millis(now.timestamp_millis() - 30_000);
+    let virtual_status = doc!{"$let":{"vars":{"provider":{"$arrayElemAt":["$_provider",0]}},"in":{
+        "$let":{"vars":{"lease":{"$arrayElemAt":["$$provider._private",0]}},"in":{
+            "$switch":{"branches":[
+                {"case":{"$eq":[{"$ifNull":["$$provider",Bson::Null]},Bson::Null]},"then":"unknown"},
+                {"case":{"$or":[{"$eq":["$$provider.enabled",false]},{"$eq":["$$provider.private_owner_revoked",true]},{"$lte":[{"$ifNull":["$$lease.last_seen_at",DateTime::from_millis(0)]},provider_cutoff]}]},"then":"offline"},
+                {"case":{"$ne":[{"$ifNull":["$$lease.virtual_host_provider",false]},true]},"then":"unknown"},
+                {"case":{"$and":[{"$gt":["$virtual_target_checked_at",target_cutoff]},{"$lte":["$virtual_target_checked_at",now]},{"$eq":["$virtual_target_reachable",true]}]},"then":"online"},
+                {"case":{"$and":[{"$gt":["$virtual_target_checked_at",target_cutoff]},{"$lte":["$virtual_target_checked_at",now]},{"$eq":["$virtual_target_reachable",false]}]},"then":"offline"}
+            ],"default":"unknown"}
+        }}
+    }}};
+    doc!{"$cond":[{"$eq":["$enabled",false]},"disabled",{"$cond":[{"$eq":["$kind","virtual_host"]},virtual_status,
+        {"$cond":[{"$lt":[{"$ifNull":["$last_seen_at",DateTime::from_millis(0)]},native_cutoff]},"offline",{"$cond":[{"$eq":["$auth_required",true]},"auth_required","online"]}]}
+    ]}]}
+}
+
+pub fn target_health(record: &Document) -> Value {
+    let checked = record.get_datetime("virtual_target_checked_at").ok();
+    let fresh = checked.is_some_and(|at| (0..60_000).contains(&DateTime::now().timestamp_millis().saturating_sub(at.timestamp_millis())));
+    let state = if fresh {
+        match record.get_bool("virtual_target_reachable") { Ok(true)=>"reachable", Ok(false)=>"unreachable", _=>"unknown" }
+    } else { "unknown" };
+    json!({"state":state,"checked_at":checked.map(|v|v.timestamp_millis()),"valid_for_ms":60_000})
+}
+
 pub fn describe_virtual(
     row: &mut Value,
     record: &Document,
@@ -112,6 +142,14 @@ pub fn describe_virtual(
     if row["kind"] != "machine" {
         row["kind"] = json!("virtual_host");
     }
+    let health = target_health(record);
+    let status = if record.get_bool("enabled") == Ok(false) { "disabled" }
+        else if via["online"] == false { "offline" }
+        else if via["online"] != true || via["supports_virtual_hosts"] != true { "unknown" }
+        else { match health["state"].as_str() { Some("reachable")=>"online", Some("unreachable")=>"offline", _=>"unknown" } };
+    row["connection_status"] = json!(status);
+    row["is_active"] = json!(status == "online");
+    row["target_health"] = health;
     row["via"] = via;
     row["target_ip"] = store::field(record, "target_ip");
 }

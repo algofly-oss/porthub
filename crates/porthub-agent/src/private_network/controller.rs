@@ -259,6 +259,7 @@ pub enum Event {
 }
 pub type Sessions = Arc<RwLock<HashMap<String, Session>>>;
 pub struct LocalIdentity {
+    pub target_health: Option<watch::Receiver<Option<(bool, std::time::Instant)>>>,
     pub traffic: Option<Arc<super::traffic::Tracker>>,
     pub instance: String,
     pub certificate: Identity,
@@ -322,6 +323,7 @@ pub async fn run_watched_instance(
         events,
         relay_config,
         LocalIdentity {
+            target_health: None,
             traffic: None,
             instance,
             certificate: Identity::new()?,
@@ -388,6 +390,7 @@ pub(crate) async fn run_endpoint(
     );
     let mut interface_changes_open = true;
     let LocalIdentity {
+        target_health,
         traffic,
         instance,
         certificate: identity,
@@ -461,6 +464,12 @@ pub(crate) async fn run_endpoint(
             "fingerprint":identity.fingerprint(),"instance":instance,"stream_transport":stream_offer.offered(native_streams.as_ref()),"tor_exit":cfg!(all(feature="local-tor",any(target_os="linux",target_os="macos"))),"pinned_relay":true,"watch_changes":true,"tcp_continuity":1,"signals":&pending[..sent],
             "acks":&acks[..acked],"paths":paths,"lan_networks":lan_networks,"lan_exit":cfg!(any(target_os="linux",target_os="macos")),"application_proxy":cfg!(feature="local-tor")});
         if virtual_endpoint {
+            if let Some((reachable, at)) = target_health.as_ref().and_then(|rx| *rx.borrow()) {
+                let age = at.elapsed().as_millis();
+                if age < 60_000 {
+                    body["virtual_target_health"] = serde_json::json!({"reachable":reachable,"age_ms":age as u64});
+                }
+            }
             body["stream_transport"] = serde_json::json!("");
             body["lan_exit"] = false.into();
             body["lan_networks"] = serde_json::json!([]);
