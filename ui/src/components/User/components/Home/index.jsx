@@ -290,7 +290,11 @@ export default function Home({ onStatsChange, active = true }) {
   const visibleIds = inventory.rows.map(row => row._id).sort().join(",");
   const statusInventory = useInventoryPage("status", { ids: visibleIds }, { enabled: active && !!visibleIds, ttl: 15000 });
   useBackgroundRefresh(statusInventory.refresh, { enabled: active && !!visibleIds, preload: false, refreshKey: visibleIds });
-  useBackgroundRefresh(inventory.refresh, {enabled:active && isTrafficSort(sort),interval:5000,refreshKey:sort});
+  useBackgroundRefresh(inventory.refresh, {
+    enabled: active && (isTrafficSort(sort) || ["online", "offline"].includes(statusFilter)),
+    interval: isTrafficSort(sort) ? 5000 : 15000,
+    refreshKey: `${sort}:${statusFilter}`,
+  });
   const refreshInventory=inventory.refresh;
   const refreshDetailInventory=detailInventory.refresh;
   const refreshPresence=statusInventory.refresh;
