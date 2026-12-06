@@ -1,6 +1,7 @@
 //! Owner-only shells retained in this gateway process while browser viewers reconnect.
 mod broker;
 mod client;
+mod sudo_actions;
 mod image_paste;
 mod file_upload;
 mod groups;

@@ -96,6 +96,20 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [base, share?.active, open]);
+  async function changeSudo(enabled) {
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await axios.put(base + "/share/sudo", {
+        enabled, token: share.url.split("/").pop(),
+      });
+      if (running.current) setShare(data);
+    } catch {
+      if (running.current) setError("Could not update sudo access. Reopen sharing settings to check.");
+    } finally {
+      if (running.current) setBusy(false);
+    }
+  }
   async function saveExpiry() {
     const expiresAt = expiryEnabled ? expiryDeadline(expiryAmount, expiryUnit) : null;
     if (expiryEnabled && !expiresAt) { setError("Choose a duration between 1 second and 100 years."); return; }
@@ -245,6 +259,14 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
                   </p>
                 </div>
               )}
+              {url && share.permission === "control" && <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="share-allow-sudo" className="text-sm font-medium">Allow sudo requests</label>
+                  <Switch id="share-allow-sudo" role="switch" size="sm" checked={!!share.allowSudo} disabled={busy}
+                    aria-describedby="share-sudo-help" onChange={event => changeSudo(event.currentTarget.checked)} />
+                </div>
+                <p id="share-sudo-help" className="text-xs leading-5 text-muted-foreground">Guests can repeat host-approved actions using the SSH account’s passwordless sudo permissions.</p>
+              </div>}
               {!url && <div className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <label htmlFor="share-password-enabled" className="text-sm font-medium">Password protection</label>

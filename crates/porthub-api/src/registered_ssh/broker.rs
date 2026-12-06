@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) mod sharing;
 const REPLAY: usize = 1024 * 1024;
 pub enum Input {
+    SudoAction(super::sudo_actions::Request),
     Bytes(Vec<u8>),
     Resize(u16, u16),
     Image(super::image_paste::Upload),

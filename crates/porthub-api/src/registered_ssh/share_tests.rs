@@ -280,6 +280,10 @@ pub(super) async fn exercise(
             .path_segments()
             .and_then(Iterator::last)
             .context("share token")?;
+        ensure!(http.put(format!("{config}/sudo")).header("cookie",owner)
+            .json(&json!({"token":raw_token,"enabled":true})).send().await?.status() == StatusCode::BAD_REQUEST);
+        ensure!(http.post(format!("{url}/run-with-sudo")).bearer_auth(&guest.token)
+            .json(&json!({"action":"identity"})).send().await?.status() == StatusCode::FORBIDDEN);
         let contains_secret = |body: &str| {
             [
                 raw_token,
@@ -589,6 +593,22 @@ pub(super) async fn exercise(
         }
         let control = share(http, base, &config, owner, "control").await?;
         let guest = Guest::join(http, &control, "Terminal API fixture").await?;
+        let run = || http.post(format!("{control}/run-with-sudo")).bearer_auth(&guest.token)
+            .json(&json!({"action":"identity"}));
+        let setting = |enabled| http.put(format!("{config}/sudo")).header("cookie", owner)
+            .json(&json!({"token":control.rsplit('/').next().unwrap(), "enabled":enabled}));
+        ensure!(run().send().await?.status() == StatusCode::FORBIDDEN);
+        setting(true).send().await?.error_for_status()?;
+        let manifest: Value = http.get(&control).send().await?.json().await?;
+        ensure!(manifest["runWithSudo"]["method"] == "POST");
+        ensure!(http.post(format!("{control}/run-with-sudo")).json(&json!({"action":"identity"}))
+            .send().await?.status() == StatusCode::UNAUTHORIZED);
+        for _ in 0..2 {
+            let result: Value = run().send().await?.error_for_status()?.json().await?;
+            ensure!(result == json!({"stdout":"0\n","stderr":"fixture stderr\n","exitCode":0,"truncated":false}));
+        }
+        setting(false).send().await?.error_for_status()?;
+        ensure!(run().send().await?.status() == StatusCode::FORBIDDEN);
         verify_control(http, &control, &guest, owner_stream).await?;
         return Ok(ActiveGuest {
             socket: guest.socket().await?,

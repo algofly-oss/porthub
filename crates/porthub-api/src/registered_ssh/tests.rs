@@ -81,6 +81,21 @@ impl server::Handler for Server {
         s.channel_success(ch)?;
         Ok(())
     }
+    async fn exec_request(&mut self, id: ChannelId, data: &[u8], s: &mut Session) -> Result<()> {
+        // Simulate a passwordless host action without invoking sudo on the test runner.
+        let expected = format!("/bin/sh -c {} porthub 'identity'", super::file_upload::quote(include_str!("sudo-actions.sh")));
+        if data == expected.as_bytes() {
+            s.channel_success(id)?;
+            s.data(id, b"0\n".as_slice())?;
+            s.extended_data(id, 1, b"fixture stderr\n".as_slice())?;
+            s.exit_status_request(id, 0)?;
+        } else {
+            s.channel_failure(id)?;
+        }
+        s.eof(id)?;
+        s.close(id)?;
+        Ok(())
+    }
     async fn shell_request(&mut self, id: ChannelId, s: &mut Session) -> Result<()> {
         let ch = self.channel.take().context("missing channel")?;
         let mut child = tokio::process::Command::new("/usr/bin/script")
