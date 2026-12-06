@@ -23,6 +23,8 @@ export default function GuestTerminal() {
   }
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
+  const interrupt = useRef(null);
+  const showActions = useRef(null);
   const [manifest, setManifest] = useState(null);
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -193,21 +195,30 @@ export default function GuestTerminal() {
           return false;
         });
         tmuxInput.current = key => input(Uint8Array.of(2, key.charCodeAt(0)));
-        container.current.addEventListener("contextmenu", async event => {
-          if (manifest.permission !== "control") return;
-          event.preventDefault();
-          setTmuxMenu(null);
+        interrupt.current = () => {
+          if (ready) input(Uint8Array.of(3));
+          term.focus();
+        };
+        showActions.current = async (x, y) => {
+          if (!ready || manifest.permission !== "control") return;
+          const menu = { x: Math.max(6, Math.min(x, innerWidth - 230)), y: Math.max(6, Math.min(y, innerHeight - 220)) };
+          setTmuxMenu(menu);
           const response = await fetch(base + "/tmux", {
             headers: { Authorization: `Bearer ${clientToken}` },
             signal: controller.signal, cache: "no-store",
           }).catch(() => null);
           const state = await response?.json().catch(() => null);
           if (!controller.signal.aborted && response?.ok && state?.active === true)
-            setTmuxMenu({ x: Math.max(6, Math.min(event.clientX, innerWidth - 230)), y: Math.max(6, Math.min(event.clientY, innerHeight - 190)) });
+            setTmuxMenu(current => current === menu ? { ...menu, tmux: true } : current);
+        };
+        container.current.addEventListener("contextmenu", event => {
+          if (manifest.permission !== "control") return;
+          event.preventDefault();
+          showActions.current?.(event.clientX, event.clientY);
         }, { signal: controller.signal });
         const dismissTmux = () => setTmuxMenu(null);
         document.addEventListener("pointerdown", dismissTmux, { signal: controller.signal });
-        document.addEventListener("keydown", dismissTmux, { signal: controller.signal });
+        document.addEventListener("keydown", event => { if (event.key === "Escape") dismissTmux(); }, { signal: controller.signal });
         attachFileDrop(container.current, {
           url: base + "/files", headers: {Authorization: `Bearer ${clientToken}`}, signal: controller.signal,
           canWrite: manifest.permission === "control", ready: () => ready && socket.readyState === WebSocket.OPEN,
@@ -270,6 +281,8 @@ export default function GuestTerminal() {
       controller.abort();
       setTmuxMenu(null);
       tmuxInput.current = null;
+      interrupt.current = null;
+      showActions.current = null;
       resizeObserver?.disconnect();
       disposeClipboard?.();
       if (socket) {
@@ -284,10 +297,12 @@ export default function GuestTerminal() {
   }, [joined, manifest, name, password]);
   return (
     <>
-      {tmuxMenu && <div role="menu" aria-label="tmux" onPointerDown={event => event.stopPropagation()}
+      {tmuxMenu && <div role="menu" aria-label="Terminal actions" onPointerDown={event => event.stopPropagation()}
         className="fixed z-[300] w-56 rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg"
         style={{ left: tmuxMenu.x, top: tmuxMenu.y }}>
-        {[["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
+        <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+          onClick={() => { setTmuxMenu(null); interrupt.current?.(); }}>Send Ctrl+C</button>
+        {tmuxMenu.tmux && [["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
           <button key={key} type="button" role="menuitem"
             className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
             onClick={() => { tmuxInput.current?.(key); setTmuxMenu(null); }}>
@@ -308,6 +323,11 @@ export default function GuestTerminal() {
           </h1>
           <div className="flex shrink-0 items-center gap-3">
             <span className="text-xs text-muted-foreground">{manifest?.permission === "control" ? "Full control" : manifest ? "View only" : ""}</span>
+            {joined && manifest?.permission === "control" && <Button size="sm" variant="ghost" aria-haspopup="menu"
+              aria-expanded={Boolean(tmuxMenu)} disabled={status !== "Connected"} onClick={event => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                showActions.current?.(rect.left, rect.bottom);
+              }}>Actions</Button>}
             {joined && <Button size="sm" variant="ghost" onClick={() => { try { sessionStorage.removeItem("porthub-share:" + location.pathname); } catch {} setJoined(false); }}>Leave</Button>}
           </div>
         </header>
