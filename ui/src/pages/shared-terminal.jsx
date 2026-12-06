@@ -7,12 +7,14 @@ import { attachTerminalInput } from "@/components/User/components/Terminals/inpu
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
+import useWorkspaceViewport from "@/shared/hooks/useWorkspaceViewport";
 import { IconTerminal2 } from "@tabler/icons-react";
 import { terminalTheme } from "@/components/User/components/Terminals/themes.mjs";
 import { Button } from "@/components/ui/button";
 import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/User/components/Terminals/clipboard.mjs";
 
 export default function GuestTerminal() {
+  useWorkspaceViewport();
   const container = useRef(null);
   const retryTimer = useRef(null);
   const retryCount = useRef(0);
@@ -330,7 +332,7 @@ export default function GuestTerminal() {
         <meta name="referrer" content="no-referrer" />
         <meta name="description" content="A shared live PortHub terminal. Automated clients: fetch this same URL with Accept: application/json for the complete join, read and input protocol." />
       </Head>
-      <main className="flex h-[100dvh] flex-col bg-background text-foreground">
+      <main className="workspace flex flex-col">
         <header className="flex min-h-[3rem] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <h1 className="inline-flex min-w-0 items-center gap-2 text-sm font-medium">
             <IconTerminal2 size={17} />
@@ -363,14 +365,14 @@ export default function GuestTerminal() {
             </div>}
           </>
         ) : (
-          <section className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-5">
+          <section className="mx-auto flex w-full max-w-sm flex-1 flex-col overflow-y-auto px-5 py-4">
             {manifest ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   setJoined(true);
                 }}
-                className="space-y-4"
+                className="my-auto space-y-4"
               >
                 <h2 className="text-xl font-semibold">Join shared terminal</h2>
                 <a href="?format=json" className="inline-block text-sm text-blue-600 underline dark:text-blue-400">
@@ -400,7 +402,7 @@ export default function GuestTerminal() {
                 <Button type="submit">Join terminal</Button>
               </form>
             ) : (
-              <div className="space-y-3">
+              <div className="my-auto space-y-3">
                 <p role="status" className="text-sm">
                   {status}
                 </p>

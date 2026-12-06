@@ -14,21 +14,26 @@ function acknowledgeLayout(ws, message) {
   ws.send(Buffer.from(`\x1b[2J\x1b[H\x1b[${message.rows};1Hkeyboard-test-status`));
 }
 
-async function checkKeyboardResize(page, stream, width) {
+async function checkKeyboardResize(page, stream) {
   stream.send(Buffer.from("\x1b[?1049h"));
-  const resize = async height => {
-    await page.setViewportSize({ width, height });
-    await page.waitForFunction(() => {
+  // On mobile the software keyboard may change only the visual viewport.
+  const setKeyboard = open => page.evaluate(open => {
+    if (open) Object.defineProperty(visualViewport, "height", { configurable: true, value: 550 });
+    else delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  }, open);
+  const checkStatus = async minimumRows => {
+    await page.waitForFunction(minimum => {
       const rows = [...document.querySelectorAll(".xterm-rows > div")];
-      return rows.at(-1)?.textContent.includes("keyboard-test-status") &&
+      return rows.length > minimum && rows.at(-1)?.textContent.includes("keyboard-test-status") &&
         rows.filter(row => row.textContent.includes("keyboard-test-status")).length === 1;
-    });
+    }, minimumRows);
     return page.locator(".xterm-rows > div").count();
   };
-  const small = await resize(550);
-  await page.setViewportSize({ width, height: 900 });
-  await page.waitForFunction(previous => document.querySelectorAll(".xterm-rows > div").length > previous, small);
-  assert(await resize(900) > small, "Closing the keyboard grows the PTY without a key or click");
+  await setKeyboard(true);
+  const small = await checkStatus(0);
+  await setKeyboard(false);
+  await checkStatus(small);
   stream.send(Buffer.from("\x1b[?1049l"));
 }
 
@@ -129,6 +134,7 @@ async function checkKeyboardResize(page, stream, width) {
         await route.fulfill({ json: json ?? {} });
       });
       let ownerStream, ownerInput = "", ownerSizes = 0, guestSizes = 0;
+      let keyboardTest = false;
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
         ownerStream = ws;
         ws.onMessage(m => {
@@ -136,7 +142,7 @@ async function checkKeyboardResize(page, stream, width) {
           else {
             const frame = JSON.parse(m);
             if (frame.type === "resize") ownerSizes++;
-            if (frame.type === "update_viewport") acknowledgeLayout(ws, frame);
+            if (keyboardTest && frame.type === "update_viewport") acknowledgeLayout(ws, frame);
           }
         });
         ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, viewportUpdates: true, participantId: "owner-viewer" }));
@@ -182,7 +188,11 @@ async function checkKeyboardResize(page, stream, width) {
         const grid = document.querySelector(".xterm-screen")?.getBoundingClientRect();
         return grid && grid.width === width && grid.height === height;
       }, originalGrid);
-      if (width === 402) await checkKeyboardResize(page, ownerStream, width);
+      if (width === 402) {
+        keyboardTest = true;
+        await checkKeyboardResize(page, ownerStream);
+        keyboardTest = false;
+      }
       const dragPreview = await tab.evaluate(el => {
         const dataTransfer = new DataTransfer();
         let preview;
@@ -351,7 +361,10 @@ async function checkKeyboardResize(page, stream, width) {
             return;
           }
           const message = JSON.parse(m);
-          if (message.type === "update_viewport") { acknowledgeLayout(ws, message); return; }
+          if (message.type === "update_viewport") {
+            if (keyboardTest) acknowledgeLayout(ws, message);
+            return;
+          }
           if (message.type === "resize") {
             guestSizes++;
             assert(message.cols > 0 && message.rows > 0);
@@ -432,7 +445,11 @@ async function checkKeyboardResize(page, stream, width) {
         assert.equal(imageUploads, 0);
         assert.equal(inputs, 0);
       }
-      if (width === 402) await checkKeyboardResize(guest, guestStream, width);
+      if (width === 402) {
+        keyboardTest = true;
+        await checkKeyboardResize(guest, guestStream);
+        keyboardTest = false;
+      }
       await checkPresence(guest, guestStream, "person", capture);
       await checkDrops(guest, guestPath + "/files", () => inputText, permission === "control", capture, "ephemeral-test");
       assert.equal(
