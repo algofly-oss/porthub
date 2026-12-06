@@ -358,6 +358,9 @@ export default function GuestTerminal() {
                 className="space-y-4"
               >
                 <h2 className="text-xl font-semibold">Join shared terminal</h2>
+                <a href="?format=json" className="inline-block text-sm text-blue-600 underline dark:text-blue-400">
+                  Agent connection instructions
+                </a>
                 <p className="text-sm leading-5 text-muted-foreground">{manifest.permission === "control"
                   ? "You’ll use the same terminal as the owner. Everyone sees commands and output live."
                   : "Watch the owner’s terminal live. This link is view-only."}</p>

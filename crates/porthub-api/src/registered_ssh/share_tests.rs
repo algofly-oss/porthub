@@ -601,6 +601,11 @@ pub(super) async fn exercise(
         setting(true).send().await?.error_for_status()?;
         let manifest: Value = http.get(&control).send().await?.json().await?;
         ensure!(manifest["runWithSudo"]["method"] == "POST");
+        let joined: Value = http.post(format!("{control}/join")).json(&json!({"kind":"agent"}))
+            .send().await?.error_for_status()?.json().await?;
+        ensure!(joined["runWithSudo"] == manifest["runWithSudo"]);
+        ensure!(joined["instructions"].as_array().unwrap().iter().any(|step| step.as_str().unwrap().contains("runWithSudo.url")));
+        ensure!(joined["input"] == manifest["input"] && joined["output"] == manifest["output"]);
         ensure!(http.post(format!("{control}/run-with-sudo")).json(&json!({"action":"identity"}))
             .send().await?.status() == StatusCode::UNAUTHORIZED);
         for _ in 0..2 {

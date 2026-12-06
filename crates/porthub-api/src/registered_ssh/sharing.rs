@@ -501,13 +501,20 @@ fn description(s: &Session, share: &Share, token: &str) -> Value {
         ]
     });
     if share.sudo_enabled() {
-        manifest["runWithSudo"] = json!({
-            "url":format!("{base}/run-with-sudo"), "method":"POST", "body":{"action":"list"},
-            "instructions":"Use the participant bearer. List returns host action names in stdout. POST one name to run it using the SSH account’s passwordless sudo policy. Returns exitCode, stdout, stderr and truncated. Output goes to the caller. If the response is lost or times out, check the host before retrying."
-        });
+        manifest["instructions"].as_array_mut().unwrap().insert(1, json!(SUDO_GUIDE));
+        manifest["runWithSudo"] = sudo_descriptor(&base);
     }
     manifest
 }
+
+const SUDO_GUIDE: &str = "For a privileged action, POST to runWithSudo.url with your participant bearer and {\"action\":\"list\"}. Then POST a listed action name to that same endpoint.";
+fn sudo_descriptor(base: &str) -> Value {
+    json!({
+        "url":format!("{base}/run-with-sudo"), "method":"POST", "body":{"action":"list"},
+        "instructions":"Use Authorization: Bearer <clientToken>. List returns host action names in stdout. Running one returns exitCode, stdout, stderr and truncated. If the response is lost or times out, check the host before retrying."
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Join {
@@ -589,9 +596,24 @@ async fn join(
             cancel: share.cancel.child_token(),
         },
     );
-    Ok(Json(
-        json!({"participantId":id,"clientToken":token,"resumeToken":resume_token,"nextSequence":1,"permission":share.permission}),
-    ))
+    let base = format!("/s/terminal/{}", share.token);
+    let mut joined = json!({
+        "participantId":id, "clientToken":token, "resumeToken":resume_token, "nextSequence":1,
+        "permission":share.permission, "guide":format!("{base}?format=json"),
+        "output":format!("{base}/output"), "leave":format!("{base}/leave"), "stream":format!("{base}/stream"),
+        "instructions":["Send Authorization: Bearer <clientToken>. GET output?cursor=0&waitMs=20000. Continue with nextCursor. POST leave when finished."]
+    });
+    if share.permission == "control" {
+        joined["input"] = json!(format!("{base}/input"));
+        joined["instructions"].as_array_mut().unwrap().push(json!(
+            "At a shell prompt, POST input with {\"sequence\":1,\"text\":\"pwd\\n\"}. Use the returned nextSequence for each subsequent input. Read the result from output."
+        ));
+    }
+    if share.sudo_enabled() {
+        joined["instructions"].as_array_mut().unwrap().push(json!(SUDO_GUIDE));
+        joined["runWithSudo"] = sudo_descriptor(&base);
+    }
+    Ok(Json(joined))
 }
 struct Chunk {
     from: u64,
