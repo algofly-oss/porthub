@@ -15,6 +15,7 @@ import {
   IconCheck,
   IconLoader2,
   IconPlus,
+  IconPencil,
   IconMinus,
   IconRotateClockwise,
   IconSearch,
@@ -100,11 +101,12 @@ function IconButton({ label, children, ...props }) {
     </Button>
   );
 }
+const revealHeaderActions = "pointer-events-none opacity-0 group-hover/font:pointer-events-auto group-hover/font:opacity-100 group-focus-within/font:pointer-events-auto group-focus-within/font:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 function FontControls({ size, change, save, saved, saving }) {
   const button = "h-7 w-7 rounded-md md:h-7 md:w-7";
   return (
     <div role="group" aria-label="Terminal font size"
-      className="ml-auto flex shrink-0 pointer-events-none opacity-0 group-hover/font:pointer-events-auto group-hover/font:opacity-100 group-focus-within/font:pointer-events-auto group-focus-within/font:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+      className={`ml-auto flex shrink-0 ${revealHeaderActions}`}
       onMouseDown={event => event.preventDefault()}>
       <IconButton label="Decrease font size" className={button} disabled={size <= MIN_FONT_SIZE} onClick={() => change(-1)}>
         <IconMinus size={15} />
@@ -591,6 +593,7 @@ export default function Terminals({ owner, active }) {
     setEnding(id);
   }
   function groupTitle(g) {
+    if (g.ids.length === 1 && g.sessionTitles?.[g.ids[0]]) return g.sessionTitles[g.ids[0]];
     if (g.title) return g.title;
     return g.ids.length === 1
       ? title(g.ids[0])
@@ -607,11 +610,15 @@ export default function Terminals({ owner, active }) {
     if (!renamed) return;
     // Names are keyed by stable workspace identity and merged independently
     // from tab order and transient SSH connection IDs.
-    titles.current = rememberTitle(titles.current, renamed, sessions, name);
+    const paneId = rename.paneId;
+    if (paneId && !renamed.ids.includes(paneId)) return;
+    const target = paneId ? {id: paneId, ids: [paneId]} : renamed;
+    titles.current = rememberTitle(titles.current, target, sessions, name);
     setLayout((old) => ({
       ...old,
       groups: old.groups.map((g) => {
         if (g.id !== rename.id) return g;
+        if (paneId) return { ...g, sessionTitles: { ...g.sessionTitles, [paneId]: name } };
         return {
           ...g,
           title: name,
@@ -1413,7 +1420,7 @@ export default function Terminals({ owner, active }) {
                   className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs ${group.focus === id ? "bg-zinc-800 text-white" : "text-zinc-400"}`}
                 >
                   <IconTerminal2 size={14} />
-                  {title(id)}
+                  {group.sessionTitles?.[id] || title(id)}
                 </button>
               ))}
             </div>
@@ -1457,10 +1464,11 @@ export default function Terminals({ owner, active }) {
               ownerGroup.ids.map(id => {
                 const shown = group?.id === ownerGroup.id && (ownerGroup.split || ownerGroup.focus === id);
                 const rect = shown && geometry?.panes.get(id);
+                const paneName = ownerGroup.sessionTitles?.[id] || title(id);
                 const inset = percent => percent <= 0 ? "0px" : `calc(${percent}% + 3px)`;
                 return (
                     <section key={id}
-                      aria-label={title(id) + " terminal"}
+                      aria-label={paneName + " terminal"}
                       data-ssh-pane={id}
                       data-stream-state={streamPhases[id]}
                       onPointerDown={() => {
@@ -1504,7 +1512,7 @@ export default function Terminals({ owner, active }) {
                         <div className="group/font flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
-                            aria-label={`Drag ${title(id)} pane`}
+                            aria-label={`Drag ${paneName} pane`}
                             title="Drag to a pane edge to split, or to the tab bar to detach"
                             {...touchDrag(id, true)}
                             onDragStart={(e) => {
@@ -1520,29 +1528,27 @@ export default function Terminals({ owner, active }) {
                           >
                             <IconGripVertical size={16} className="shrink-0" />
                             <span className="min-w-0 flex-1 truncate">
-                              {title(id)}{" "}
+                              {paneName}{" "}
                               <small className="text-zinc-500">
                                 ssh {byId.get(id)?.username}
                               </small>
                             </span>
                           </span>
                           {fontControls(id)}
-                          {ownerGroup.ids.length > 1 && (
-                            <IconButton
-                              label={`Move ${title(id)} to separate tab`}
-                              onClick={() =>
-                                setLayout((old) => detach(old, id))
-                              }
-                            >
+                          <div className={`flex shrink-0 ${revealHeaderActions}`}>
+                            <IconButton label={`Rename ${paneName} pane`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => setRename({ id: ownerGroup.id, paneId: id, value: paneName })}>
+                              <IconPencil size={15} />
+                            </IconButton>
+                            <IconButton label={`Move ${paneName} to separate tab`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => setLayout(old => detach(old, id))}>
                               <IconArrowBarToRight size={15} />
                             </IconButton>
-                          )}
-                          <IconButton
-                            label={`Close ${title(id)} session`}
-                            onClick={() => requestClose(id)}
-                          >
-                            <IconX size={15} />
-                          </IconButton>
+                            <IconButton label={`Close ${paneName} session`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => requestClose(id)}>
+                              <IconX size={15} />
+                            </IconButton>
+                          </div>
                         </div>
                       )}
                       {byId.get(id)?.recovering ? (
@@ -1831,7 +1837,7 @@ export default function Terminals({ owner, active }) {
       {rename && (
         <Dialog
           opened={active}
-          title={rename.workspace ? "Rename workspace" : "Rename tab"}
+          title={rename.paneId ? "Rename pane" : rename.workspace ? "Rename workspace" : "Rename tab"}
           onClose={() => setRename(null)}
         >
           <form className="space-y-4" onSubmit={saveRename}>
