@@ -59,7 +59,7 @@ export function recoverSessions(saved, live, hosts) {
     });
   }
   return [...live, ...lost].map(session => ({
-    ...session, fontSize: sizes.get(session.workspaceId || session.id) ?? DEFAULT_FONT_SIZE,
+    ...session, fontSize: sizes.get(session.workspaceId || session.id) ?? terminalFontSize(saved?.newTerminalFontSize),
   }));
 }
 

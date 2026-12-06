@@ -11,6 +11,8 @@ import {
   IconAlertCircle,
   IconArrowBarToRight,
   IconGripVertical,
+  IconDeviceFloppy,
+  IconCheck,
   IconLoader2,
   IconPlus,
   IconMinus,
@@ -98,7 +100,7 @@ function IconButton({ label, children, ...props }) {
     </Button>
   );
 }
-function FontControls({ size, change }) {
+function FontControls({ size, change, save, saved, saving }) {
   const button = "h-7 w-7 rounded-md md:h-7 md:w-7";
   return (
     <div role="group" aria-label="Terminal font size"
@@ -114,6 +116,11 @@ function FontControls({ size, change }) {
         className={button} disabled={size === DEFAULT_FONT_SIZE} onClick={() => change(0)}>
         <IconRotateClockwise size={15} />
       </IconButton>
+      <IconButton label="Save font size for new terminals"
+        title={saved ? `New terminals open at ${size} px` : `Save ${size} px for new terminals`}
+        className={button} disabled={saved || saving} onClick={save}>
+        {saving ? <ConnectionSpinner /> : saved ? <IconCheck size={15} /> : <IconDeviceFloppy size={15} />}
+      </IconButton>
     </div>
   );
 }
@@ -124,6 +131,8 @@ export default function Terminals({ owner, active }) {
   const [themeSettings, setThemeSettings] = useState(false);
   const workspaceSync = useRef(null);
   const titles = useRef({});
+  const [newTerminalFontSize, setNewTerminalFontSize] = useState(DEFAULT_FONT_SIZE);
+  const [confirmedFontSize, setConfirmedFontSize] = useState(DEFAULT_FONT_SIZE);
   const [syncError, setSyncError] = useState("");
   const latestWorkspace = useRef({});
   const [machineGroups, setMachineGroups] = useState([]);
@@ -412,9 +421,14 @@ export default function Terminals({ owner, active }) {
     const endpoint = "/api/auth/ui-state/terminals";
     const config = { signal: controller.signal };
     const sync = new WorkspaceSync({
-      read: async () => (await axios.get(endpoint, config)).data,
+      read: async () => {
+        const { data } = await axios.get(endpoint, config);
+        if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
+        return data;
+      },
       write: async value => {
         const { data } = await axios.put(endpoint, value, config);
+        if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
         clearTerminalBrowserState(owner);
         return data;
       },
@@ -424,6 +438,7 @@ export default function Terminals({ owner, active }) {
         const wanted = new Set(state.layout.sessionRefs.map(ref => ref.workspaceId || ref.id));
         const retained = current.sessions.filter(session => wanted.has(session.workspaceId || session.id));
         const all = recoverSessions(state.layout, retained, current.hosts);
+        setNewTerminalFontSize(terminalFontSize(state.layout.newTerminalFontSize));
         titles.current = state.titles;
         recentRef.current = state.recent;
         setRecent(state.recent);
@@ -442,6 +457,8 @@ export default function Terminals({ owner, active }) {
         const saved = record.state || emptyWorkspace();
         const all = recoverSessions(saved.layout, data.sessions, catalog.hosts);
         const restored = restoreTitles(restoreLayout(saved.layout, all), all, saved.titles);
+        const initialFontSize = terminalFontSize(saved.layout.newTerminalFontSize);
+        setNewTerminalFontSize(initialFontSize);
         titles.current = saved.titles;
         recentRef.current = saved.recent;
         setRecent(saved.recent);
@@ -451,7 +468,7 @@ export default function Terminals({ owner, active }) {
         setSessions(all);
         setLayout(restored);
         setMissing(all.filter(session => session.recovering).map(session => session.id));
-        const state = accountWorkspace(restored, all, saved.titles, saved.recent);
+        const state = accountWorkspace(restored, all, saved.titles, saved.recent, initialFontSize);
         sync.initialize(record, state);
         clearTerminalBrowserState(owner);
         setReady(true);
@@ -475,8 +492,8 @@ export default function Terminals({ owner, active }) {
     };
   }, [owner, retry]);
   useEffect(() => {
-    if (ready) workspaceSync.current?.edit(accountWorkspace(layout, sessions, titles.current, recent));
-  }, [ready, layout, sessions, recent]);
+    if (ready) workspaceSync.current?.edit(accountWorkspace(layout, sessions, titles.current, recent, newTerminalFontSize));
+  }, [ready, layout, sessions, recent, newTerminalFontSize]);
   // Catalog changes must not recreate live terminal sessions or reset their layout.
   useEffect(() => {
     if (!active || !ready) return;
@@ -614,7 +631,16 @@ export default function Terminals({ owner, active }) {
       const next = delta ? terminalFontSize(session.fontSize) + delta : DEFAULT_FONT_SIZE;
       return { ...session, fontSize: Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, next)) };
     }));
-    return <FontControls size={size} change={change} />;
+    const save = () => {
+      const sync = workspaceSync.current;
+      if (!sync) return;
+      setNewTerminalFontSize(size);
+      sync.edit(accountWorkspace(layout, sessions, titles.current, recent, size));
+      void sync.sync();
+    };
+    return <FontControls size={size} change={change} save={save}
+      saved={size === newTerminalFontSize && size === confirmedFontSize}
+      saving={size === newTerminalFontSize && size !== confirmedFontSize && !syncError} />;
   }
   function patchGroup(fn) {
     setLayout((old) => ({
@@ -704,7 +730,7 @@ export default function Terminals({ owner, active }) {
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
             { ...data, workspaceId: data.workspaceId || payload.workspaceId,
-              fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : undefined },
+              fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : newTerminalFontSize },
           ]);
           setLayout((old) =>
             missingId

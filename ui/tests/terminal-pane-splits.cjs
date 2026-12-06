@@ -24,7 +24,11 @@ const { launchBrowser } = require("./browser.cjs");
       const req = route.request(), path = new URL(req.url()).pathname;
       let json;
       if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
-      else if (path === "/api/ssh-sessions") json = {sessions};
+      else if (path === "/api/ssh-sessions" && req.method() === "POST") {
+        const {hostId, workspaceId} = req.postDataJSON();
+        json = { id:"created", hostId, workspaceId };
+        sessions.push(json);
+      } else if (path === "/api/ssh-sessions") json = {sessions};
       else {
         try { json = handleDemoRequest(demo,req.method().toLowerCase(),req.url(),req.postDataJSON() || {}); }
         catch { json = {}; }
@@ -54,6 +58,12 @@ const { launchBrowser } = require("./browser.cjs");
     assert.equal(await fontTools("right").evaluate(el => getComputedStyle(el).opacity), "1");
     await fontTools("right").getByLabel("Increase font size").click();
     assert.equal(await fontSize("right"), "15px");
+    assert.equal(await fontSize("left"), "14px");
+    const saveLabel = "Save font size for new terminals";
+    const savedDefault = page.waitForResponse(r => r.url().endsWith("/ui-state/terminals") &&
+      r.request().method() === "PUT" && r.request().postDataJSON()?.state.layout.newTerminalFontSize === 15);
+    await fontTools("right").getByRole("button", {name:saveLabel}).click();
+    await savedDefault;
     assert.equal(await fontSize("left"), "14px");
     const first = await box("left");
     await page.getByLabel("Drag right pane").dragTo(pane("left"), {
@@ -93,7 +103,7 @@ const { launchBrowser } = require("./browser.cjs");
     await page.setViewportSize({width:1280,height:850});
     await page.getByLabel("Move third to separate tab").click();
     const singleTools = page.locator("[data-ssh-header]").getByRole("group", { name: "Terminal font size" });
-    await page.getByRole("button", { name: "New terminal" }).hover();
+    await page.getByRole("button", { name: "New terminal", exact:true }).hover();
     await singleTools.getByLabel("Decrease font size").click();
     assert.equal(await fontSize("third"), "13px");
     await singleTools.getByLabel("Reset font size").click();
@@ -113,6 +123,21 @@ const { launchBrowser } = require("./browser.cjs");
       assert(bottom.y > top.y && bottom.x === top.x && bottom.width === top.width);
       await touch.detach();
     }
+    const third = page.getByRole("tab", { name:"third", exact:true });
+    await third.click();
+    await third.click({button:"right"});
+    await page.getByRole("menuitem", { name:"Duplicate", exact:true }).click();
+    const created = page.locator('[data-ssh-pane="created"] .xterm-rows');
+    assert.equal(await created.evaluate(el => getComputedStyle(el).fontSize), "15px");
+    await page.getByRole("button", {name:"New terminal",exact:true}).hover();
+    await singleTools.getByLabel("Reset font size").click();
+    assert.equal(await created.evaluate(el => getComputedStyle(el).fontSize), "14px");
+    assert.equal(demo.uiState.terminals.state.layout.newTerminalFontSize, 15);
+    const savedOriginal = page.waitForResponse(r => r.url().endsWith("/ui-state/terminals") &&
+      r.request().method() === "PUT" && r.request().postDataJSON()?.state.layout.newTerminalFontSize == null);
+    await singleTools.getByRole("button", {name:saveLabel}).click();
+    await savedOriginal;
+    console.log("PASS independent reset and account default for new terminals after refresh");
     assert.deepEqual(errors,[]);
     console.log("PASS pane edge docking, nested split, divider resize, persistence, mobile focus and detach");
   } finally { await browser.close(); }
