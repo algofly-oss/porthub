@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 
 import { themes } from "./themes.mjs";
 import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
+import { attachTerminalInput } from "./input.mjs";
 import { terminalOutput } from "./output.mjs";
 import { retryDelay } from "./retry.mjs";
 import { attachImagePaste, isPasteKey } from "./image-paste.mjs";
@@ -200,7 +201,6 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           signal: controller.signal, capture: true, passive: true,
         });
       }
-      const encoder = new TextEncoder();
       function sendInput(bytes) {
         if (socket.readyState !== WebSocket.OPEN) return;
         for (let i = 0; i < bytes.length; i += 32768)
@@ -237,10 +237,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       });
       const presence = attachTypingPresence(term, element.current, controller.signal);
       const writeOutput = terminalOutput(term, () => disposed);
-      term.onData((data) => sendInput(encoder.encode(data)));
-      term.onBinary((data) =>
-        sendInput(Uint8Array.from(data, (c) => c.charCodeAt(0))),
-      );
+      const sendTmuxKey = attachTerminalInput(term, sendInput);
       socket.onmessage = ({ data }) => {
         if (disposed) return;
         if (data instanceof ArrayBuffer) {
@@ -285,7 +282,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             setMessage("");
             claim();
             readyTerminal.current = term;
-            inputHandlers.current.set(id, sendInput);
+            inputHandlers.current.set(id, sendTmuxKey);
             onStreamState(id, true);
             if (selected.current) focusTerminal(term);
           }

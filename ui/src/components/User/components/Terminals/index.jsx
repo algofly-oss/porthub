@@ -1634,7 +1634,7 @@ export default function Terminals({ owner, active }) {
           onTmux={inputHandlers.current.has(menuGroup.focus)
             ? key => {
               setLayout(old => ({ ...old, active: menuGroup.id }));
-              inputHandlers.current.get(menuGroup.focus)?.(Uint8Array.of(2, key.charCodeAt(0)));
+              inputHandlers.current.get(menuGroup.focus)?.(key);
             }
             : null}
           onDismiss={dismissMenu}

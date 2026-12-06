@@ -3,6 +3,7 @@ import { attachTypingPresence } from "@/components/User/components/Terminals/typ
 import { attachTouchScroll } from "@/components/User/components/Terminals/touch-scroll.mjs";
 import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
+import { attachTerminalInput } from "@/components/User/components/Terminals/input.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
@@ -177,14 +178,12 @@ export default function GuestTerminal() {
             },
           });
         }
-        const encoder = new TextEncoder();
         function input(bytes) {
           if (manifest.permission !== "control" || socket.readyState !== WebSocket.OPEN) return;
           for (let offset = 0; offset < bytes.length; offset += 32768)
             socket.send(bytes.subarray(offset, offset + 32768));
         }
-        term.onData((text) => input(encoder.encode(text)));
-        term.onBinary((data) => input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
+        tmuxInput.current = attachTerminalInput(term, input);
         term.attachCustomKeyEventHandler((event) => {
           if (manifest.permission === "control" && isPasteKey(event)) return false;
           if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
@@ -194,7 +193,6 @@ export default function GuestTerminal() {
           if (event.type === "keydown") input(Uint8Array.of(12));
           return false;
         });
-        tmuxInput.current = key => input(Uint8Array.of(2, key.charCodeAt(0)));
         interrupt.current = () => {
           if (ready) input(Uint8Array.of(3));
           term.focus();
