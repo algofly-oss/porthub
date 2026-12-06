@@ -8,6 +8,30 @@ async function pickImage(page) {
   await (await chooser).setFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) });
 }
 
+// A fullscreen program redraws its status line at the last row of the negotiated PTY.
+function acknowledgeLayout(ws, message) {
+  ws.send(JSON.stringify({ type: "size", cols: message.cols, rows: message.rows }));
+  ws.send(Buffer.from(`\x1b[2J\x1b[H\x1b[${message.rows};1Hkeyboard-test-status`));
+}
+
+async function checkKeyboardResize(page, stream, width) {
+  stream.send(Buffer.from("\x1b[?1049h"));
+  const resize = async height => {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll(".xterm-rows > div")];
+      return rows.at(-1)?.textContent.includes("keyboard-test-status") &&
+        rows.filter(row => row.textContent.includes("keyboard-test-status")).length === 1;
+    });
+    return page.locator(".xterm-rows > div").count();
+  };
+  const small = await resize(550);
+  await page.setViewportSize({ width, height: 900 });
+  await page.waitForFunction(previous => document.querySelectorAll(".xterm-rows > div").length > previous, small);
+  assert(await resize(900) > small, "Closing the keyboard grows the PTY without a key or click");
+  stream.send(Buffer.from("\x1b[?1049l"));
+}
+
 (async () => {
   const base = new URL(process.env.PORTHUB_TEST_UI_URL);
   assert(["127.0.0.1", "localhost"].includes(base.hostname));
@@ -107,8 +131,15 @@ async function pickImage(page) {
       let ownerStream, ownerInput = "", ownerSizes = 0, guestSizes = 0;
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
         ownerStream = ws;
-        ws.onMessage(m => { if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString(); else if (JSON.parse(m).type === "resize") ownerSizes++; });
-        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, participantId: "owner-viewer" }));
+        ws.onMessage(m => {
+          if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString();
+          else {
+            const frame = JSON.parse(m);
+            if (frame.type === "resize") ownerSizes++;
+            if (frame.type === "update_viewport") acknowledgeLayout(ws, frame);
+          }
+        });
+        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, viewportUpdates: true, participantId: "owner-viewer" }));
         ws.send(Buffer.from("Ready $ "));
       });
       await page.goto(new URL("home?view=terminals", base).href);
@@ -151,6 +182,7 @@ async function pickImage(page) {
         const grid = document.querySelector(".xterm-screen")?.getBoundingClientRect();
         return grid && grid.width === width && grid.height === height;
       }, originalGrid);
+      if (width === 402) await checkKeyboardResize(page, ownerStream, width);
       const dragPreview = await tab.evaluate(el => {
         const dataTransfer = new DataTransfer();
         let preview;
@@ -319,6 +351,7 @@ async function pickImage(page) {
             return;
           }
           const message = JSON.parse(m);
+          if (message.type === "update_viewport") { acknowledgeLayout(ws, message); return; }
           if (message.type === "resize") {
             guestSizes++;
             assert(message.cols > 0 && message.rows > 0);
@@ -330,7 +363,7 @@ async function pickImage(page) {
             type: "join",
             clientToken: "ephemeral-test",
           });
-          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24, participantId: "person" }));
+          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24, viewportUpdates: true, participantId: "person" }));
           ws.send(Buffer.from("Live terminal output"));
         });
       });
@@ -399,6 +432,7 @@ async function pickImage(page) {
         assert.equal(imageUploads, 0);
         assert.equal(inputs, 0);
       }
+      if (width === 402) await checkKeyboardResize(guest, guestStream, width);
       await checkPresence(guest, guestStream, "person", capture);
       await checkDrops(guest, guestPath + "/files", () => inputText, permission === "control", capture, "ephemeral-test");
       assert.equal(

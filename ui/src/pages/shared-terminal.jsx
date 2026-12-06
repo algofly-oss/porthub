@@ -69,7 +69,7 @@ export default function GuestTerminal() {
   useEffect(() => {
     if (!joined || !manifest) return;
     const controller = new AbortController();
-    let socket, term, disposeClipboard, clientToken, resizeObserver;
+    let socket, term, disposeClipboard, clientToken, resizeObserver, viewportTimer;
     async function watch() {
       try {
         setStatus("Joining…");
@@ -128,15 +128,26 @@ export default function GuestTerminal() {
         if (controller.signal.aborted) return;
         const fit = new FitAddon();
         term.loadAddon(fit);
-        let lastClaim = 0;
-        function claimViewport() {
+        let lastClaim = -Infinity, lastSize;
+        let supportsViewportUpdates = false;
+        function sendViewport(claim) {
           if (document.hidden || socket?.readyState !== WebSocket.OPEN) return;
-          if (performance.now() - lastClaim < 250) return;
+          if (claim && performance.now() - lastClaim < 250) return;
           const size = fit.proposeDimensions();
           if (!size) return;
-          lastClaim = performance.now();
-          socket.send(JSON.stringify({ type: "resize", cols: Math.min(1000, size.cols), rows: Math.min(1000, size.rows) }));
+          const cols = Math.min(1000, size.cols), rows = Math.min(1000, size.rows);
+          const dimensions = cols + "x" + rows;
+          if (!claim && (!supportsViewportUpdates || lastSize === dimensions)) return;
+          if (claim) lastClaim = performance.now();
+          lastSize = dimensions;
+          socket.send(JSON.stringify({ type: claim ? "resize" : "update_viewport", cols, rows }));
         }
+        const claimViewport = () => sendViewport(true);
+        resizeObserver = new ResizeObserver(() => {
+          clearTimeout(viewportTimer);
+          viewportTimer = setTimeout(() => sendViewport(false), 80);
+        });
+        resizeObserver.observe(container.current);
         for (const event of ["pointerdown", "keydown", "paste"])
           container.current.addEventListener(event, claimViewport, { signal: controller.signal });
         document.addEventListener("visibilitychange", () => {
@@ -246,9 +257,10 @@ export default function GuestTerminal() {
               frame.cols > 0 &&
               frame.rows > 0
             )
-              term.resize(frame.cols, frame.rows);
+              writeOutput("", false, () => term.resize(frame.cols, frame.rows));
             setStatus(manifest.permission === "control" ? "Connected" : "Watching");
             if (frame.type === "ready") {
+              supportsViewportUpdates = frame.viewportUpdates === true;
               retryCount.current = 0;
               ready = true;
               if (manifest.permission === "control") term.focus();
@@ -283,6 +295,7 @@ export default function GuestTerminal() {
       chooseImage.current = null;
       interrupt.current = null;
       showActions.current = null;
+      clearTimeout(viewportTimer);
       resizeObserver?.disconnect();
       disposeClipboard?.();
       if (socket) {

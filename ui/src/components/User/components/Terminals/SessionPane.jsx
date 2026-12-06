@@ -69,6 +69,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       resize,
       timer,
       recoveryTimer,
+      viewportTimer,
       frame;
     function scheduleRetry() {
       if (disposed) return;
@@ -110,25 +111,26 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       let followsRemoteSize = false;
       let ownsViewport = false;
       let supportsRelease = false;
+      let supportsViewportUpdates = false;
       let lastClaim = -Infinity;
       let firstReplay = false;
       let truncatedReplay = false;
       let awaitingRepaint = false;
       let probingSince = null;
-      function sendSize(cols, rows) {
+      function sendSize(cols, rows, claim = true) {
         if (!visiblePane.current || document.hidden || socket.readyState !== WebSocket.OPEN) return;
         cols = Math.max(1, Math.min(1000, cols));
         rows = Math.max(1, Math.min(1000, rows));
         const size = cols + "x" + rows;
         if (size === lastSize) return;
         lastSize = size;
-        socket.send(JSON.stringify({type:"resize",cols,rows}));
+        socket.send(JSON.stringify({type:claim ? "resize" : "update_viewport",cols,rows}));
       }
       function restoreSize() {
         clearTimeout(recoveryTimer);
         probingSince = null;
         const proposed = fit.proposeDimensions();
-        if (!disposed && proposed) sendSize(proposed.cols, proposed.rows);
+        if (!disposed && proposed) sendSize(proposed.cols, proposed.rows, !supportsViewportUpdates);
       }
       function measure(claimSize = false) {
         if (!element.current?.clientWidth || !element.current?.clientHeight) return;
@@ -143,10 +145,10 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
           // remote TUI repaint even when the restored viewport has the same size.
           awaitingRepaint = false;
           probingSince = performance.now();
-          sendSize(cols, rows > 1 ? rows - 1 : 2);
+          sendSize(cols, rows > 1 ? rows - 1 : 2, claimSize || !supportsViewportUpdates);
           recoveryTimer = setTimeout(restoreSize, 1500);
-        } else if (claimSize && probingSince === null) {
-          sendSize(cols, rows);
+        } else if ((claimSize || supportsViewportUpdates) && probingSince === null) {
+          sendSize(cols, rows, claimSize);
         }
       }
       function release() {
@@ -178,7 +180,10 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (disposed || frame) return;
         frame = requestAnimationFrame(() => { frame = 0; measure(); });
       }
-      resize = new ResizeObserver(scheduleMeasure);
+      resize = new ResizeObserver(() => {
+        clearTimeout(viewportTimer);
+        viewportTimer = setTimeout(scheduleMeasure, 80);
+      });
       resize.observe(element.current);
       document.fonts?.ready.then(scheduleMeasure);
       document.fonts?.addEventListener("loadingdone", scheduleMeasure, {signal: controller.signal});
@@ -271,10 +276,11 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
               awaitingRepaint = false;
             }
             // Resize in stream order, after any previously received output.
-            term.write("", () => { if (!disposed) term.resize(event.cols, event.rows); });
+            writeOutput("", false, () => term.resize(event.cols, event.rows));
           }
           if (event.type === "ready") {
             supportsRelease = event.viewportRelease === true;
+            supportsViewportUpdates = event.viewportUpdates === true;
             firstReplay = event.replay !== false;
             truncatedReplay = event.truncated === true;
             retries.current = 0;
@@ -341,6 +347,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       mountedTerminal.current = null;
       clearTimeout(timer);
       clearTimeout(recoveryTimer);
+      clearTimeout(viewportTimer);
       cancelAnimationFrame(frame);
       resize?.disconnect();
       if (socket) {

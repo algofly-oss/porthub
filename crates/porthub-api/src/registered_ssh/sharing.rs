@@ -886,19 +886,8 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
                     }
                 }
                 Message::Text(text) => {
-                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                        match value.get("type").and_then(Value::as_str) {
-                            Some("resize") => {
-                                let dimensions = value.get("cols").and_then(Value::as_u64)
-                                    .zip(value.get("rows").and_then(Value::as_u64))
-                                    .filter(|(cols, rows)| (1..=1000).contains(cols) && (1..=1000).contains(rows));
-                                let Some((cols, rows)) = dimensions else { return true; };
-                                if !s.viewport(viewer_id, Some((cols as u16, rows as u16))) { return false; }
-                            },
-                            Some("release_viewport") => { s.viewport(viewer_id, None); },
-                            _ => return true,
-                        }
-                    } else { return true; }
+                    let Ok(event) = serde_json::from_str(&text) else { return true; };
+                    if !s.viewport(viewer_id, event) { return false; }
                 }
                 Message::Ping(_) | Message::Pong(_) => {}
                 Message::Close(_) => return false,
@@ -927,7 +916,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
                 last_size = Some((cols, rows));
                 Some(Message::Text(
                     json!({"type":kind,"participantId":viewer_id,"cols":cols,"rows":rows,
-                    "truncated":chunk.truncated,"permission":share.permission})
+                    "viewportUpdates":true,"truncated":chunk.truncated,"permission":share.permission})
                     .to_string()
                     .into(),
                 ))
@@ -964,7 +953,7 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
         policy = read => policy,
         _ = write => false,
     };
-    s.viewport(viewer_id, None);
+    s.viewport(viewer_id, Viewport::ReleaseViewport);
     if let Some(client) = share.current().remove(&hello.client_token) {
         client.cancel.cancel();
     }
