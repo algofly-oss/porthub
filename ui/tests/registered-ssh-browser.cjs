@@ -312,8 +312,9 @@ const { launchBrowser } = require("./browser.cjs");
             input.terminalTheme;
           body = { terminalTheme: input.terminalTheme };
         } else if (path.endsWith("/group") && method === "PATCH") {
-          hosts.find((h) => h.id === path.split("/").at(-2)).groupId =
-            req.postDataJSON().groupId;
+          const target = decodeURIComponent(path.split("/").at(-2));
+          const card = target === "registered:condor" ? standalone : hosts.find(h => h.id === target);
+          card.groupId = req.postDataJSON().groupId;
           status = 204;
         } else if (
           path.startsWith("/api/ssh-hosts") &&
@@ -492,9 +493,22 @@ const { launchBrowser } = require("./browser.cjs");
           .click();
       }
       await lab.getByText("1 host").waitFor();
-      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      const condor = surface.getByRole("button", { name: "Set up SSH for Condor" });
+      if (width === 1440) {
+        await condor.dragTo(lab);
+      } else {
+        await surface.getByRole("button", { name: "Move Condor to group" }).click();
+        await page.getByRole("dialog", { name: "Move Condor" }).getByRole("button", { name: "Lab", exact: true }).click();
+      }
+      await lab.getByText("2 hosts").waitFor();
+      await page.reload();
+      await lab.getByText("2 hosts").waitFor();
       await lab.click();
+      await condor.waitFor();
       await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      await surface.getByRole("button", { name: "Move Condor to group" }).click();
+      await page.getByRole("dialog", { name: "Move Condor" }).getByRole("button", { name: "All Hosts", exact: true }).click();
+      await condor.waitFor({ state: "hidden" });
       await capture("folder-breadcrumb");
       await surface
         .getByRole("button", { name: "All Hosts", exact: true })

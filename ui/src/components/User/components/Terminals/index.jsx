@@ -1318,6 +1318,7 @@ export default function Terminals({ owner, active }) {
             recent={recent}
             setHosts={setHosts}
             machines={machineById}
+            setMachines={setMachines}
             folderId={folderId}
             setFolderId={setFolderId}
             machineGroups={machineGroups}
@@ -1789,7 +1790,7 @@ export default function Terminals({ owner, active }) {
           hosts={hosts}
           machines={machines}
           onSaved={async (host) => {
-            if (!settings.id && folders.some((f) => f.id === folderId)) {
+            if (!settings.id && host.groupId !== folderId && folders.some((f) => f.id === folderId)) {
               try {
                 await axios.patch(
                   "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
