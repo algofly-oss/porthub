@@ -4,6 +4,7 @@ import { useSelector } from "react-redux";
 import { SocketContext } from "@/shared/contexts/socket";
 import { authSelector } from "@/redux/features/authSlice";
 import ThemeSettings from "./ThemeSettings";
+import { tabDragPreview } from "./tab-drag.mjs";
 import { terminalTheme } from "./themes.mjs";
 import {
   IconAlertCircle,
@@ -372,8 +373,10 @@ export default function Terminals({ owner, active }) {
   const [drop, setDrop] = useState(null),
     tabstrip = useRef(null),
     draggedGroup = useRef(null),
+    dragPreview = useRef(null),
     resize = useRef(null),
     area = useRef(null);
+  useEffect(() => () => dragPreview.current?.remove(), []);
   latestWorkspace.current = { sessions, hosts };
   useEffect(() => {
     if (!owner) return;
@@ -1033,7 +1036,7 @@ export default function Terminals({ owner, active }) {
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1"
+            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1 pr-1.5"
           >
             <button
               role="tab"
@@ -1067,8 +1070,15 @@ export default function Terminals({ owner, active }) {
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border px-1 sm:h-9 ${tabSurface(g === group)}`}
+                className={`relative flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border px-1 sm:h-9 ${tabSurface(g === group)}`}
               >
+                {drop?.id === g.id && ["before", "after"].includes(drop.type) && (
+                  <span
+                    data-tab-insertion={drop.type}
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-y-1 z-20 w-[3px] rounded-full bg-primary dark:bg-blue-400 ${drop.type === "before" ? "-left-[5px]" : "-right-[5px]"}`}
+                  />
+                )}
                 <button
                   data-ssh-group={g.id}
                   role="tab"
@@ -1194,13 +1204,18 @@ export default function Terminals({ owner, active }) {
                     const tab = e.currentTarget.closest("[data-tab-slot]");
                     if (tab) {
                       const rect = tab.getBoundingClientRect();
-                      e.dataTransfer.setDragImage(tab, e.clientX - rect.left, e.clientY - rect.top);
+                      dragPreview.current?.remove();
+                      const preview = tabDragPreview(tab);
+                      dragPreview.current = preview;
+                      e.dataTransfer.setDragImage(preview, e.clientX - rect.left, e.clientY - rect.top);
                     }
                     e.dataTransfer.setData("application/x-porthub-tab", g.id);
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onDragEnd={() => {
                     draggedGroup.current = null;
+                    dragPreview.current?.remove();
+                    dragPreview.current = null;
                     setDrop(null);
                   }}
                   onDragOver={(e) => {
@@ -1210,7 +1225,7 @@ export default function Terminals({ owner, active }) {
                       e.preventDefault();
                       setDrop({
                         id: g.id,
-                        type: dropType(e.currentTarget, e.clientX),
+                        type: dropType(e.currentTarget.closest("[data-tab-slot]"), e.clientX),
                       });
                     }
                   }}
@@ -1221,7 +1236,7 @@ export default function Terminals({ owner, active }) {
                     );
                     if (!source) return;
                     e.stopPropagation();
-                    const position = dropType(e.currentTarget, e.clientX);
+                    const position = dropType(e.currentTarget.closest("[data-tab-slot]"), e.clientX);
                     setLayout((old) => moveGroup(old, source, g.id, position));
                     setDrop(null);
                   }}
@@ -1232,7 +1247,7 @@ export default function Terminals({ owner, active }) {
                     }
                     if (!menu) activateTab(g);
                   }}
-                  className={`inline-flex h-full min-w-0 flex-1 touch-pan-x items-center rounded-md pl-1 pr-3 text-sm ${drop?.id !== g.id ? "" : drop.type === "merge" ? "ring-1 ring-inset ring-primary" : drop.type === "before" ? "shadow-[inset_3px_0_hsl(var(--primary))]" : "shadow-[inset_-3px_0_hsl(var(--primary))]"}`}
+                  className={`inline-flex h-full min-w-0 flex-1 touch-pan-x items-center rounded-md pl-1 pr-3 text-sm ${drop?.id === g.id && drop.type === "merge" ? "ring-1 ring-inset ring-primary" : ""}`}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="min-w-0 truncate text-left">

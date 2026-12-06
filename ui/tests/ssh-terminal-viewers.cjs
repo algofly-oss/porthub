@@ -138,7 +138,7 @@ const { launchBrowser } = require("./browser.cjs");
         const dataTransfer = new DataTransfer();
         let preview;
         dataTransfer.setDragImage = node => { preview = {
-          wholeTab: node.hasAttribute("data-tab-slot"),
+          wholeTab: node.hasAttribute("data-tab-drag-preview"),
           hasClose: !!node.querySelector('button[aria-label^="Close "]'),
           hasActions: !!node.querySelector('button[aria-label$="terminal actions"]'),
         }; };
