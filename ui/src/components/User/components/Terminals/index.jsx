@@ -353,7 +353,7 @@ export default function Terminals({ owner, active }) {
     [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
   const [menu, setMenu] = useState(null);
-  const inputHandlers = useRef(new Map());
+  const terminalActions = useRef(new Map());
   const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
@@ -1597,7 +1597,7 @@ export default function Terminals({ owner, active }) {
                           onMissing={onMissing}
                           onRevoked={onRevoked}
                           onStreamState={streamState}
-                          inputHandlers={inputHandlers}
+                          terminalActions={terminalActions}
                         />
                       )}
                       {drop?.paneId === id && (
@@ -1631,10 +1631,14 @@ export default function Terminals({ owner, active }) {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
             setSharingId(menuGroup.focus);
           }}
-          onTmux={inputHandlers.current.has(menuGroup.focus)
+          onUploadImage={terminalActions.current.has(menuGroup.focus) ? () => {
+            setLayout(old => ({ ...old, active: menuGroup.id }));
+            terminalActions.current.get(menuGroup.focus)?.chooseImage();
+          } : null}
+          onTmux={terminalActions.current.has(menuGroup.focus)
             ? key => {
               setLayout(old => ({ ...old, active: menuGroup.id }));
-              inputHandlers.current.get(menuGroup.focus)?.(key);
+              terminalActions.current.get(menuGroup.focus)?.sendTmuxKey(key);
             }
             : null}
           onDismiss={dismissMenu}

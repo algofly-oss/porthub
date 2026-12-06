@@ -24,6 +24,7 @@ export default function GuestTerminal() {
   }
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
+  const chooseImage = useRef(null);
   const interrupt = useRef(null);
   const showActions = useRef(null);
   const [manifest, setManifest] = useState(null);
@@ -157,7 +158,7 @@ export default function GuestTerminal() {
             if (!ready || socket.readyState !== WebSocket.OPEN)
               throw Error("Wait for the terminal to connect before pasting.");
           }
-          attachImagePaste(container.current, {
+          chooseImage.current = attachImagePaste(container.current, {
             signal: controller.signal,
             status: setPasteStatus,
             paste: text => {
@@ -199,7 +200,7 @@ export default function GuestTerminal() {
         };
         showActions.current = async (x, y) => {
           if (!ready || manifest.permission !== "control") return;
-          const menu = { x: Math.max(6, Math.min(x, innerWidth - 230)), y: Math.max(6, Math.min(y, innerHeight - 220)) };
+          const menu = { x: Math.max(6, Math.min(x, innerWidth - 230)), y: Math.max(6, Math.min(y, innerHeight - 250)) };
           setTmuxMenu(menu);
           const response = await fetch(base + "/tmux", {
             headers: { Authorization: `Bearer ${clientToken}` },
@@ -279,6 +280,7 @@ export default function GuestTerminal() {
       controller.abort();
       setTmuxMenu(null);
       tmuxInput.current = null;
+      chooseImage.current = null;
       interrupt.current = null;
       showActions.current = null;
       resizeObserver?.disconnect();
@@ -300,6 +302,8 @@ export default function GuestTerminal() {
         style={{ left: tmuxMenu.x, top: tmuxMenu.y }}>
         <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
           onClick={() => { setTmuxMenu(null); interrupt.current?.(); }}>Send Ctrl+C</button>
+        <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+          onClick={() => { setTmuxMenu(null); chooseImage.current?.(); }}>Upload image</button>
         {tmuxMenu.tmux && [["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
           <button key={key} type="button" role="menuitem"
             className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent"

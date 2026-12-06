@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconCopy,
+  IconPhoto,
   IconShare,
   IconPencil,
   IconColumns2,
@@ -16,6 +17,7 @@ export default function TabActions({
   canDuplicate,
   canShare,
   onShare,
+  onUploadImage,
   onTmux,
   onDismiss,
   onRename,
@@ -94,6 +96,7 @@ export default function TabActions({
   const items = [
     [IconCopy, "Duplicate", onDuplicate, !canDuplicate],
     [IconPencil, "Rename", onRename],
+    [IconPhoto, "Upload image", onUploadImage, !onUploadImage],
     [IconShare, "Share terminal", onShare, !canShare],
   ];
   if (group.ids.length > 1)

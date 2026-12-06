@@ -2,6 +2,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { checkPresence, checkDrops } = require("./terminal-drop-presence.cjs");
 const { launchBrowser } = require("./browser.cjs");
+async function pickImage(page) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload image", exact: true }).click();
+  await (await chooser).setFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) });
+}
+
 (async () => {
   const base = new URL(process.env.PORTHUB_TEST_UI_URL);
   assert(["127.0.0.1", "localhost"].includes(base.hostname));
@@ -121,6 +127,17 @@ const { launchBrowser } = require("./browser.cjs");
       await page.locator(".xterm-screen").click();
       await page.waitForTimeout(100);
       assert(ownerSizes > beforeOwnerHover, "Click claims owner viewport dimensions");
+      const ownerImagePath = "/tmp/.porthub-paste-owner/photo.png";
+      await page.route("**/api/ssh-sessions/session/image", async route => {
+        assert.equal(route.request().method(), "POST");
+        assert.equal(route.request().headers()["content-type"], "image/png");
+        assert.deepEqual(route.request().postDataBuffer(), Buffer.from([1, 2, 3]));
+        await route.fulfill({ json: { path: ownerImagePath } });
+      });
+      await page.getByRole("button", { name: "Miro terminal actions" }).click();
+      await pickImage(page);
+      for (let i = 0; i < 100 && !ownerInput.includes(ownerImagePath); i++) await page.waitForTimeout(25);
+      assert(ownerInput.includes(ownerImagePath), "The owner's picker pastes into its terminal");
       await checkPresence(page, ownerStream, "owner-viewer", capture);
       await checkDrops(page, "/api/ssh-sessions/session/files", () => ownerInput, true, capture);
       const originalGrid = await screen.boundingBox();
@@ -370,8 +387,15 @@ const { launchBrowser } = require("./browser.cjs");
       if (permission === "control") {
         await guest.waitForTimeout(200);
         assert.equal(imageUploads, 1);
+        await guest.getByRole("button", { name: "Actions", exact: true }).click();
+        await pickImage(guest);
+        for (let i = 0; i < 100 && inputText.split(imagePath).length < 3; i++) await guest.waitForTimeout(25);
+        assert.equal(imageUploads, 2);
+        assert.equal(inputText.split(imagePath).length - 1, 2, "Both clipboard and picker paste the staged image");
         assert(inputText.includes(imagePath), "Paste inserts the staged image reference into the shared terminal");
       } else {
+        assert.equal(await guest.getByRole("button", { name: "Actions", exact: true }).count(), 0);
+        assert.equal(await guest.locator('input[type="file"]').count(), 0);
         assert.equal(imageUploads, 0);
         assert.equal(inputs, 0);
       }

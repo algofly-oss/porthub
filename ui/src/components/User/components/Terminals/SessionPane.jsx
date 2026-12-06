@@ -23,7 +23,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, inputHandlers }) {
+export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -216,7 +216,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
         if (event.type === "keydown") sendInput(Uint8Array.of(0x0c));
         return false;
       });
-      attachImagePaste(element.current, {
+      const chooseImage = attachImagePaste(element.current, {
         signal: controller.signal,
         status: setPasteStatus,
         paste: text => { if (socket.readyState === WebSocket.OPEN) term.paste(text); else throw Error("The terminal disconnected. Paste again after reconnecting."); },
@@ -282,7 +282,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             setMessage("");
             claim();
             readyTerminal.current = term;
-            inputHandlers.current.set(id, sendTmuxKey);
+            terminalActions.current.set(id, { sendTmuxKey, chooseImage });
             onStreamState(id, true);
             if (selected.current) focusTerminal(term);
           }
@@ -292,7 +292,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       };
       socket.onclose = async (event) => {
         if (disposed) return;
-        inputHandlers.current.delete(id);
+        terminalActions.current.delete(id);
         onStreamState(id, false);
         if (event.code === 1000 && event.reason === "SSH session closed") {
           endCallback.current(id);
@@ -333,7 +333,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
     return () => {
       disposed = true;
       controller.abort();
-      inputHandlers.current.delete(id);
+      terminalActions.current.delete(id);
       onStreamState(id, false);
       readyTerminal.current = null;
       measureTerminal.current = null;

@@ -13,7 +13,7 @@ export function attachImagePaste(element, { upload, paste, status, signal }) {
   async function image(file) {
     if (busy) { status("An image is already uploading."); return; }
     if (!file?.size || file.size > IMAGE_LIMIT) { status("Images must be 50 MB or smaller."); return; }
-    if (!imageTypes.has(file.type)) { status("Paste a PNG, JPEG, WebP or GIF image."); return; }
+    if (!imageTypes.has(file.type)) { status("Choose a PNG, JPEG, WebP or GIF image."); return; }
     busy = true;
     status("Pasting image…");
     try {
@@ -54,4 +54,17 @@ export function attachImagePaste(element, { upload, paste, status, signal }) {
       }
     }).catch(() => {if (!signal.aborted) status("Clipboard access was denied. Use Command+V.");});
   }, { capture: true, signal });
+
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.accept = [...imageTypes].join(",");
+  picker.hidden = true;
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    picker.value = "";
+    if (file) void image(file);
+  }, { signal });
+  element.appendChild(picker);
+  signal.addEventListener("abort", () => picker.remove(), { once: true });
+  return () => { if (!signal.aborted) picker.click(); };
 }
