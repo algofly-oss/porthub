@@ -60,7 +60,9 @@ const { launchBrowser } = require("./browser.cjs");
       const markerStyle = await marker.evaluate(el => ({ color: getComputedStyle(el).backgroundColor, box: el.getBoundingClientRect().toJSON() }));
       assert.notEqual(markerStyle.color, "rgba(0, 0, 0, 0)");
       assert.equal(markerStyle.box.width, 3);
-      assert(markerStyle.box.x >= to.x + to.width, "Marker sits between full tabs");
+      assert(Math.abs(markerStyle.box.x - (to.x + to.width)) <= 3, "Marker sits at the full tab edge");
+      const stripBox = await page.getByRole("tablist", { name: "Terminal workspaces" }).boundingBox();
+      assert(markerStyle.box.x < stripBox.x + stripBox.width, "Marker remains visible at the scroll edge");
       if (process.env.PORTHUB_TEST_SCREENSHOT_DIR) {
         await page.screenshot({ path: path.join(process.env.PORTHUB_TEST_SCREENSHOT_DIR, `insertion-${width}.png`) });
         // Inspect the exact native bitmap source on a contrasting background.

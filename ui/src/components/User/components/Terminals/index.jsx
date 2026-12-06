@@ -1076,7 +1076,7 @@ export default function Terminals({ owner, active }) {
                   <span
                     data-tab-insertion={drop.type}
                     aria-hidden="true"
-                    className={`pointer-events-none absolute inset-y-1 z-20 w-[3px] rounded-full bg-primary dark:bg-blue-400 ${drop.type === "before" ? "-left-[5px]" : "-right-[5px]"}`}
+                    className={`pointer-events-none absolute inset-y-1 z-20 w-[3px] rounded-full bg-primary dark:bg-blue-400 ${drop.type === "before" ? "-left-[2px]" : "-right-[2px]"}`}
                   />
                 )}
                 <button
