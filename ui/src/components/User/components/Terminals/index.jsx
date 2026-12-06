@@ -996,7 +996,7 @@ export default function Terminals({ owner, active }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4"
+          className="flex min-h-11 items-center gap-1 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
