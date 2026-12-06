@@ -33,6 +33,21 @@ valid. Expiry/revocation cancels guest uploads through the existing upload clean
 path. Uploaded completed files remain in the destination directory; temporary
 image attachments retain their existing temporary-directory cleanup policy.
 
+## Repeatable sudo actions
+
+On an active writable link, the owner can switch on **Allow sudo requests**. The
+share manifest then advertises `runWithSudo`. Joined guests POST
+`{"action":"list"}` with their participant bearer, then POST an action name to
+receive `exitCode`, `stdout`, `stderr` and `truncated`. Requests time out after
+25 seconds. Check the host before repeating an action whose response was lost.
+
+On the SSH host, install each custom action as a root-owned executable under
+`/etc/porthub/sudo-actions/` and permit that exact executable with no arguments
+in the SSH account’s passwordless sudo policy. Both directories and the executable
+must allow writes only by root. Use names such as `check-service`. The built-in
+`identity` runs `/usr/bin/id -u` if permitted. Turning off the switch blocks
+future requests. A command that has already started may finish on the host.
+
 ## Upgrading a memory-only gateway
 
 Start the private Redis service first. Before stopping the old gateway, run the
