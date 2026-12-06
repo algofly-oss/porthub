@@ -4,6 +4,7 @@ import { attachTouchScroll } from "./touch-scroll.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
+import { DEFAULT_FONT_SIZE } from "./layout.mjs";
 import { themes } from "./themes.mjs";
 import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
 import { attachTerminalInput } from "./input.mjs";
@@ -23,7 +24,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions }) {
+export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -35,6 +36,15 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
   const mountedTerminal = useRef(null);
   const measureTerminal = useRef(null);
   const releaseViewport = useRef(null);
+  const currentFontSize = useRef(fontSize);
+  useEffect(() => {
+    currentFontSize.current = fontSize;
+    const term = mountedTerminal.current;
+    if (!term || term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    const frame = requestAnimationFrame(() => measureTerminal.current?.());
+    return () => cancelAnimationFrame(frame);
+  }, [fontSize]);
   const palette = useRef(colors);
   useEffect(() => {
     palette.current = colors;
@@ -92,7 +102,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       if (disposed) return;
       term = new Terminal({
         cursorBlink: visiblePane.current,
-        fontSize: 14,
+        fontSize: currentFontSize.current,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 4000,
         scrollSensitivity: 1.4,

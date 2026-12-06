@@ -45,6 +45,16 @@ const { launchBrowser } = require("./browser.cjs");
     }
     const separator = direction => page.locator('[role="separator"][aria-label^="Resize "][aria-orientation="' + direction + '"]');
     await separator("horizontal").waitFor();
+    const fontSize = name => pane(name).locator(".xterm-rows").evaluate(el => getComputedStyle(el).fontSize);
+    const fontTools = name => pane(name).getByRole("group", { name: "Terminal font size" });
+    await page.mouse.move(0, 0);
+    const hasHover = await page.evaluate(() => matchMedia("(hover: hover)").matches);
+    if (hasHover) assert.equal(await fontTools("right").evaluate(el => getComputedStyle(el).opacity), "0");
+    await page.getByLabel("Drag right pane").hover();
+    assert.equal(await fontTools("right").evaluate(el => getComputedStyle(el).opacity), "1");
+    await fontTools("right").getByLabel("Increase font size").click();
+    assert.equal(await fontSize("right"), "15px");
+    assert.equal(await fontSize("left"), "14px");
     const first = await box("left");
     await page.getByLabel("Drag right pane").dragTo(pane("left"), {
       targetPosition:{x:first.width - 12,y:first.height / 2},
@@ -74,12 +84,20 @@ const { launchBrowser } = require("./browser.cjs");
     await separator("horizontal").waitFor();
     sameBox(await box("right"),beforeReload);
     sameBox(await box("left"),left);
+    assert.equal(await fontSize("right"), "15px");
+    assert.equal(await fontSize("left"), "14px");
     await page.setViewportSize({width:402,height:850});
     await page.getByRole("button",{name:"left",exact:true}).click();
     assert(await pane("left").isVisible());
     assert.equal(await page.locator("[data-ssh-pane]:visible").count(),1);
     await page.setViewportSize({width:1280,height:850});
     await page.getByLabel("Move third to separate tab").click();
+    const singleTools = page.locator("[data-ssh-header]").getByRole("group", { name: "Terminal font size" });
+    await page.getByRole("button", { name: "New terminal" }).hover();
+    await singleTools.getByLabel("Decrease font size").click();
+    assert.equal(await fontSize("third"), "13px");
+    await singleTools.getByLabel("Reset font size").click();
+    assert.equal(await fontSize("third"), "14px");
     await page.getByRole("tab",{name:"workspace",exact:true}).click();
     sameBox(await box("right"),right);
     if (browser.browserType().name() === "chromium") {

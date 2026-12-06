@@ -13,6 +13,8 @@ import {
   IconGripVertical,
   IconLoader2,
   IconPlus,
+  IconMinus,
+  IconRotateClockwise,
   IconSearch,
   IconServer,
   IconSettings,
@@ -31,6 +33,7 @@ import { retryDelay, shouldRetryConnection } from "./retry.mjs";
 import { WorkspaceSync, accountWorkspace, emptyWorkspace, clearTerminalBrowserState } from "./workspace-sync.mjs";
 import HostCatalog from "./HostCatalog";
 import {
+  DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, terminalFontSize,
   recoverSessions,
   restoreLayout,
   rememberTitle,
@@ -93,6 +96,25 @@ function IconButton({ label, children, ...props }) {
     >
       {children}
     </Button>
+  );
+}
+function FontControls({ size, change }) {
+  const button = "h-7 w-7 rounded-md md:h-7 md:w-7";
+  return (
+    <div role="group" aria-label="Terminal font size"
+      className="ml-auto flex shrink-0 pointer-events-none opacity-0 group-hover/font:pointer-events-auto group-hover/font:opacity-100 group-focus-within/font:pointer-events-auto group-focus-within/font:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+      onMouseDown={event => event.preventDefault()}>
+      <IconButton label="Decrease font size" className={button} disabled={size <= MIN_FONT_SIZE} onClick={() => change(-1)}>
+        <IconMinus size={15} />
+      </IconButton>
+      <IconButton label="Increase font size" className={button} disabled={size >= MAX_FONT_SIZE} onClick={() => change(1)}>
+        <IconPlus size={15} />
+      </IconButton>
+      <IconButton label="Reset font size" title={`Reset font size to ${DEFAULT_FONT_SIZE} px (currently ${size} px)`}
+        className={button} disabled={size === DEFAULT_FONT_SIZE} onClick={() => change(0)}>
+        <IconRotateClockwise size={15} />
+      </IconButton>
+    </div>
   );
 }
 export default function Terminals({ owner, active }) {
@@ -585,6 +607,15 @@ export default function Terminals({ owner, active }) {
     }));
     setRename(null);
   }
+  function fontControls(id) {
+    const size = terminalFontSize(byId.get(id)?.fontSize);
+    const change = delta => setSessions(all => all.map(session => {
+      if (session.id !== id) return session;
+      const next = delta ? terminalFontSize(session.fontSize) + delta : DEFAULT_FONT_SIZE;
+      return { ...session, fontSize: Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, next)) };
+    }));
+    return <FontControls size={size} change={change} />;
+  }
   function patchGroup(fn) {
     setLayout((old) => ({
       ...old,
@@ -672,7 +703,8 @@ export default function Terminals({ owner, active }) {
           else clearRecoveryTimer(missingId);
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
-            { ...data, workspaceId: data.workspaceId || payload.workspaceId },
+            { ...data, workspaceId: data.workspaceId || payload.workspaceId,
+              fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : undefined },
           ]);
           setLayout((old) =>
             missingId
@@ -997,7 +1029,7 @@ export default function Terminals({ owner, active }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
+          className="group/font flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
@@ -1307,6 +1339,7 @@ export default function Terminals({ owner, active }) {
           >
             <IconPlus size={18} />
           </Button>
+          {group?.ids.length === 1 && fontControls(group.focus)}
         </div>
         {group && error && errorNotice}
         {!group && (
@@ -1442,7 +1475,7 @@ export default function Terminals({ owner, active }) {
                         "--pane-top": inset(rect.top), "--pane-bottom": inset(100 - rect.bottom) } : undefined}
                     >
                       {ownerGroup.ids.length > 1 && (
-                        <div className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
+                        <div className="group/font flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
                             aria-label={`Drag ${title(id)} pane`}
@@ -1467,6 +1500,7 @@ export default function Terminals({ owner, active }) {
                               </small>
                             </span>
                           </span>
+                          {fontControls(id)}
                           {ownerGroup.ids.length > 1 && (
                             <IconButton
                               label={`Move ${title(id)} to separate tab`}
@@ -1540,6 +1574,7 @@ export default function Terminals({ owner, active }) {
                       ) : (
                         <SessionPane
                           id={id}
+                          fontSize={terminalFontSize(byId.get(id)?.fontSize)}
                           colors={
                             terminalTheme(
                               hostThemes.get(byId.get(id)?.hostId) ??
