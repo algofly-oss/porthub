@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSelector } from "react-redux";
 import { SocketContext } from "@/shared/contexts/socket";
 import { authSelector } from "@/redux/features/authSlice";
 import ThemeSettings from "./ThemeSettings";
+import { paneLayout, paneGeometry } from "./pane-layout.mjs";
 import { tabDragPreview } from "./tab-drag.mjs";
 import { terminalTheme } from "./themes.mjs";
 import {
@@ -376,6 +377,7 @@ export default function Terminals({ owner, active }) {
   const [drop, setDrop] = useState(null),
     tabstrip = useRef(null),
     draggedGroup = useRef(null),
+    draggedPane = useRef(null),
     dragPreview = useRef(null),
     resize = useRef(null),
     area = useRef(null);
@@ -890,10 +892,10 @@ export default function Terminals({ owner, active }) {
   function touchDrag(id, pane = false) {
     function hit(event) {
       const element = document.elementFromPoint(event.clientX, event.clientY);
-      if (pane) return headerTarget(element, event.clientX);
       const section = element?.closest("[data-ssh-pane]");
-      if (section && group && group.id !== id)
+      if (section && group && (pane ? section.dataset.sshPane !== id : group.id !== id))
         return paneTarget(section, event.clientX, event.clientY);
+      if (pane) return headerTarget(element, event.clientX);
       if (element?.closest("[data-ssh-header]"))
         return tabHeaderTarget(element, event.clientX);
       const tab = element?.closest("[data-ssh-group]");
@@ -947,34 +949,14 @@ export default function Terminals({ owner, active }) {
       },
     };
   }
-  function changeWidths(first, second, a, b, diff) {
-    const delta = Math.max(0.25 - a, Math.min(b - 0.25, diff));
-    patchGroup((g) => ({
-      ...g,
-      weights: { ...g.weights, [first]: a + delta, [second]: b - delta },
-    }));
-  }
-  function startResize(e, first, second) {
-    const total = group.ids.reduce(
-      (v, id) => v + (group.weights?.[id] || 1),
-      0,
-    );
-    resize.current = {
-      first,
-      second,
-      a: group.weights?.[first] || 1,
-      b: group.weights?.[second] || 1,
-      start: group.axis === "column" ? e.clientY : e.clientX,
-      scale:
-        total /
-        Math.max(
-          1,
-          group.axis === "column"
-            ? area.current.clientHeight
-            : area.current.clientWidth,
-        ),
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+  const geometry = group?.split ? paneGeometry(group) : null;
+  function resizeDivider(divider, ratio) {
+    patchGroup(g => {
+      const tiles = paneLayout(g);
+      if (tiles[divider.index]?.axis !== divider.axis) return g;
+      tiles[divider.index] = { axis: divider.axis, ratio: Math.max(0.05, Math.min(0.95, ratio)) };
+      return { ...g, tiles };
+    });
   }
   const errorNotice = error && (
     <div
@@ -1378,75 +1360,47 @@ export default function Terminals({ owner, active }) {
             </div>
           )}
           <div
-            ref={area}
-            className={`${group ? "flex" : "hidden"} ${group?.axis === "column" ? "flex-col" : ""} min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
           >
+          <div ref={area} className="relative flex min-h-0 min-w-0 flex-1">
+            {geometry?.dividers.map(divider => {
+              const row = divider.axis === "row";
+              return (
+                <div key={divider.index} role="separator" tabIndex={0}
+                  aria-orientation={row ? "vertical" : "horizontal"}
+                  aria-label={`Resize ${title(divider.second)}`}
+                  className={`absolute z-10 hidden touch-none hover:bg-zinc-700 sm:block ${row ? "w-1.5 -translate-x-1/2 cursor-col-resize" : "h-1.5 -translate-y-1/2 cursor-row-resize"}`}
+                  style={row
+                    ? { left: divider.at + "%", top: divider.top + "%", height: (divider.bottom - divider.top) + "%" }
+                    : { top: divider.at + "%", left: divider.left + "%", width: (divider.right - divider.left) + "%" }}
+                  onPointerDown={event => {
+                    const span = row ? area.current.clientWidth : area.current.clientHeight;
+                    resize.current = { start: row ? event.clientX : event.clientY, ratio: divider.ratio,
+                      length: Math.max(1, span * divider.length / 100) };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerMove={event => {
+                    if (!resize.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    const { start, ratio, length } = resize.current;
+                    resizeDivider(divider, ratio + ((row ? event.clientX : event.clientY) - start) / length);
+                  }}
+                  onLostPointerCapture={() => { resize.current = null; }}
+                  onKeyDown={event => {
+                    const keys = row ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+                    if (!keys.includes(event.key)) return;
+                    event.preventDefault();
+                    resizeDivider(divider, divider.ratio + (event.key === keys[0] ? -0.05 : 0.05));
+                  }}
+                />
+              );
+            })}
             {layout.groups.flatMap((ownerGroup) =>
-              ownerGroup.ids.map((id, index) => {
-                const shown =
-                  group?.id === ownerGroup.id &&
-                  (ownerGroup.split || ownerGroup.focus === id);
+              ownerGroup.ids.map(id => {
+                const shown = group?.id === ownerGroup.id && (ownerGroup.split || ownerGroup.focus === id);
+                const rect = shown && geometry?.panes.get(id);
+                const inset = percent => percent <= 0 ? "0px" : `calc(${percent}% + 3px)`;
                 return (
-                  <Fragment key={id}>
-                    {shown && ownerGroup.split && index > 0 && (
-                      <div
-                        role="separator"
-                        aria-orientation={
-                          ownerGroup.axis === "column"
-                            ? "horizontal"
-                            : "vertical"
-                        }
-                        aria-label={`Resize ${title(id)}`}
-                        tabIndex={0}
-                        className={`hidden sm:block shrink-0 touch-none bg-black hover:bg-zinc-700 ${ownerGroup.axis === "column" ? "h-1.5 cursor-row-resize" : "w-1.5 cursor-col-resize"}`}
-                        onPointerDown={(e) =>
-                          startResize(e, ownerGroup.ids[index - 1], id)
-                        }
-                        onPointerMove={(e) => {
-                          const r = resize.current;
-                          if (
-                            r &&
-                            e.currentTarget.hasPointerCapture(e.pointerId)
-                          )
-                            changeWidths(
-                              r.first,
-                              r.second,
-                              r.a,
-                              r.b,
-                              ((ownerGroup.axis === "column"
-                                ? e.clientY
-                                : e.clientX) -
-                                r.start) *
-                                r.scale,
-                            );
-                        }}
-                        onLostPointerCapture={() => {
-                          resize.current = null;
-                        }}
-                        onKeyDown={(e) => {
-                          if (
-                            !(
-                              ownerGroup.axis === "column"
-                                ? ["ArrowUp", "ArrowDown"]
-                                : ["ArrowLeft", "ArrowRight"]
-                            ).includes(e.key)
-                          )
-                            return;
-                          e.preventDefault();
-                          const first = ownerGroup.ids[index - 1];
-                          changeWidths(
-                            first,
-                            id,
-                            ownerGroup.weights?.[first] || 1,
-                            ownerGroup.weights?.[id] || 1,
-                            ["ArrowDown", "ArrowRight"].includes(e.key)
-                              ? 0.1
-                              : -0.1,
-                          );
-                        }}
-                      />
-                    )}
-                    <section
+                    <section key={id}
                       aria-label={title(id) + " terminal"}
                       data-ssh-pane={id}
                       data-stream-state={streamPhases[id]}
@@ -1455,13 +1409,10 @@ export default function Terminals({ owner, active }) {
                           patchGroup((g) => ({ ...g, focus: id }));
                       }}
                       onDragOver={(event) => {
-                        if (
-                          draggedGroup.current === ownerGroup.id ||
-                          !event.dataTransfer.types.includes(
-                            "application/x-porthub-tab",
-                          )
-                        )
-                          return;
+                        const types = event.dataTransfer.types;
+                        const canDock = (types.includes("application/x-porthub-tab") && draggedGroup.current !== ownerGroup.id) ||
+                          (types.includes("application/x-porthub-pane") && draggedPane.current !== id);
+                        if (!canDock) return;
                         event.preventDefault();
                         setDrop(
                           paneTarget(
@@ -1476,46 +1427,36 @@ export default function Terminals({ owner, active }) {
                           setDrop(null);
                       }}
                       onDrop={(event) => {
-                        const source = event.dataTransfer.getData(
-                          "application/x-porthub-tab",
-                        );
-                        if (!source) return;
+                        const source = event.dataTransfer.getData("application/x-porthub-tab");
+                        const pane = event.dataTransfer.getData("application/x-porthub-pane");
+                        if (!source && !pane) return;
                         event.preventDefault();
-                        const target = paneTarget(
-                          event.currentTarget,
-                          event.clientX,
-                          event.clientY,
-                        );
-                        setLayout((old) =>
-                          moveGroup(
-                            old,
-                            source,
-                            ownerGroup.id,
-                            "merge",
-                            id,
-                            target.side,
-                          ),
-                        );
+                        event.stopPropagation();
+                        const target = paneTarget(event.currentTarget, event.clientX, event.clientY);
+                        setLayout(old => pane ? dropPane(old, pane, target) :
+                          moveGroup(old, source, target.id, target.type, target.paneId, target.side));
                         setDrop(null);
                       }}
-                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
-                      style={{ flex: `${ownerGroup.weights?.[id] || 1} 1 0%` }}
+                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? "rounded-lg border border-zinc-800 sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]" : ""}`}
+                      style={rect ? { "--pane-left": inset(rect.left), "--pane-right": inset(100 - rect.right),
+                        "--pane-top": inset(rect.top), "--pane-bottom": inset(100 - rect.bottom) } : undefined}
                     >
                       {ownerGroup.ids.length > 1 && (
                         <div className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
                             aria-label={`Drag ${title(id)} pane`}
-                            title="Drag this pane to a new tab"
+                            title="Drag to a pane edge to split, or to the tab bar to detach"
                             {...touchDrag(id, true)}
                             onDragStart={(e) => {
+                              draggedPane.current = id;
                               e.dataTransfer.setData(
                                 "application/x-porthub-pane",
                                 id,
                               );
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => setDrop(null)}
+                            onDragEnd={() => { draggedPane.current = null; setDrop(null); }}
                             className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-2"
                           >
                             <IconGripVertical size={16} className="shrink-0" />
@@ -1622,10 +1563,10 @@ export default function Terminals({ owner, active }) {
                         />
                       )}
                     </section>
-                  </Fragment>
                 );
               }),
             )}
+          </div>
           </div>
         </>
       </div>

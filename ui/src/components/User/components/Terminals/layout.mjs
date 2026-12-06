@@ -1,3 +1,5 @@
+import { dockPanes, paneLayout } from "./pane-layout.mjs";
+
 export function savedWorkspace(layout, sessions) {
   const ids = new Set(layout.groups.flatMap((group) => group.ids));
   return {
@@ -87,26 +89,7 @@ export function moveGroup(layout, source, target, position, paneId, side) {
     index = groups.findIndex((g) => g.id === target);
   if (position === "merge") {
     const group = groups[index];
-    const at = group.ids.indexOf(paneId);
-    const ids = [...group.ids];
-    ids.splice(
-      at < 0 ? ids.length : at + Number(side === "right" || side === "bottom"),
-      0,
-      ...moved.ids,
-    );
-    groups[index] = {
-      ...group,
-      sessionTitles: { ...group.sessionTitles, ...moved.sessionTitles },
-      ids,
-      weights: { ...group.weights, ...moved.weights },
-      axis: side
-        ? ["top", "bottom"].includes(side)
-          ? "column"
-          : "row"
-        : group.axis,
-      split: true,
-      focus: moved.focus,
-    };
+    groups[index] = dockPanes(group, moved, paneId, side);
     return { groups, active: group.id };
   }
   groups.splice(index + (position === "after" ? 1 : 0), 0, moved);
@@ -124,6 +107,7 @@ export function detach(layout, id) {
             ...g,
             id: rest.includes(g.id) ? g.id : rest[0],
             ids: rest,
+            ...(group.tiles && { tiles: paneLayout({ ...group, ids: rest }) }),
             focus: rest.includes(g.focus) ? g.focus : rest[0],
           },
           {
@@ -152,6 +136,7 @@ export function removeSession(layout, id) {
     groups[index] = {
       ...group,
       id: nextId,
+      ...(group.tiles && { tiles: paneLayout({ ...group, ids }) }),
       ids,
       focus: group.focus === id ? ids[0] : group.focus,
       split: ids.length > 1 && group.split,
@@ -170,12 +155,13 @@ export function removeSession(layout, id) {
 
 export function dropPane(layout, id, target) {
   const source = layout.groups.find((g) => g.ids.includes(id));
-  if (
-    !source ||
-    source.ids.length < 2 ||
-    (target.id === source.id && target.type === "merge")
-  )
-    return layout;
+  if (!source || source.ids.length < 2 || target.paneId === id) return layout;
+  if (target.type === "merge" && target.id === source.id) {
+    if (!source.ids.includes(target.paneId)) return layout;
+    const rest = { ...source, ids: source.ids.filter(member => member !== id) };
+    const group = dockPanes(rest, { ids: [id], focus: id }, target.paneId, target.side);
+    return { groups: layout.groups.map(g => g === source ? group : g), active: group.id };
+  }
   const detached = detach(layout, id);
   if (!target.id) {
     const tab = detached.groups.find((g) => g.id === id);
@@ -186,9 +172,9 @@ export function dropPane(layout, id, target) {
   }
   const destination =
     source.id === target.id
-      ? source.ids.find((member) => member !== id)
+      ? detached.groups.find(g => g.id !== id && g.ids.some(member => source.ids.includes(member)))?.id
       : target.id;
-  return moveGroup(detached, id, destination, target.type);
+  return moveGroup(detached, id, destination, target.type, target.paneId, target.side);
 }
 
 export function replaceSession(layout, oldId, newId) {
@@ -213,6 +199,7 @@ export function replaceSession(layout, oldId, newId) {
             id: g.id === oldId ? newId : g.id,
             focus: g.focus === oldId ? newId : g.focus,
             ids: g.ids.map((id) => (id === oldId ? newId : id)),
+            ...(g.tiles && { tiles: g.tiles.map(t => t === oldId ? newId : t) }),
             weights: replaceKey(g.weights),
             sessionTitles: replaceKey(g.sessionTitles),
           },

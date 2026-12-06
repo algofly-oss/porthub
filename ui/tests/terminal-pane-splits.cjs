@@ -1,0 +1,101 @@
+const assert = require("node:assert/strict");
+const { launchBrowser } = require("./browser.cjs");
+
+(async () => {
+  const origin = new URL(process.env.PORTHUB_TEST_UI_URL);
+  assert(["127.0.0.1", "localhost"].includes(origin.hostname));
+  const { makeDemoData, handleDemoRequest } = await import("../src/shared/demo/data.mjs");
+  const demo = makeDemoData();
+  const hosts = ["left", "right", "third"].map(id => ({ id, name: id, hasCredentials: true }));
+  const sessions = hosts.map(h => ({ id: "live-" + h.id, workspaceId: h.id, hostId: h.id, name: h.name }));
+  demo.uiState = { terminals: { revision: 1, state: { titles: {}, recent: {}, layout: {
+    active: "left", sessionRefs: hosts.map(h => ({ id: h.id, hostId: h.id, workspaceId: h.id })),
+    groups: [
+      { id: "left", ids: ["left", "right"], focus: "left", title: "workspace", split: true, axis: "column" },
+      { id: "third", ids: ["third"], focus: "third", split: false },
+    ],
+  } } } };
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({viewport:{width:1280,height:850},hasTouch:true});
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/**", async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      let json;
+      if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
+      else if (path === "/api/ssh-sessions") json = {sessions};
+      else {
+        try { json = handleDemoRequest(demo,req.method().toLowerCase(),req.url(),req.postDataJSON() || {}); }
+        catch { json = {}; }
+      }
+      await route.fulfill({json:json ?? {}});
+    });
+    let opened = 0;
+    await page.routeWebSocket("**/api/ssh-sessions/*/stream", ws => {
+      opened++;
+      ws.send(JSON.stringify({type:"ready",cols:80,rows:24,replay:false}));
+    });
+    await page.goto(new URL("/home?view=terminals", origin).href);
+    const pane = name => page.getByRole("region",{name:name + " terminal",exact:true});
+    const box = name => pane(name).boundingBox();
+    function sameBox(actual, expected) {
+      for (const key of ["x", "y", "width", "height"])
+        assert(Math.abs(actual[key] - expected[key]) < 1, key + " differs by at least a pixel");
+    }
+    const separator = direction => page.locator('[role="separator"][aria-label^="Resize "][aria-orientation="' + direction + '"]');
+    await separator("horizontal").waitFor();
+    const first = await box("left");
+    await page.getByLabel("Drag right pane").dragTo(pane("left"), {
+      targetPosition:{x:first.width - 12,y:first.height / 2},
+    });
+    await separator("vertical").waitFor();
+    const left = await box("left"), right = await box("right");
+    assert(right.x > left.x && right.y === left.y && right.height === left.height);
+    await page.getByRole("tab",{name:"third",exact:true}).dragTo(pane("right"), {
+      targetPosition:{x:right.width / 2,y:right.height - 12},
+    });
+    await separator("horizontal").waitFor();
+    sameBox(await box("left"),left);
+    const upper = await box("right"), lower = await box("third");
+    assert.equal(lower.x,upper.x);
+    assert.equal(lower.width,upper.width);
+    assert(lower.y > upper.y && lower.height < left.height);
+    assert.equal(opened,3,"Docking must keep all terminal streams mounted");
+    await separator("horizontal").press("ArrowDown");
+    const resized = await box("right");
+    assert(resized.height > upper.height);
+    sameBox(await box("left"),left);
+    const saved = page.waitForResponse(r => r.url().endsWith("/ui-state/terminals") && r.request().method() === "PUT");
+    await separator("horizontal").press("ArrowDown");
+    await saved;
+    const beforeReload = await box("right");
+    await page.reload();
+    await separator("horizontal").waitFor();
+    sameBox(await box("right"),beforeReload);
+    sameBox(await box("left"),left);
+    await page.setViewportSize({width:402,height:850});
+    await page.getByRole("button",{name:"left",exact:true}).click();
+    assert(await pane("left").isVisible());
+    assert.equal(await page.locator("[data-ssh-pane]:visible").count(),1);
+    await page.setViewportSize({width:1280,height:850});
+    await page.getByLabel("Move third to separate tab").click();
+    await page.getByRole("tab",{name:"workspace",exact:true}).click();
+    sameBox(await box("right"),right);
+    if (browser.browserType().name() === "chromium") {
+      const touch = await page.context().newCDPSession(page);
+      const handle = await page.getByLabel("Drag right pane").boundingBox();
+      const start = { x: handle.x + 20, y: handle.y + handle.height / 2 };
+      const end = { x: left.x + left.width / 2, y: left.y + left.height - 12 };
+      await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[start]});
+      await touch.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:[end]});
+      await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+      await separator("horizontal").waitFor();
+      const top = await box("left"), bottom = await box("right");
+      assert(bottom.y > top.y && bottom.x === top.x && bottom.width === top.width);
+      await touch.detach();
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS pane edge docking, nested split, divider resize, persistence, mobile focus and detach");
+  } finally { await browser.close(); }
+})().catch(e => {console.error(e);process.exitCode=1;});

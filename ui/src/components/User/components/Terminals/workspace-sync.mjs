@@ -12,6 +12,7 @@ export function accountWorkspace(layout, sessions, titles, recent) {
   const keys = values => Object.fromEntries(Object.entries(values || {}).map(([key, value]) => [id(key), value]));
   return { layout: { ...saved, active: id(saved.active),
     groups: saved.groups.map(g => ({ ...g, id: id(g.id), focus: id(g.focus), ids: g.ids.map(id),
+      ...(g.tiles && { tiles: g.tiles.map(t => typeof t === "string" ? id(t) : t) }),
       weights: keys(g.weights), sessionTitles: keys(g.sessionTitles) })),
     sessionRefs: saved.sessionRefs.map(s => ({ ...s, id: id(s.id) })) }, titles, recent };
 }
