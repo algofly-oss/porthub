@@ -23,6 +23,14 @@ impl Guest {
             .error_for_status()?
             .json()
             .await?;
+        let manifest: Value = http.get(url).send().await?.error_for_status()?.json().await?;
+        ensure!(body["output"] == manifest["output"] && body["stream"] == manifest["stream"]);
+        ensure!(body["instructions"].as_array().is_some_and(|steps| steps.len() >= 2));
+        if body["permission"] == "control" {
+            ensure!(body["input"] == manifest["input"]);
+        } else {
+            ensure!(body.get("input").is_none());
+        }
         Ok(Self {
             url: url.to_owned(),
             token: body["clientToken"]
@@ -280,10 +288,6 @@ pub(super) async fn exercise(
             .path_segments()
             .and_then(Iterator::last)
             .context("share token")?;
-        ensure!(http.put(format!("{config}/sudo")).header("cookie",owner)
-            .json(&json!({"token":raw_token,"enabled":true})).send().await?.status() == StatusCode::BAD_REQUEST);
-        ensure!(http.post(format!("{url}/run-with-sudo")).bearer_auth(&guest.token)
-            .json(&json!({"action":"identity"})).send().await?.status() == StatusCode::FORBIDDEN);
         let contains_secret = |body: &str| {
             [
                 raw_token,
@@ -593,27 +597,6 @@ pub(super) async fn exercise(
         }
         let control = share(http, base, &config, owner, "control").await?;
         let guest = Guest::join(http, &control, "Terminal API fixture").await?;
-        let run = || http.post(format!("{control}/run-with-sudo")).bearer_auth(&guest.token)
-            .json(&json!({"action":"identity"}));
-        let setting = |enabled| http.put(format!("{config}/sudo")).header("cookie", owner)
-            .json(&json!({"token":control.rsplit('/').next().unwrap(), "enabled":enabled}));
-        ensure!(run().send().await?.status() == StatusCode::FORBIDDEN);
-        setting(true).send().await?.error_for_status()?;
-        let manifest: Value = http.get(&control).send().await?.json().await?;
-        ensure!(manifest["runWithSudo"]["method"] == "POST");
-        let joined: Value = http.post(format!("{control}/join")).json(&json!({"kind":"agent"}))
-            .send().await?.error_for_status()?.json().await?;
-        ensure!(joined["runWithSudo"] == manifest["runWithSudo"]);
-        ensure!(joined["instructions"].as_array().unwrap().iter().any(|step| step.as_str().unwrap().contains("runWithSudo.url")));
-        ensure!(joined["input"] == manifest["input"] && joined["output"] == manifest["output"]);
-        ensure!(http.post(format!("{control}/run-with-sudo")).json(&json!({"action":"identity"}))
-            .send().await?.status() == StatusCode::UNAUTHORIZED);
-        for _ in 0..2 {
-            let result: Value = run().send().await?.error_for_status()?.json().await?;
-            ensure!(result == json!({"stdout":"0\n","stderr":"fixture stderr\n","exitCode":0,"truncated":false}));
-        }
-        setting(false).send().await?.error_for_status()?;
-        ensure!(run().send().await?.status() == StatusCode::FORBIDDEN);
         verify_control(http, &control, &guest, owner_stream).await?;
         return Ok(ActiveGuest {
             socket: guest.socket().await?,

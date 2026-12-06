@@ -420,11 +420,6 @@ async fn shell(
                             });
                             continue;
                         },
-                        Some(Input::SudoAction(request)) => {
-                            let connection = connection.clone();
-                            uploads.spawn(async move { super::sudo_actions::run(&connection, request).await });
-                            continue;
-                        },
                         Some(Input::Image(mut upload)) => {
                             let connection = connection.clone();
                             let staging = staging.clone();
