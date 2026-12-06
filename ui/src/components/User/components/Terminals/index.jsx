@@ -77,6 +77,9 @@ function HostSearch({ name, value, onChange, autoFocus = false, ...props }) {
     </label>
   );
 }
+function ConnectionSpinner() {
+  return <IconLoader2 size={14} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />;
+}
 function IconButton({ label, children, ...props }) {
   return (
     <Button
@@ -262,13 +265,13 @@ export default function Terminals({ owner, active }) {
       port: 22,
     };
   }
-  const [liveStreams, setLiveStreams] = useState({});
+  const [streamPhases, setStreamPhases] = useState({});
   const streamState = useCallback(
-    (id, ready) =>
-      setLiveStreams((previous) => {
-        if (Boolean(previous[id]) === ready) return previous;
+    (id, phase) =>
+      setStreamPhases((previous) => {
+        if (previous[id] === phase) return previous;
         const next = { ...previous };
-        if (ready) next[id] = true;
+        if (phase) next[id] = phase;
         else delete next[id];
         return next;
       }),
@@ -529,6 +532,22 @@ export default function Terminals({ owner, active }) {
   }
   function title(id) {
     return labels.get(id) || "SSH terminal";
+  }
+  function isConnecting(id) {
+    const session = byId.get(id);
+    if (session?.recovering)
+      return challenge?.missingId !== id && (!session.recoveryError || session.retryScheduled);
+    return ["connecting", "waiting", "replacing"].includes(streamPhases[id]);
+  }
+  function requestClose(id) {
+    if (byId.get(id)?.recovering) {
+      if (activeConnection.current?.missingId === id) cancelConnection();
+      if (challenge?.missingId === id) setChallenge(null);
+      sessionEnded(id);
+      return;
+    }
+    setCloseError("");
+    setEnding(id);
   }
   function groupTitle(g) {
     if (g.title) return g.title;
@@ -996,7 +1015,7 @@ export default function Terminals({ owner, active }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="flex min-h-11 items-center gap-1 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
+          className="flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
@@ -1036,7 +1055,7 @@ export default function Terminals({ owner, active }) {
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1 pr-1.5"
+            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1"
           >
             <button
               role="tab"
@@ -1083,6 +1102,7 @@ export default function Terminals({ owner, active }) {
                   data-ssh-group={g.id}
                   role="tab"
                   aria-selected={g === group}
+                  aria-busy={isConnecting(g.focus) || undefined}
                   draggable
                   aria-keyshortcuts="Shift+F10"
                   aria-haspopup="menu"
@@ -1253,6 +1273,7 @@ export default function Terminals({ owner, active }) {
                     <span className="min-w-0 truncate text-left">
                       {groupTitle(g)}
                     </span>
+                    {isConnecting(g.focus) && <ConnectionSpinner />}
                   </span>
                 </button>
                 {active && g === group && !byId.get(g.focus)?.recovering && (
@@ -1274,10 +1295,7 @@ export default function Terminals({ owner, active }) {
                   <button
                     type="button"
                     aria-label={`Close ${title(g.ids[0])} session`}
-                    onClick={() => {
-                      setCloseError("");
-                      setEnding(g.ids[0]);
-                    }}
+                    onClick={() => requestClose(g.ids[0])}
                     className="group/close order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
                   >
                     <span className="inline-flex h-6 w-6 items-center justify-center rounded-md group-hover/close:bg-accent group-focus-visible/close:bg-accent">
@@ -1288,16 +1306,14 @@ export default function Terminals({ owner, active }) {
               </div>
             ))}
           </div>
-          {group && connectingHost && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              aria-label="Cancel connection"
-              onClick={cancelConnection}
-            >
-              Cancel connection
-            </Button>
+          {group && connectingHost && activeConnection.current?.missingId === null && (
+            <div className="inline-flex h-11 min-w-0 max-w-40 items-center gap-1.5 rounded-lg bg-surface px-1 text-sm sm:h-9">
+              <IconButton label={`Cancel connection to ${hostNames.get(connectingHost)}`} onClick={cancelConnection}>
+                <IconX size={14} />
+              </IconButton>
+              <span className="truncate">{hostNames.get(connectingHost)}</span>
+              <span className="mr-2 inline-flex"><ConnectionSpinner /></span>
+            </div>
           )}
           <Button
             size="sm"
@@ -1433,7 +1449,7 @@ export default function Terminals({ owner, active }) {
                     <section
                       aria-label={title(id) + " terminal"}
                       data-ssh-pane={id}
-                      data-stream-state={liveStreams[id] ? "ready" : undefined}
+                      data-stream-state={streamPhases[id]}
                       onPointerDown={() => {
                         if (ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
@@ -1522,10 +1538,7 @@ export default function Terminals({ owner, active }) {
                           )}
                           <IconButton
                             label={`Close ${title(id)} session`}
-                            onClick={() => {
-                              setCloseError("");
-                              setEnding(id);
-                            }}
+                            onClick={() => requestClose(id)}
                           >
                             <IconX size={15} />
                           </IconButton>
@@ -1668,10 +1681,7 @@ export default function Terminals({ owner, active }) {
               ),
             }))
           }
-          onClose={() => {
-            setCloseError("");
-            setEnding(menuGroup.focus);
-          }}
+          onClose={() => requestClose(menuGroup.focus)}
         />
       )}
       {choosing && (

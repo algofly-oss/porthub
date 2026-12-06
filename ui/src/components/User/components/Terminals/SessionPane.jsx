@@ -59,6 +59,10 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
   const [phase, setPhase] = useState("connecting");
   const [paused, setPaused] = useState(false);
   useEffect(() => {
+    onStreamState(id, phase);
+    return () => onStreamState(id, undefined);
+  }, [id, phase, onStreamState]);
+  useEffect(() => {
     if (paused) return;
     const controller = new AbortController();
     let disposed = false,
@@ -289,7 +293,6 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
             claim();
             readyTerminal.current = term;
             terminalActions.current.set(id, { sendTmuxKey, chooseImage });
-            onStreamState(id, true);
             if (selected.current) focusTerminal(term);
           }
         } catch {
@@ -299,7 +302,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       socket.onclose = async (event) => {
         if (disposed) return;
         terminalActions.current.delete(id);
-        onStreamState(id, false);
+        setPhase("connecting");
         if (event.code === 1000 && event.reason === "SSH session closed") {
           endCallback.current(id);
           return;
@@ -340,7 +343,6 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       disposed = true;
       controller.abort();
       terminalActions.current.delete(id);
-      onStreamState(id, false);
       readyTerminal.current = null;
       measureTerminal.current = null;
       releaseViewport.current = null;
@@ -357,7 +359,7 @@ export default function SessionPane({ id, colors = themes.default.colors, visibl
       disposeClipboard?.();
       term?.dispose();
     };
-  }, [id, attempt, onStreamState, onRevoked, paused]);
+  }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {copySelection && (
