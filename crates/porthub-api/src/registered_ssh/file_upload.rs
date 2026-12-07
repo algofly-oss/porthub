@@ -14,7 +14,13 @@ static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::ne
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Begin { name: String, size: usize, directory: Option<String> }
+pub struct Begin {
+    name: String,
+    size: usize,
+    directory: Option<String>,
+    #[serde(default)]
+    explorer: bool,
+}
 pub enum Command {
     Workspace(super::workspace::Operation),
     Begin(Begin), Chunk(Uuid, usize, Bytes), Finish(Uuid), Cancel(Uuid),
@@ -129,7 +135,12 @@ impl Transfers {
         let slot = SLOTS.clone().try_acquire_owned().context("Uploads are busy. Try again shortly")?;
         let mut jobs = self.jobs.lock().await;
         ensure!(jobs.len() < 4, "Four uploads are active or awaiting temporary-image expiry");
-        let context = self.context(ssh).await;
+        let context = if begin.explorer {
+            ensure!(begin.directory.is_some(), "Choose an explorer directory");
+            TerminalContext::default()
+        } else {
+            self.context(ssh).await
+        };
         let directory = begin.directory.or_else(|| context.directory.clone()).context("DIRECTORY_REQUIRED: Choose a folder on this SSH host; its current terminal directory could not be identified.")?;
         ensure!(directory.starts_with('/') && !directory.chars().any(char::is_control), "Enter an absolute remote directory");
         let extension = begin.name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
