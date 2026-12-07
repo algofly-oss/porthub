@@ -298,31 +298,63 @@ async fn has_tmux(ssh: &client::Handle<Verify>) -> bool {
     let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
     result
 }
-async fn tmux_active(ssh: &client::Handle<Verify>, namespace: &str) -> bool {
-    tmux_scroll(ssh, namespace, 0).await
-}
-async fn tmux_scroll(ssh: &client::Handle<Verify>, namespace: &str, lines: i16) -> bool {
-    let script = include_str!("tmux-status.sh").replace("PH_NAMESPACE", namespace).replace("PH_SCROLL", &lines.to_string());
-    let command = format!("sh -c '{}'", script.replace('\'', "'\\''"));
-    let Ok(Ok(mut channel)) = tokio::time::timeout(Duration::from_secs(1), ssh.channel_open_session()).await else { return false; };
-    let probe = async {
-        channel.exec(true, command).await.ok()?;
-        let mut answer = Vec::new();
-        let mut success = false;
-        while let Some(message) = channel.wait().await {
-            match message {
-                ChannelMsg::Data { data } if answer.len() + data.len() <= 16 => answer.extend_from_slice(&data),
-                ChannelMsg::Data { .. } | ChannelMsg::Failure => return None,
-                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
-                ChannelMsg::Close => break,
-                _ => {}
+type TmuxRequest = (i16, tokio::sync::oneshot::Sender<bool>);
+
+async fn tmux_control(
+    ssh: Arc<client::Handle<Verify>>,
+    namespace: Option<String>,
+    mut requests: mpsc::Receiver<TmuxRequest>,
+) {
+    // Reuse one non-PTY exec channel during a swipe. Each delta still checks the
+    // attached client's identity and current pane, including after a detach.
+    let command = namespace.map(|namespace| {
+        let probe = include_str!("tmux-status.sh").replace("PH_NAMESPACE", &namespace).replace("PH_SCROLL", "$distance");
+        let script = format!("while IFS= read -r distance; do\nif [ \"$(\n{probe}\n)\" = active ]; then printf 1; else printf 0; fi\ndone");
+        format!("sh -c {}", super::file_upload::quote(&script))
+    });
+    let mut channel: Option<russh::Channel<client::Msg>> = None;
+    loop {
+        let request = if channel.is_some() {
+            match tokio::time::timeout(Duration::from_secs(3), requests.recv()).await {
+                Ok(request) => request,
+                Err(_) => {
+                    if let Some(idle) = channel.take() { let _ = idle.close().await; }
+                    continue;
+                }
             }
+        } else {
+            requests.recv().await
+        };
+        let Some((lines, mut reply)) = request else { break; };
+        let Some(command) = command.as_ref() else { let _ = reply.send(false); continue; };
+        let operation = async {
+            if channel.is_none() {
+                channel = Some(ssh.channel_open_session().await.ok()?);
+                channel.as_ref()?.exec(true, command.as_bytes()).await.ok()?;
+            }
+            let ch = channel.as_mut()?;
+            ch.data_bytes(format!("{lines}\n").into_bytes()).await.ok()?;
+            while let Some(message) = ch.wait().await {
+                match message {
+                    ChannelMsg::Data { data } if data.as_ref() == b"1" => return Some(true),
+                    ChannelMsg::Data { data } if data.as_ref() == b"0" => return Some(false),
+                    ChannelMsg::Data { .. } | ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::Failure => break,
+                    _ => {}
+                }
+            }
+            None
+        };
+        let handled = tokio::select! {
+            _ = reply.closed() => None,
+            result = tokio::time::timeout(Duration::from_secs(3), operation) => result.ok().flatten(),
+        };
+        if handled.is_none() {
+            // A delayed acknowledgement can only belong to the discarded channel.
+            if let Some(stale) = channel.take() { let _ = stale.close().await; }
         }
-        Some(success && answer == b"active\n")
-    };
-    let active = tokio::time::timeout(Duration::from_secs(2), probe).await.ok().flatten().unwrap_or(false);
-    let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
-    active
+        let _ = reply.send(handled.unwrap_or(false));
+    }
+    if let Some(ch) = channel { let _ = ch.close().await; }
 }
 async fn shell(
     ssh: client::Handle<Verify>,
@@ -356,6 +388,9 @@ async fn shell(
     let exit_status = exited.clone();
     tokio::spawn(async move {
         let connection = Arc::new(ssh);
+        let (tmux_requests, receiver) = mpsc::channel(1);
+        let tmux = tmux_control(connection.clone(), namespace, receiver);
+        tokio::pin!(tmux);
         let _parents = parents;
         let staging = Arc::new(super::image_paste::Staging::default());
         let mut uploads = tokio::task::JoinSet::new();
@@ -371,6 +406,7 @@ async fn shell(
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => break,
+                _ = &mut tmux => break,
                 _ = uploads.join_next(), if !uploads.is_empty() => {},
                 _ = expiry.tick(), if uploads.is_empty() => {
                     let staging = staging.clone();
@@ -396,28 +432,12 @@ async fn shell(
                     let result = match input {
                         Some(Input::Bytes(bytes)) => ch.data_bytes(bytes).await,
                         Some(Input::Resize(cols,rows)) => ch.window_change(cols.into(),rows.into(),0,0).await,
-                        Some(Input::TmuxStatus(mut reply)) => {
-                            let connection = connection.clone();
-                            let namespace = namespace.clone();
-                            uploads.spawn(async move {
-                                let active = tokio::select! {
-                                    _ = reply.closed() => return,
-                                    result = async { match namespace { Some(namespace) => tmux_active(&connection, &namespace).await, None => false } } => result,
-                                };
-                                let _ = reply.send(active);
-                            });
+                        Some(Input::TmuxStatus(reply)) => {
+                            let _ = tmux_requests.try_send((0, reply));
                             continue;
                         },
-                        Some(Input::TmuxScroll(lines, mut reply)) => {
-                            let connection = connection.clone();
-                            let namespace = namespace.clone();
-                            uploads.spawn(async move {
-                                let handled = tokio::select! {
-                                    _ = reply.closed() => return,
-                                    result = async { match namespace { Some(namespace) => tmux_scroll(&connection, &namespace, lines).await, None => false } } => result,
-                                };
-                                let _ = reply.send(handled);
-                            });
+                        Some(Input::TmuxScroll(lines, reply)) => {
+                            let _ = tmux_requests.try_send((lines, reply));
                             continue;
                         },
                         Some(Input::Image(mut upload)) => {
