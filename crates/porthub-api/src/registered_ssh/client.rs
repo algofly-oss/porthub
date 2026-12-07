@@ -523,17 +523,7 @@ async fn openssh_interactive_shell() -> anyhow::Result<()> {
 #[ignore = "requires an explicitly configured OpenSSH server and account"]
 async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Result<()> {
     use anyhow::ensure;
-    let socket = tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
-    let mut ssh = client::connect_stream(Arc::default(),socket,Verify {
-        expected:Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),seen:Arc::default(),
-    }).await?;
-    let username=std::env::var("PORTHUB_TEST_OPENSSH_USER")?;
-    if let Ok(password)=std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD") {
-        ensure!(ssh.authenticate_password(username,password).await?.success());
-    } else {
-        let key = russh::keys::load_secret_key(std::env::var("PORTHUB_TEST_OPENSSH_KEY")?,None)?;
-        ensure!(ssh.authenticate_publickey(username,PrivateKeyWithHashAlg::new(Arc::new(key),None)).await?.success());
-    }
+    let ssh = openssh_fixture().await?;
     let staging = super::image_paste::Staging::default();
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2,2).write_to(&mut png,image::ImageFormat::Png)?;
@@ -554,5 +544,53 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     staging.expire(true).await;
     ensure!(sftp.symlink_metadata(&path).await.is_err(),"Clipboard staging must be removed");
     ensure!(sftp.symlink_metadata(path.rsplit_once('/').unwrap().0).await.is_err(),"Empty staging folder must be removed");
+    result
+}
+
+#[cfg(test)]
+async fn openssh_fixture() -> anyhow::Result<client::Handle<Verify>> {
+    let socket = tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
+    let mut ssh = client::connect_stream(Arc::default(),socket,Verify {
+        expected:Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),seen:Arc::default(),
+    }).await?;
+    let username=std::env::var("PORTHUB_TEST_OPENSSH_USER")?;
+    if let Ok(password)=std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD") {
+        anyhow::ensure!(ssh.authenticate_password(username,password).await?.success());
+    } else {
+        let key = russh::keys::load_secret_key(std::env::var("PORTHUB_TEST_OPENSSH_KEY")?,None)?;
+        anyhow::ensure!(ssh.authenticate_publickey(username,PrivateKeyWithHashAlg::new(Arc::new(key),None)).await?.success());
+    }
+    Ok(ssh)
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server, SFTP and Python 3"]
+async fn openssh_workspace_edits_and_detects_conflicts() -> anyhow::Result<()> {
+    use super::workspace::{perform, Operation::*};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let ssh = openssh_fixture().await?;
+    let transfers = super::file_upload::Transfers::new(None);
+    let sftp = super::file_upload::sftp(&ssh).await?;
+    let home = perform(&transfers, &ssh, Root).await?;
+    let dir = format!("{}/.porthub-editor-test-{}", home["path"].as_str().unwrap(), Uuid::new_v4());
+    sftp.create_dir(&dir).await?;
+    let path = format!("{dir}/sample.py");
+    let result = async {
+        sftp.create(&path).await?.close().await?;
+        sftp.write(&path, b"one").await?;
+        let listing = perform(&transfers, &ssh, List {path: dir.clone()}).await?;
+        anyhow::ensure!(listing["entries"] == json!([["sample.py", 1]]));
+        let before = perform(&transfers, &ssh, Read {path: path.clone()}).await?;
+        anyhow::ensure!(before["data"] == STANDARD.encode(b"one"));
+        let save = || Save {path: path.clone(), revision: before["revision"].as_str().unwrap().into(), data: STANDARD.encode(b"two")};
+        perform(&transfers, &ssh, save()).await?;
+        anyhow::ensure!(sftp.read(&path).await? == b"two");
+        anyhow::ensure!(perform(&transfers, &ssh, save()).await.unwrap_err().to_string().contains("changed on the host"));
+        anyhow::ensure!(sftp.read(&path).await? == b"two");
+        anyhow::Ok(())
+    }.await;
+    let _ = sftp.remove_file(&path).await;
+    sftp.remove_dir(dir).await?;
     result
 }

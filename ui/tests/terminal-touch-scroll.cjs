@@ -21,24 +21,36 @@ const {launchBrowser}=require("./browser.cjs");
       </script>`});
     });
     await page.goto("http://localhost:19840");await page.waitForFunction(()=>window.ready);
-    const cdp=await context.newCDPSession(page);
-    async function swipe(start,end){
-      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:140,y:start}]});
-      for(let i=1;i<=8;i++)await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:140,y:start+(end-start)*i/8}]});
-      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-      await page.waitForTimeout(250);
+    const cdp=process.env.REVIEW_BROWSER === "webkit" ? null : await context.newCDPSession(page);
+    async function dispatch(type, points) {
+      if (cdp) return cdp.send("Input.dispatchTouchEvent", {type,touchPoints:points});
+      await page.evaluate(async ({type,points}) => {
+        const event = new Event(type.toLowerCase(), {bubbles:true,cancelable:true});
+        Object.defineProperty(event, "touches", {value:points.map(({x,y})=>({clientX:x,clientY:y}))});
+        document.querySelector("main").dispatchEvent(event);
+        await new Promise(requestAnimationFrame);
+      },{type,points});
     }
-    await swipe(100,300);
+    async function swipe(start,end,checkMotion=false){
+      await dispatch("touchStart",[{x:140,y:start}]);
+      for(let i=1;i<=8;i++)await dispatch("touchMove",[{x:140,y:start+(end-start)*i/8}]);
+      const beforeRelease=await page.evaluate(()=>term.buffer.active.viewportY);
+      if(checkMotion) assert(await page.evaluate(()=>term.buffer.active.viewportY<term.buffer.active.baseY),"history moves while finger is down");
+      await dispatch("touchEnd",[]);
+      await page.waitForTimeout(250);
+      if(checkMotion) assert(await page.evaluate(()=>term.buffer.active.viewportY)<beforeRelease,"a flick coasts after release");
+    }
+    await swipe(100,300,true);
     assert(await page.evaluate(()=>term.buffer.active.viewportY<term.buffer.active.baseY),"swiping down reveals older shell output");
     assert.deepEqual(await page.evaluate(()=>frames),[],"shell scrolling must not type commands");
-    await page.evaluate(async()=>{term.scrollToBottom();tmux=true;requests=[];mount();});
+    await page.evaluate(async()=>{await new Promise(done=>term.write('\x1b[?1049h',done));tmux=true;requests=[];mount();});
     await swipe(100,300);
     assert(await page.evaluate(()=>requests.some(lines=>lines<0)),"tmux mouse-off swipe requests older history");
     await page.evaluate(()=>new Promise(done=>{frames=[];requests=[];term.write('\x1b[?1002h\x1b[?1006h',done)}));
     await swipe(100,300);
     assert(await page.evaluate(()=>frames.some(frame=>frame.startsWith('\x1b[<64;'))),"mouse-aware TUIs receive native wheel reports");
     assert.equal(await page.evaluate(()=>requests.length),0);
-    await page.evaluate(()=>{frames=[];requests=[];mount(false);term.scrollToBottom();});
+    await page.evaluate(async()=>{await new Promise(done=>term.write('\x1b[?1049l',done));frames=[];requests=[];mount(false);term.scrollToBottom();});
     await swipe(100,300);
     assert(await page.evaluate(()=>term.buffer.active.viewportY<term.buffer.active.baseY));
     assert.deepEqual(await page.evaluate(()=>frames),[]);assert.deepEqual(await page.evaluate(()=>requests),[]);

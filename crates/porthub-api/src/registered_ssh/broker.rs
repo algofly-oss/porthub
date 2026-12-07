@@ -419,6 +419,27 @@ pub(super) async fn paste_image(
     stage_image(&session, request).await
 }
 
+pub(super) async fn workspace(
+    State(app): State<Arc<App>>, Path(id): Path<Uuid>, headers: HeaderMap,
+    Json(operation): Json<super::workspace::Operation>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &headers).await?;
+    let session = app.registered_shells.find(owner, id)?;
+    if !session.scope.current(&app, owner).await? { return Err(missing()); }
+    static REQUESTS: Semaphore = Semaphore::const_new(32);
+    let _slot = REQUESTS.try_acquire().map_err(|_| unavailable())?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::File(super::file_upload::Request {
+        actor: "owner".into(), command: super::file_upload::Command::Workspace(operation), reply,
+    })).map_err(|_| unavailable())?;
+    let result = tokio::select! {
+        _ = session.cancel.cancelled() => return Err(unavailable()),
+        result = tokio::time::timeout(Duration::from_secs(40), result) =>
+            result.map_err(|_| ApiError::bad_request("File operation timed out"))?.map_err(|_| unavailable())?,
+    };
+    result.map(Json).map_err(|message| ApiError::bad_request(&message))
+}
+
 pub(super) async fn upload_file(
     State(app): State<Arc<App>>, Path(id): Path<Uuid>, request: axum::extract::Request,
 ) -> ApiResult<Json<Value>> {

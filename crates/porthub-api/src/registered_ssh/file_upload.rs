@@ -16,6 +16,7 @@ static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::ne
 #[serde(deny_unknown_fields)]
 pub struct Begin { name: String, size: usize, directory: Option<String> }
 pub enum Command {
+    Workspace(super::workspace::Operation),
     Begin(Begin), Chunk(Uuid, usize, Bytes), Finish(Uuid), Cancel(Uuid),
 }
 pub struct Request {
@@ -61,10 +62,10 @@ pub async fn execute(ssh: &russh::client::Handle<Verify>, command: String) -> Re
     let _ = channel.close().await;
     result.context("Probe timed out")?
 }
-async fn sftp(ssh: &russh::client::Handle<Verify>) -> Result<Arc<SftpSession>> {
+pub(super) async fn sftp(ssh: &russh::client::Handle<Verify>) -> Result<Arc<SftpSession>> {
     let channel = ssh.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
-    Ok(Arc::new(SftpSession::new(channel.into_stream()).await.context("Enable SFTP on this SSH server to upload files")?))
+    Ok(Arc::new(SftpSession::new(channel.into_stream()).await.context("Enable SFTP on this SSH server for terminal file access")?))
 }
 // A cancelled begin request must not leave a half-created remote artifact.
 struct PendingFile { connection: Arc<SftpSession>, path: Option<String>, directory: Option<String>, armed: bool }
@@ -91,6 +92,7 @@ impl Transfers {
     }
     pub async fn handle(&self, ssh: &russh::client::Handle<Verify>, actor: String, command: Command) -> Result<Value> {
         match command {
+            Command::Workspace(op) => super::workspace::perform(self, ssh, op).await,
             Command::Begin(begin) => self.begin(ssh, actor, begin).await,
             Command::Chunk(id, part, bytes) => {
                 let job = self.job(id, &actor).await?;

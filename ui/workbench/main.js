@@ -1,0 +1,87 @@
+import { initialize, getService, ICommandService, IViewsService, IEditorService, IWorkingCopyService } from "@codingame/monaco-vscode-api";
+import { URI } from "@codingame/monaco-vscode-api/vscode/vs/base/common/uri";
+import { FileSystemProviderErrorCode, createFileSystemProviderError } from "@codingame/monaco-vscode-api/vscode/vs/platform/files/common/files";
+import workbench from "@codingame/monaco-vscode-workbench-service-override";
+import explorer from "@codingame/monaco-vscode-explorer-service-override";
+import configuration from "@codingame/monaco-vscode-configuration-service-override";
+import textmate from "@codingame/monaco-vscode-textmate-service-override";
+import "@codingame/monaco-vscode-javascript-default-extension";
+import "@codingame/monaco-vscode-typescript-basics-default-extension";
+import "@codingame/monaco-vscode-python-default-extension";
+import "@codingame/monaco-vscode-shellscript-default-extension";
+import "@codingame/monaco-vscode-json-default-extension";
+import "@codingame/monaco-vscode-markdown-basics-default-extension";
+import "@codingame/monaco-vscode-html-default-extension";
+import "@codingame/monaco-vscode-css-default-extension";
+import theme from "@codingame/monaco-vscode-theme-service-override";
+import "@codingame/monaco-vscode-theme-defaults-default-extension";
+import { registerCustomProvider } from "@codingame/monaco-vscode-files-service-override";
+import TextMateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
+import EditorWorker from "@codingame/monaco-vscode-api/workers/editor.worker?worker";
+import { sshFiles } from "./provider";
+
+window.MonacoEnvironment = { getWorker: (_, label) => label === "TextMateWorker" ? new TextMateWorker() : new EditorWorker() };
+const status = document.querySelector("#status");
+
+async function start() {
+  const session = new URLSearchParams(location.hash.slice(1)).get("session");
+  if (!session) throw Error("Open Files from a connected terminal.");
+  async function request(payload) {
+    const response = await fetch('/api/ssh-sessions/' + encodeURIComponent(session) + '/workspace', {
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      const detail = result.detail || result.message || "File operation failed";
+      if (/no such file|nosuchfile/i.test(detail)) throw createFileSystemProviderError(detail, FileSystemProviderErrorCode.FileNotFound);
+      throw Error(detail);
+    }
+    return result;
+  }
+  const { path, homeFallback } = await request({op: "root"});
+  const folderUri = URI.from({scheme: "ssh-terminal", path});
+  let copies;
+  registerCustomProvider(folderUri.scheme, sshFiles(request, path, uri => copies?.isDirty(uri)));
+  await initialize({ ...workbench(), ...configuration(), ...explorer(), ...theme(), ...textmate() }, document.querySelector("main"), {
+    workspaceProvider: {workspace: {folderUri}, trusted: false, open: async () => false},
+    configurationDefaults: {
+      "workbench.colorTheme": "Default Dark Modern",
+      "workbench.startupEditor": "none",
+      "workbench.activityBar.location": "hidden",
+      "workbench.statusBar.visible": false,
+      "window.menuBarVisibility": "hidden",
+      "window.commandCenter": false,
+      "editor.minimap.enabled": false,
+      "files.autoSave": "off",
+      "files.hotExit": "off",
+    },
+  });
+  const views = await getService(IViewsService);
+  await views.openView("workbench.explorer.fileView", false);
+  const commands = await getService(ICommandService);
+  const editors = await getService(IEditorService);
+  editors.onDidActiveEditorChange(() => {
+    if (editors.activeEditor && matchMedia("(max-width: 640px)").matches && views.isViewVisible("workbench.explorer.fileView"))
+      void commands.executeCommand("workbench.action.toggleSidebarVisibility");
+  });
+  copies = await getService(IWorkingCopyService);
+  window.addEventListener("message", async event => {
+    if (event.origin !== location.origin || event.source !== parent) return;
+    if (event.data === "porthub-show" && !copies.hasDirty) {
+      const current = await request({op: "root"}).catch(() => null);
+      if (current && current.path !== path && !copies.hasDirty) location.reload();
+    }
+    if (event.data === "porthub-save") void commands.executeCommand("workbench.action.files.save");
+    if (event.data === "porthub-explorer") void commands.executeCommand("workbench.action.toggleSidebarVisibility");
+  });
+  status.remove();
+  parent.postMessage({type: "porthub-folder", path, homeFallback}, location.origin);
+}
+start().catch(error => {
+  status.textContent = error.message + " ";
+  const retry = document.createElement("button");
+  retry.textContent = "Retry";
+  retry.onclick = () => location.reload();
+  status.appendChild(retry);
+});

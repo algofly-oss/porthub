@@ -1660,6 +1660,10 @@ export default function Terminals({ owner, active }) {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
             setSharingId(menuGroup.focus);
           }}
+          onFiles={terminalActions.current.has(menuGroup.focus) ? () => {
+            setLayout(old => ({ ...old, active: menuGroup.id }));
+            terminalActions.current.get(menuGroup.focus)?.toggleFiles();
+          } : undefined}
           onUploadImage={terminalActions.current.has(menuGroup.focus) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));
             terminalActions.current.get(menuGroup.focus)?.chooseImage();

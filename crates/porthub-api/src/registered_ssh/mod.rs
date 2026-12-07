@@ -3,6 +3,7 @@ mod broker;
 mod client;
 mod image_paste;
 mod file_upload;
+mod workspace;
 mod groups;
 mod legacy;
 mod route;
@@ -55,6 +56,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/ssh-sessions/{id}/tmux", get(broker::tmux_status))
         .route("/api/ssh-sessions/{id}/tmux/scroll", axum::routing::post(broker::scroll_tmux))
         .route("/api/ssh-sessions/{id}/image", axum::routing::post(broker::paste_image).layer(DefaultBodyLimit::disable()))
+        .route("/api/ssh-sessions/{id}/workspace", axum::routing::post(broker::workspace).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/api/ssh-sessions/{id}/files", axum::routing::post(broker::upload_file).layer(DefaultBodyLimit::disable()))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(axum::middleware::from_fn(

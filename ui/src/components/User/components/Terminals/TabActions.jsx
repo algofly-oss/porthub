@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconCopy,
+  IconFolder,
   IconPhoto,
   IconShare,
   IconPencil,
@@ -19,6 +20,7 @@ export default function TabActions({
   canShare,
   onShare,
   onUploadImage,
+  onFiles,
   onTmux,
   onDismiss,
   onRename,
@@ -95,6 +97,7 @@ export default function TabActions({
     };
   }, [onDismiss, menu.trigger]);
   const items = [
+    [IconFolder, "Files", onFiles, !onFiles],
     [IconCopy, "Duplicate", onDuplicate, !canDuplicate],
     [IconPencil, "Rename", onRename],
     [IconPhoto, "Upload image", onUploadImage, !onUploadImage],

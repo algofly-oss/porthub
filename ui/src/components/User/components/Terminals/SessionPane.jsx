@@ -2,6 +2,7 @@ import { attachFileDrop } from "./file-drop.mjs";
 import { attachTypingPresence } from "./typing-presence.mjs";
 import { attachTouchScroll } from "./touch-scroll.mjs";
 import { useEffect, useRef, useState } from "react";
+import TerminalFiles from "./TerminalFiles";
 import { Button } from "@/components/ui/button";
 
 import { DEFAULT_FONT_SIZE } from "./layout.mjs";
@@ -26,6 +27,7 @@ function focusTerminal(term) {
 
 export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, children }) {
   const element = useRef(null);
+  const [files, setFiles] = useState("closed");
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
   const missingCallback = useRef(onMissing);
@@ -302,7 +304,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
             setMessage("");
             claim();
             readyTerminal.current = term;
-            terminalActions.current.set(id, { sendTmuxKey, chooseImage });
+            terminalActions.current.set(id, { sendTmuxKey, chooseImage, toggleFiles: () => setFiles(previous => previous === "open" ? "hidden" : "open") });
             if (selected.current) focusTerminal(term);
           }
         } catch {
@@ -372,36 +374,39 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {!message && !copySelection && children}
-      {copySelection && (
-        <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
-          onClick={async () => { if (await writeTerminalClipboard(copySelection)) setCopySelection(null); }}>
-          Copy selection
-        </Button>
-      )}
-      {pasteStatus && <div role="status" className="absolute bottom-3 right-3 z-10 max-w-[90%] rounded-lg bg-zinc-800 px-3 py-2 text-xs text-zinc-200 shadow-sm" onClick={() => setPasteStatus("")}>{pasteStatus}</div>}
-      {message && (
-        <div
-          className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"
-          role="status"
-        >
-          {message}
-          {(phase === "waiting" || phase === "connecting") && (
-            <Button size="sm" variant="ghost" onClick={() => {
-              setPaused(true);
-              setPhase("paused");
-              setMessage("Connection paused.");
-            }}>Cancel</Button>
-          )}
-          {phase === "paused" && (
-            <Button size="sm" variant="ghost" onClick={() => {
-              retries.current = 0;
-              setPaused(false);
-            }}>Reconnect</Button>
-          )}
-        </div>
-      )}
-      <div className="relative m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
+      {files !== "closed" && <TerminalFiles key={id} id={id} visible={files === "open"} onHide={() => setFiles("hidden")} />}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {!message && !copySelection && children}
+        {copySelection && (
+          <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
+            onClick={async () => { if (await writeTerminalClipboard(copySelection)) setCopySelection(null); }}>
+            Copy selection
+          </Button>
+        )}
+        {pasteStatus && <div role="status" className="absolute bottom-3 right-3 z-10 max-w-[90%] rounded-lg bg-zinc-800 px-3 py-2 text-xs text-zinc-200 shadow-sm" onClick={() => setPasteStatus("")}>{pasteStatus}</div>}
+        {message && (
+          <div
+            className="flex items-center justify-between gap-2 bg-zinc-800 px-3 py-1 text-xs text-zinc-200"
+            role="status"
+          >
+            {message}
+            {(phase === "waiting" || phase === "connecting") && (
+              <Button size="sm" variant="ghost" onClick={() => {
+                setPaused(true);
+                setPhase("paused");
+                setMessage("Connection paused.");
+              }}>Cancel</Button>
+            )}
+            {phase === "paused" && (
+              <Button size="sm" variant="ghost" onClick={() => {
+                retries.current = 0;
+                setPaused(false);
+              }}>Reconnect</Button>
+            )}
+          </div>
+        )}
+        <div className="relative m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
+      </div>
     </div>
   );
 }
