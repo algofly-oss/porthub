@@ -17,8 +17,9 @@ export function savedWorkspace(layout, sessions) {
       .filter(
         (session) => ids.has(session.id) && session.hostId && !session.revoked,
       )
-      .map(({ id, hostId, workspaceId, fontSize }) => ({
+      .map(({ id, hostId, workspaceId, fontSize, files }) => ({
         id, hostId, ...(workspaceId && { workspaceId }),
+        ...(files && { files }),
         ...(terminalFontSize(fontSize) !== DEFAULT_FONT_SIZE && { fontSize }),
       })),
   };
@@ -33,13 +34,13 @@ export function recoverSessions(saved, live, hosts) {
       Array.isArray(group?.ids) ? group.ids : [],
     ),
   );
-  const sizes = new Map();
+  const preferences = new Map();
   const lost = [];
   for (const ref of Array.isArray(saved?.sessionRefs)
     ? saved.sessionRefs
     : []) {
     if (members.has(ref?.id))
-      sizes.set(ref.workspaceId || ref.id, terminalFontSize(ref.fontSize));
+      preferences.set(ref.workspaceId || ref.id, {fontSize: terminalFontSize(ref.fontSize), ...(ref.files && {files: ref.files})});
     const host = allowed.get(ref?.hostId);
     if (
       !host ||
@@ -59,7 +60,8 @@ export function recoverSessions(saved, live, hosts) {
     });
   }
   return [...live, ...lost].map(session => ({
-    ...session, fontSize: sizes.get(session.workspaceId || session.id) ?? terminalFontSize(saved?.newTerminalFontSize),
+    ...session, fontSize: terminalFontSize(saved?.newTerminalFontSize),
+    ...preferences.get(session.workspaceId || session.id),
   }));
 }
 

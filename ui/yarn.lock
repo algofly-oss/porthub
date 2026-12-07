@@ -1131,6 +1131,13 @@
   dependencies:
     "@codingame/monaco-vscode-api" "41.0.0"
 
+"@codingame/monaco-vscode-rust-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-rust-default-extension/-/monaco-vscode-rust-default-extension-41.0.0.tgz#93f39727566a638a016f48f7563d716f1117ee7e"
+  integrity sha512-MVsPfAlRBRG+sKJ+chuRyeAHNTUTRTVjfdg8V+Wa4c73+GosjRAlUEOk6/dTzBdch94OkM1PX6MvFDQFx8Fozg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
 "@codingame/monaco-vscode-shellscript-default-extension@41.0.0":
   version "41.0.0"
   resolved "https://registry.npmjs.org/@codingame/monaco-vscode-shellscript-default-extension/-/monaco-vscode-shellscript-default-extension-41.0.0.tgz#f4376bb544a4863a5d2feb4fc5c55b642febc76a"

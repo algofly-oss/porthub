@@ -528,6 +528,7 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2,2).write_to(&mut png,image::ImageFormat::Png)?;
     let mut bytes = png.into_inner();
+    let small_png = axum::body::Bytes::copy_from_slice(&bytes);
     bytes.resize(super::image_paste::LIMIT,0);
     ensure!(super::image_paste::extension(&bytes)? == "png");
     let path = staging.upload(&ssh,bytes.clone().into(),"png").await?;
@@ -537,6 +538,10 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     let result = async {
         ensure!(path.starts_with("/tmp/") || path.starts_with("/private/tmp/"),"image must be in the remote temporary directory");
         ensure!(sftp.metadata(path.rsplit_once('/').unwrap().0).await?.permissions.unwrap_or_default() & 0o777 == 0o700);
+        for _ in 0..6 {
+            let next = staging.upload(&ssh, small_png.clone(), "png").await?;
+            ensure!(sftp.read(next).await? == small_png.as_ref());
+        }
         ensure!(sftp.read(&path).await? == bytes);
         ensure!(sftp.metadata(&path).await?.permissions.unwrap_or_default() & 0o777 == 0o600);
         anyhow::Ok(())

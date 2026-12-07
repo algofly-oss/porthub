@@ -45,9 +45,14 @@ const { launchBrowser } = require("./browser.cjs");
     assert.equal(await page.evaluate(()=>sent.length),2);
     await page.evaluate(()=>{fail=false;hold=true;pasteFile();});
     await page.waitForFunction(()=>!!window.release);
+    await page.evaluate(()=>{for(let size=21;size<=26;size++)pasteFile(size);hold=false;release();});
+    await page.waitForFunction(()=>sent.length===9);
+    assert.deepEqual(await page.evaluate(()=>uploads.slice(-7).map(file=>file.size)),[20,21,22,23,24,25,26]);
+    await page.evaluate(()=>{release=null;hold=true;pasteFile();pasteFile();});
+    await page.waitForFunction(()=>!!window.release);
     await page.evaluate(()=>{controller.abort();release();});
     await page.waitForTimeout(30);
-    assert.equal(await page.evaluate(()=>sent.length),2);
+    assert.equal(await page.evaluate(()=>sent.length),9);
     assert(!await page.evaluate(()=>sent.some(value=>value.includes('\x16'))));
     console.log("PASS xterm image bracketed paste, ordinary text, 50 MB limit, failed upload and cancelled terminal");
   } finally {await browser.close();}

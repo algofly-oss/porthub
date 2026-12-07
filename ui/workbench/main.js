@@ -8,6 +8,7 @@ import languages from "@codingame/monaco-vscode-languages-service-override";
 import textmate from "@codingame/monaco-vscode-textmate-service-override";
 import "@codingame/monaco-vscode-javascript-default-extension";
 import "@codingame/monaco-vscode-typescript-basics-default-extension";
+import "@codingame/monaco-vscode-rust-default-extension";
 import "@codingame/monaco-vscode-python-default-extension";
 import "@codingame/monaco-vscode-shellscript-default-extension";
 import "@codingame/monaco-vscode-json-default-extension";
@@ -19,13 +20,15 @@ import "@codingame/monaco-vscode-theme-defaults-default-extension";
 import { registerCustomProvider } from "@codingame/monaco-vscode-files-service-override";
 import TextMateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
 import EditorWorker from "@codingame/monaco-vscode-api/workers/editor.worker?worker";
+import { openTerminalPanel } from "./terminal-panel";
 import { sshFiles } from "./provider";
 
 window.MonacoEnvironment = { getWorker: (_, label) => label === "TextMateWorker" ? new TextMateWorker() : new EditorWorker() };
 const status = document.querySelector("#status");
 
 async function start() {
-  const session = new URLSearchParams(location.hash.slice(1)).get("session");
+  const params = new URLSearchParams(location.hash.slice(1));
+  const session = params.get("session");
   if (!session) throw Error("Open Files from a connected terminal.");
   async function request(payload) {
     const response = await fetch('/api/ssh-sessions/' + encodeURIComponent(session) + '/workspace', {
@@ -51,6 +54,7 @@ async function start() {
       "workbench.startupEditor": "none",
       "workbench.activityBar.location": "hidden",
       "workbench.statusBar.visible": false,
+      "workbench.layoutControl.enabled": false,
       "window.menuBarVisibility": "hidden",
       "window.commandCenter": false,
       "editor.minimap.enabled": false,
@@ -60,13 +64,22 @@ async function start() {
     },
   });
   const views = await getService(IViewsService);
+  await openTerminalPanel(views, Number(params.get("terminalHeight")));
   await views.openView("workbench.explorer.fileView", false);
   const commands = await getService(ICommandService);
   const editors = await getService(IEditorService);
   editors.onDidActiveEditorChange(() => {
+    const file = editors.activeEditor?.resource;
+    parent.postMessage({type: "porthub-active-file", path: file?.scheme === folderUri.scheme ? file.path : null}, location.origin);
     if (editors.activeEditor && matchMedia("(max-width: 640px)").matches && views.isViewVisible("workbench.explorer.fileView"))
       void commands.executeCommand("workbench.action.toggleSidebarVisibility");
   });
+  const previous = params.get("file");
+  if (previous?.startsWith(path.replace(/\/$/, "") + "/")) {
+    const resource = folderUri.with({path: previous});
+    const stat = await request({op: "stat", path: previous}).catch(() => null);
+    if (stat?.type === 1) await editors.openEditor({resource, options: {pinned: true}}).catch(() => {});
+  }
   copies = await getService(IWorkingCopyService);
   window.addEventListener("message", async event => {
     if (event.origin !== location.origin || event.source !== parent) return;
@@ -74,6 +87,7 @@ async function start() {
       const current = await request({op: "root"}).catch(() => null);
       if (current && current.path !== path && !copies.hasDirty) location.reload();
     }
+    if (event.data === "porthub-terminal") await views.openView("porthub.terminal", false);
     if (event.data === "porthub-save") void commands.executeCommand("workbench.action.files.save");
     if (event.data === "porthub-explorer") void commands.executeCommand("workbench.action.toggleSidebarVisibility");
   });

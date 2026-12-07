@@ -637,6 +637,10 @@ export default function Terminals({ owner, active }) {
     }));
     setRename(null);
   }
+  function changeFiles(id, update) {
+    setSessions(all => all.map(session => session.id === id
+      ? { ...session, files: { ...session.files, ...update } } : session));
+  }
   function fontControls(id, inMenu = false) {
     const size = terminalFontSize(byId.get(id)?.fontSize);
     const change = delta => setSessions(all => all.map(session => {
@@ -743,6 +747,7 @@ export default function Terminals({ owner, active }) {
           setSessions((old) => [
             ...old.filter((s) => s.id !== missingId && s.id !== data.id),
             { ...data, workspaceId: data.workspaceId || payload.workspaceId,
+              files: missingId ? old.find(s => s.id === missingId)?.files : undefined,
               fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : newTerminalFontSize },
           ]);
           setLayout((old) =>
@@ -1610,6 +1615,8 @@ export default function Terminals({ owner, active }) {
                       ) : (
                         <SessionPane
                           id={id}
+                          files={byId.get(id)?.files}
+                          onFilesChange={update => changeFiles(id, update)}
                           fontSize={terminalFontSize(byId.get(id)?.fontSize)}
                           colors={
                             terminalTheme(
@@ -1662,7 +1669,7 @@ export default function Terminals({ owner, active }) {
           }}
           onFiles={terminalActions.current.has(menuGroup.focus) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));
-            terminalActions.current.get(menuGroup.focus)?.toggleFiles();
+            changeFiles(menuGroup.focus, {open: !byId.get(menuGroup.focus)?.files?.open});
           } : undefined}
           onUploadImage={terminalActions.current.has(menuGroup.focus) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));

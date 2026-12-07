@@ -25,9 +25,12 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, children }) {
+export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, children }) {
   const element = useRef(null);
-  const [files, setFiles] = useState("closed");
+  const showFiles = files?.open === true;
+  const [filesMounted, setFilesMounted] = useState(false);
+  const [terminalBounds, setTerminalBounds] = useState(null);
+  useEffect(() => { if (showFiles && visible) setFilesMounted(true); }, [showFiles, visible]);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
   const missingCallback = useRef(onMissing);
@@ -37,6 +40,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
   const visiblePane = useRef(visible);
   const mountedTerminal = useRef(null);
   const measureTerminal = useRef(null);
+  const claimViewport = useRef(null);
   const releaseViewport = useRef(null);
   const currentFontSize = useRef(fontSize);
   useEffect(() => {
@@ -126,6 +130,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
       let lastSize;
       let followsRemoteSize = false;
       let ownsViewport = false;
+      let pendingClaim = false;
       let supportsRelease = false;
       let supportsViewportUpdates = false;
       let lastClaim = -Infinity;
@@ -149,9 +154,14 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
         if (!disposed && proposed) sendSize(proposed.cols, proposed.rows, !supportsViewportUpdates);
       }
       function measure(claimSize = false) {
+        if (claimSize) pendingClaim = true;
         if (!element.current?.clientWidth || !element.current?.clientHeight) return;
         const proposed = fit.proposeDimensions();
         if (!proposed) return;
+        // On refresh the file workbench may still be laying out the terminal.
+        // Register this viewer with the broker as soon as it has usable bounds.
+        claimSize = pendingClaim;
+        pendingClaim = false;
         const { cols, rows } = proposed;
         if (!followsRemoteSize) fit.fit();
         // Curses replays can start mid-screen or contain output from an older
@@ -168,6 +178,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
         }
       }
       function release() {
+        pendingClaim = false;
         ownsViewport = false;
         clearTimeout(recoveryTimer);
         probingSince = null;
@@ -191,6 +202,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) release();
       }, {signal: controller.signal});
+      claimViewport.current = claim;
       measureTerminal.current = measure;
       function scheduleMeasure() {
         if (disposed || frame) return;
@@ -304,7 +316,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
             setMessage("");
             claim();
             readyTerminal.current = term;
-            terminalActions.current.set(id, { sendTmuxKey, chooseImage, toggleFiles: () => setFiles(previous => previous === "open" ? "hidden" : "open") });
+            terminalActions.current.set(id, { sendTmuxKey, chooseImage });
             if (selected.current) focusTerminal(term);
           }
         } catch {
@@ -357,6 +369,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
       terminalActions.current.delete(id);
       readyTerminal.current = null;
       measureTerminal.current = null;
+      claimViewport.current = null;
       releaseViewport.current = null;
       mountedTerminal.current = null;
       clearTimeout(timer);
@@ -374,8 +387,13 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {files !== "closed" && <TerminalFiles key={id} id={id} visible={files === "open"} onHide={() => setFiles("hidden")} />}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {(filesMounted || (showFiles && visible)) && <TerminalFiles key={id} id={id} visible={showFiles}
+        settings={files} onChange={onFilesChange} onBounds={setTerminalBounds}
+        onResizeEnd={() => claimViewport.current?.()} />}
+      <div data-live-terminal className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        style={showFiles ? terminalBounds
+          ? {position: "absolute", ...terminalBounds, background: colors.background}
+          : {display: "none"} : undefined}>
         {!message && !copySelection && children}
         {copySelection && (
           <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
