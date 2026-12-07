@@ -426,15 +426,24 @@ export default function Terminals({ owner, active }) {
     if (!owner) return;
     let alive = true;
     const controller = new AbortController();
+    // WebKit can wake a pending sync after beforeunload, while XHR is already
+    // forbidden. A new frame resumes it if navigation is cancelled.
+    let leaving;
+    const beforeUnload = () => {
+      leaving = new Promise(resolve => requestAnimationFrame(resolve)).then(() => { leaving = null; });
+    };
+    window.addEventListener("beforeunload", beforeUnload);
     const endpoint = "/api/auth/ui-state/terminals";
     const config = { signal: controller.signal };
     const sync = new WorkspaceSync({
       read: async () => {
+        if (leaving) await leaving;
         const { data } = await axios.get(endpoint, config);
         if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
         return data;
       },
       write: async value => {
+        if (leaving) await leaving;
         const { data } = await axios.put(endpoint, value, config);
         if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
         clearTerminalBrowserState(owner);
@@ -493,6 +502,7 @@ export default function Terminals({ owner, active }) {
       sync.close();
       controller.abort();
       clearInterval(timer);
+      window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("online", refresh);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
