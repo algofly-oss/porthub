@@ -7,7 +7,7 @@ from unittest import mock
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
-from executor import Executor, Store, errors
+from executor import Executor, Store, errors, PrivateEndpoints
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
@@ -192,6 +192,13 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                     "[DONE]" if mode == "slow-prefill" else '"error"', content
                 )
         self.assertEqual(len(self.calls), 2)
+
+    def test_registered_network_accepts_only_literal_worker_addresses(self):
+        registry = PrivateEndpoints({self.url: ""}, ["10.203.11.0/24"])
+        self.assertIn("http://10.203.11.10:18181/v1", registry)
+        self.assertNotIn("http://10.203.12.10:18181/v1", registry)
+        self.assertNotIn("http://unregistered.example/v1", registry)
+        self.assertNotIn("http://10.203.11.10.attacker.example/v1", registry)
 
     async def test_capability_privacy_and_config_revision(self):
         body = {

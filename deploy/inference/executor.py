@@ -10,6 +10,7 @@ import time
 from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web
@@ -24,6 +25,23 @@ STYLES = {
 
 
 SITE = web.AppKey("site", str)
+
+
+class PrivateEndpoints(dict):
+    """Operator-registered URLs and literal worker IPs on approved private networks."""
+
+    def __init__(self, fixed, cidrs=()):
+        super().__init__(fixed)
+        self.networks = tuple(ipaddress.ip_network(c) for c in cidrs if c)
+
+    def __contains__(self, url):
+        if super().__contains__(url):
+            return True
+        try:
+            address = ipaddress.ip_address(urlsplit(url).hostname or "")
+        except ValueError:
+            return False
+        return any(address in subnet for subnet in self.networks)
 
 
 class CloudResolver(ThreadedResolver):
@@ -322,7 +340,6 @@ class Executor:
         if not key and p["local"] and self.private.get(p["url"]):
             key = Path(self.private[p["url"]]).read_text().strip()
         if not p["local"]:
-            from urllib.parse import urlsplit
 
             host = urlsplit(p["url"]).hostname
             try:
@@ -696,7 +713,10 @@ async def limited(response, limit):
 async def serve():
     os.umask(0o077)
     state = Path(os.environ["PH_INFERENCE_STATE"])
-    registry = json.loads(os.getenv("PH_PRIVATE_ENDPOINTS", "{}"))
+    registry = PrivateEndpoints(
+        json.loads(os.getenv("PH_PRIVATE_ENDPOINTS", "{}")),
+        os.getenv("PH_PRIVATE_CIDRS", "").split(","),
+    )
     service = Executor(
         Store(state),
         registry,
