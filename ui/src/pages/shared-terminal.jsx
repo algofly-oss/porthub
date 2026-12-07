@@ -319,9 +319,9 @@ export default function GuestTerminal() {
           onClick={() => { setTmuxMenu(null); interrupt.current?.(); }}>Send Ctrl+C</button>
         <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
           onClick={() => { setTmuxMenu(null); chooseImage.current?.(); }}>Upload image</button>
-        {tmuxMenu.tmux && [["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
-          <button key={key} type="button" role="menuitem"
-            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+        {[["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
+          <button key={key} type="button" role="menuitem" disabled={!tmuxMenu.tmux}
+            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm enabled:hover:bg-accent disabled:opacity-50"
             onClick={() => { tmuxInput.current?.(key); setTmuxMenu(null); }}>
             {label}<kbd className="text-xs text-muted-foreground">Ctrl+B {key}</kbd>
           </button>)}

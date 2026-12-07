@@ -9,6 +9,10 @@ const { launchBrowser } = require("./browser.cjs");
     const { makeDemoData, handleDemoRequest } = await import("../src/shared/demo/data.mjs");
     const demo = makeDemoData();
     const session = {id:"fixture",hostId:"machine",workspaceId:"project",name:"SSH project"};
+    const sessions = [session];
+    const uploaded = [];
+    let finishListing;
+    const firstListing = new Promise(resolve => { finishListing = resolve; });
     demo.uiState = {terminals:{revision:1,state:{titles:{},recent:{},layout:{
       active:"project", sessionRefs:[session], groups:[{id:"project",ids:["project"],focus:"project",split:false}]
     }}}};
@@ -16,19 +20,34 @@ const { launchBrowser } = require("./browser.cjs");
       const req = route.request(), path = new URL(req.url()).pathname;
       let json;
       if (path === "/api/ssh-hosts") json = {hosts:[{id:"machine",name:"SSH project",hasCredentials:true}],machines:[],groups:[]};
-      else if (path === "/api/ssh-sessions") json = {sessions:[session]};
+      else if (path === "/api/ssh-sessions" && req.method() === "POST") {
+        const body = req.postDataJSON();
+        assert.equal(body.hostId, session.hostId);
+        json = {...session, id:"second", workspaceId:body.workspaceId};
+        sessions.push(json);
+      } else if (path === "/api/ssh-sessions") json = {sessions};
+      else if (path === "/api/ssh-sessions/fixture/files") {
+        const action = new URL(req.url()).searchParams.get("action");
+        if (action === "begin") {
+          uploaded.push(req.postDataJSON());
+          json = {id:"job",chunkSize:128,parallel:4,directory:uploaded.at(-1).directory};
+        } else json = action === "finish" ? {path:"/project/media/image.png"} : {accepted:true};
+      }
       else {
         try { json = handleDemoRequest(demo,req.method().toLowerCase(),req.url(),req.postDataJSON() || {}); }
         catch { json = {}; }
       }
       await route.fulfill({json:json ?? {}});
     });
-    const claimedSizes = [];
+    const claimedSizes = [], input = [];
     let connections = 0;
     await page.routeWebSocket("**/api/ssh-sessions/*/stream", ws => {
       connections++;
       ws.onMessage(message => {
-        if (typeof message !== "string") return;
+        if (typeof message !== "string") {
+          input.push({id: new URL(ws.url()).pathname.split("/").at(-2), text: Buffer.from(message).toString()});
+          return;
+        }
         const event = JSON.parse(message);
         if (event.type === "resize") claimedSizes.push(event);
         if (["resize", "update_viewport"].includes(event.type)) ws.send(JSON.stringify({...event, type:"size"}));
@@ -42,10 +61,13 @@ const { launchBrowser } = require("./browser.cjs");
       const body = route.request().postDataJSON();
       let result;
       if (body.op === "root") result = {path:"/project"};
-      else if (body.path !== "/project" && body.path !== "/project/network.rs") {
+      else if (body.path !== "/project" && !["/project/network.rs","/project/media"].includes(body.path)) {
         return route.fulfill({status:400,json:{detail:"No such file"}});
-      } else if (body.op === "list") result = {entries:[["network.rs",1]]};
-      else if (body.op === "stat") result = {type:body.path === "/project" ? 2 : 1,mtime:1000,ctime:0,size:contents.length};
+      } else if (body.op === "list") {
+        await firstListing;
+        result = {entries:body.path === "/project" ? [["network.rs",1],["media",2]] : []};
+      }
+      else if (body.op === "stat") result = {type:body.path === "/project/network.rs" ? 1 : 2,mtime:1000,ctime:0,size:contents.length};
       else if (body.op === "read") result = {data:Buffer.from(contents).toString("base64"),revision};
       else if (body.op === "save") {
         if (body.revision !== revision) return route.fulfill({status:400,json:{detail:"File changed on the host"}});
@@ -65,7 +87,34 @@ const { launchBrowser } = require("./browser.cjs");
     assert.equal(await page.locator("iframe[title='Terminal file explorer and editor']").count(),0);
     await open();
     const editor = page.frameLocator("iframe[title='Terminal file explorer and editor']");
+    await editor.getByRole("status").filter({hasText:"Loading files"}).waitFor();
+    assert.equal(await editor.getByRole("treeitem").count(), 0, "the pending SSH directory does not look empty or broken");
+    finishListing();
     const file = editor.getByRole("treeitem", {name:/network\.rs/});
+    await file.waitFor();
+    const saveTool = page.getByRole("button",{name:"Save active file"});
+    const opacity = () => saveTool.evaluate(el => getComputedStyle(el.parentElement).opacity);
+    if (await page.evaluate(() => matchMedia("(hover:hover)").matches)) {
+      await page.mouse.move(1,1);
+      assert.equal(await opacity(), "0");
+      await saveTool.hover();
+      assert.equal(await opacity(), "1");
+    } else {
+      assert.equal(await opacity(), "1", "touch users can reach the file actions");
+    }
+    await page.waitForFunction(() => {
+      const doc = document.querySelector("iframe[title]").contentDocument;
+      const label = doc.querySelector(".rust-lang-file-icon, .rs-ext-file-icon");
+      return label && doc.defaultView.getComputedStyle(label, "::before").backgroundImage.includes("rust");
+    });
+    const folder = editor.getByRole("treeitem",{name:/media/});
+    await folder.evaluate(row => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["image contents"], "image.png", {type:"image/png"}));
+      row.querySelector(".label-name").dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    });
+    await page.getByText("Upload complete",{exact:true}).waitFor();
+    assert.deepEqual(uploaded,[{name:"image.png",size:14,directory:"/project/media",explorer:true}]);
     if (mobile) await file.tap();
     else await file.dblclick();
     const text = editor.locator(".monaco-editor .view-line").filter({hasText:"hello from SSH"}).first();
@@ -132,7 +181,39 @@ const { launchBrowser } = require("./browser.cjs");
     assert(Math.abs((await terminal.boundingBox()).height - previousHeight) < 12, "restored terminal uses its saved size");
     for (let i = 0; i < 40 && claimedSizes.length === previousClaims; i++) await page.waitForTimeout(50);
     assert(claimedSizes.length > previousClaims, "the restored live terminal claims its actual viewport");
+    const original = page.locator('[data-ssh-pane="fixture"]');
+    await editor.getByRole("button",{name:"New terminal on this machine",exact:false}).click();
+    await original.locator('[data-terminal-session="second"]').waitFor();
+    assert.equal(await original.locator('[data-terminal-session="fixture"]').isVisible(), false);
+    await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().waitFor();
+    await original.locator('[data-terminal-session="second"] textarea').focus();
+    await page.keyboard.type("x");
+    await page.waitForTimeout(100);
+    assert.deepEqual(input.filter(frame => frame.text === "x").map(frame => frame.id), ["second"]);
+    const secondKey = sessions.find(s => s.id === "second").workspaceId;
+    for (let i = 0; i < 100 && !demo.uiState.terminals.state.layout.sessionRefs.some(s => s.files?.shell === secondKey); i++)
+      await page.waitForTimeout(50);
+    await page.reload();
+    await original.locator('[data-terminal-session="second"]').waitFor();
+    await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().waitFor();
+    const count = connections;
+    await editor.getByRole("button",{name:"Switch terminal",exact:false}).click();
+    await editor.getByRole("option",{name:/SSH project \(1\)/}).click();
+    await original.locator('[data-terminal-session="fixture"]').waitFor();
+    assert.equal(connections, count, "switching shells preserves their streams");
+    if (!mobile && browser.browserType().name() === "chromium") {
+      const tab = page.locator('[data-ssh-group="second"]');
+      const start = await tab.boundingBox(), dest = await page.locator('iframe[title]').boundingBox();
+      await page.mouse.move(start.x + start.width/2, start.y + start.height/2);
+      await page.mouse.down();
+      const x = dest.x + dest.width - 25, y = dest.y + dest.height/3;
+      await page.mouse.move(x,y,{steps:20});
+      await page.mouse.move(x-1,y);
+      await page.locator('[data-drop-side="right"]').waitFor();
+      await page.mouse.up();
+      await page.getByRole("separator",{name:/Resize/}).waitFor();
+    }
     assert.deepEqual(errors, [], "the workbench runs without uncaught errors");
-    console.log("PASS full-height explorer, Rust colors, live terminal sizing, file save and refresh");
+    console.log("PASS explorer loading, icons, folder upload, shell creation and switching, file save and refresh");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,5 +1,5 @@
 import { registerCustomView, ViewContainerLocation, Parts } from "@codingame/monaco-vscode-workbench-service-override";
-import { IWorkbenchLayoutService, getService } from "@codingame/monaco-vscode-api";
+import { IWorkbenchLayoutService, IQuickInputService, getService } from "@codingame/monaco-vscode-api";
 
 export async function openTerminalPanel(views, initialHeight) {
   const layout = await getService(IWorkbenchLayoutService);
@@ -12,8 +12,23 @@ export async function openTerminalPanel(views, initialHeight) {
       ? {left: rect.left, top: rect.top, width: rect.width, height: rect.height}
       : null}, location.origin);
   }
+  let shells = [];
+  window.addEventListener("message", event => {
+    if (event.source === parent && event.origin === location.origin && event.data?.type === "porthub-panel-shells")
+      shells = event.data.shells;
+  });
   registerCustomView({
     id, name: "Terminal", location: ViewContainerLocation.Panel, canMoveView: false,
+    actions: [
+      {id: "porthub.newTerminal", title: "New terminal on this machine", icon: "add", order: 1,
+        run: () => parent.postMessage({type: "porthub-new-terminal"}, location.origin)},
+      {id: "porthub.switchTerminal", title: "Switch terminal", icon: "listSelection", order: 2,
+        async run() {
+          const picker = await getService(IQuickInputService);
+          const selected = await picker.pick(shells, {placeHolder: "Switch terminal", activeItem: shells.find(shell => shell.active)});
+          if (selected) parent.postMessage({type: "porthub-select-terminal", id: selected.id}, location.origin);
+        }},
+    ],
     renderBody(container) {
       body = container;
       body.style.height = "100%";

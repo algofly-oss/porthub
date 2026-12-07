@@ -599,3 +599,33 @@ async fn openssh_workspace_edits_and_detects_conflicts() -> anyhow::Result<()> {
     sftp.remove_dir(dir).await?;
     result
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server and SFTP"]
+async fn openssh_explorer_drop_uploads_into_chosen_directory() -> anyhow::Result<()> {
+    use super::file_upload::{sftp, Command, Transfers};
+    let ssh = openssh_fixture().await?;
+    let client = sftp(&ssh).await?;
+    let directory = format!("{}/.porthub-drop-test-{}", client.canonicalize(".").await?, Uuid::new_v4());
+    client.create_dir(&directory).await?;
+    let transfers = Transfers::new(None);
+    let destination = format!("{directory}/example.png");
+    let result = async {
+        let begin = serde_json::from_value(json!({
+            "name": "example.png", "size": 3, "directory": directory, "explorer": true
+        }))?;
+        let job = transfers.handle(&ssh, "owner".into(), Command::Begin(begin)).await?;
+        let id = Uuid::parse_str(job["id"].as_str().unwrap())?;
+        anyhow::ensure!(job["attachment"] == false);
+        transfers.handle(&ssh, "owner".into(), Command::Chunk(id, 0, axum::body::Bytes::from_static(b"abc"))).await?;
+        let response = transfers.handle(&ssh, "owner".into(), Command::Finish(id)).await?;
+        anyhow::ensure!(response["path"] == destination && response["attach"] == false);
+        anyhow::ensure!(client.read(&destination).await? == b"abc");
+        anyhow::Ok(())
+    }.await;
+    transfers.expire(true).await;
+    let _ = client.remove_file(destination).await;
+    client.remove_dir(directory).await?;
+    result
+}

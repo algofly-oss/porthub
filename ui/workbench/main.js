@@ -21,6 +21,8 @@ import { registerCustomProvider } from "@codingame/monaco-vscode-files-service-o
 import TextMateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
 import EditorWorker from "@codingame/monaco-vscode-api/workers/editor.worker?worker";
 import { openTerminalPanel } from "./terminal-panel";
+import "./material-icons";
+import { enableExplorerDrop } from "./explorer-drop";
 import { sshFiles } from "./provider";
 
 window.MonacoEnvironment = { getWorker: (_, label) => label === "TextMateWorker" ? new TextMateWorker() : new EditorWorker() };
@@ -45,11 +47,24 @@ async function start() {
   }
   const { path, homeFallback } = await request({op: "root"});
   const folderUri = URI.from({scheme: "ssh-terminal", path});
+  // Prime the provider before Code opens the tree. A slow SSH listing should
+  // keep the loading state visible, and a failed listing should offer Retry.
+  const initial = new Map(await Promise.all(["stat", "list"].map(async op =>
+    [op, await request({op, path})])));
+  function fileRequest(payload) {
+    if (payload.path === path && initial.has(payload.op)) {
+      const result = initial.get(payload.op);
+      initial.delete(payload.op);
+      return Promise.resolve(result);
+    }
+    return request(payload);
+  }
   let copies;
-  registerCustomProvider(folderUri.scheme, sshFiles(request, path, uri => copies?.isDirty(uri)));
+  registerCustomProvider(folderUri.scheme, sshFiles(fileRequest, path, uri => copies?.isDirty(uri)));
   await initialize({ ...workbench(), ...configuration(), ...explorer(), ...theme(), ...languages(), ...textmate() }, document.querySelector("main"), {
     workspaceProvider: {workspace: {folderUri}, trusted: false, open: async () => false},
     configurationDefaults: {
+      "workbench.iconTheme": "material-icon-theme",
       "workbench.colorTheme": "Default Dark Modern",
       "workbench.startupEditor": "none",
       "workbench.activityBar.location": "hidden",
@@ -66,6 +81,7 @@ async function start() {
   const views = await getService(IViewsService);
   await openTerminalPanel(views, Number(params.get("terminalHeight")));
   await views.openView("workbench.explorer.fileView", false);
+  await enableExplorerDrop(path);
   const commands = await getService(ICommandService);
   const editors = await getService(IEditorService);
   editors.onDidActiveEditorChange(() => {
@@ -87,6 +103,7 @@ async function start() {
       const current = await request({op: "root"}).catch(() => null);
       if (current && current.path !== path && !copies.hasDirty) location.reload();
     }
+    if (event.data === "porthub-refresh-files") void commands.executeCommand("workbench.files.action.refreshFilesExplorer");
     if (event.data === "porthub-terminal") await views.openView("porthub.terminal", false);
     if (event.data === "porthub-save") void commands.executeCommand("workbench.action.files.save");
     if (event.data === "porthub-explorer") void commands.executeCommand("workbench.action.toggleSidebarVisibility");

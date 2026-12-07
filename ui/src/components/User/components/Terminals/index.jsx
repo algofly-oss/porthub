@@ -413,6 +413,15 @@ export default function Terminals({ owner, active }) {
     hosts.find(
       (h) => h.id === sessions.find((s) => s.id === menuGroup.focus)?.hostId,
     );
+  const [shellSlots, setShellSlots] = useState({});
+  const registerSlot = useCallback((id, node) => setShellSlots(old => {
+    if (old[id] === node || (!node && !old[id])) return old;
+    const next = {...old};
+    if (node) next[id] = node;
+    else delete next[id];
+    return next;
+  }), []);
+  const [layoutDragging, setLayoutDragging] = useState(false);
   const [drop, setDrop] = useState(null),
     tabstrip = useRef(null),
     draggedGroup = useRef(null),
@@ -709,6 +718,7 @@ export default function Terminals({ owner, active }) {
     requestId = newRequestId(),
     trust,
     missingId = null,
+    panelId = null,
   ) {
     if (activeConnection.current || !ready) return;
     if (target.hasCredentials === false) {
@@ -755,7 +765,8 @@ export default function Terminals({ owner, active }) {
           if (!missingId) touchHost(target);
           else clearRecoveryTimer(missingId);
           setSessions((old) => [
-            ...old.filter((s) => s.id !== missingId && s.id !== data.id),
+            ...old.filter((s) => s.id !== missingId && s.id !== data.id).map(s => s.id === panelId
+              ? {...s, files: {...s.files, shell: data.workspaceId || payload.workspaceId}} : s),
             { ...data, workspaceId: data.workspaceId || payload.workspaceId,
               files: missingId ? old.find(s => s.id === missingId)?.files : undefined,
               fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : newTerminalFontSize },
@@ -775,7 +786,7 @@ export default function Terminals({ owner, active }) {
                           split: false,
                         },
                       ],
-                  active:
+                  active: panelId ? old.active :
                     old.groups.find((g) => g.ids.includes(data.id))?.id ||
                     data.id,
                 },
@@ -807,7 +818,7 @@ export default function Terminals({ owner, active }) {
               });
               continue;
             }
-            setChallenge({ ...detail, target, requestId, missingId });
+            setChallenge({ ...detail, target, requestId, missingId, panelId });
             return;
           }
           if (
@@ -1035,6 +1046,18 @@ export default function Terminals({ owner, active }) {
       },
     };
   }
+  const panelGuests = new Map();
+  const projected = new Map();
+  const shownIds = new Set(group?.split ? group.ids : [group?.focus]);
+  for (const id of shownIds) {
+    const owner = byId.get(id);
+    if (!active || !owner?.files?.open || !owner.files.shell || !shellSlots[id]) continue;
+    const guest = sessions.find(s => (s.workspaceId || s.id) === owner.files.shell && s.hostId === owner.hostId);
+    if (!guest || guest.recovering || guest.revoked || shownIds.has(guest.id) || projected.has(guest.id)) continue;
+    panelGuests.set(id, guest.id);
+    projected.set(guest.id, shellSlots[id]);
+  }
+  const menuShell = panelGuests.get(menuGroup?.focus) || menuGroup?.focus;
   const geometry = group?.split ? paneGeometry(group) : null;
   function resizeDivider(divider, ratio) {
     patchGroup(g => {
@@ -1288,6 +1311,7 @@ export default function Terminals({ owner, active }) {
                   onDragStart={(e) => {
                     cancelHold();
                     dismissMenu();
+                    setLayoutDragging(true);
                     draggedGroup.current = g.id;
                     const tab = e.currentTarget.closest("[data-tab-slot]");
                     if (tab) {
@@ -1301,6 +1325,7 @@ export default function Terminals({ owner, active }) {
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onDragEnd={() => {
+                    setLayoutDragging(false);
                     draggedGroup.current = null;
                     dragPreview.current?.remove();
                     dragPreview.current = null;
@@ -1448,7 +1473,7 @@ export default function Terminals({ owner, active }) {
           <div
             className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
           >
-          <div ref={area} className="relative flex min-h-0 min-w-0 flex-1">
+          <div ref={area} className={`relative flex min-h-0 min-w-0 flex-1 ${layoutDragging ? "[&_iframe]:pointer-events-none" : ""}`}>
             {geometry?.dividers.map(divider => {
               const row = divider.axis === "row";
               return (
@@ -1483,6 +1508,12 @@ export default function Terminals({ owner, active }) {
             {layout.groups.flatMap((ownerGroup) =>
               ownerGroup.ids.map(id => {
                 const shown = group?.id === ownerGroup.id && (ownerGroup.split || ownerGroup.focus === id);
+                const session = byId.get(id);
+                const currentShell = panelGuests.get(id) || id;
+                const shells = shown && session?.files?.open ? sessions.filter(s => s.hostId === session.hostId &&
+                  !s.recovering && !s.revoked && (s.id === id || (!shownIds.has(s.id) && (!projected.has(s.id) || s.id === currentShell))))
+                  .map(s => ({id: s.id, label: layout.groups.find(g => g.ids.includes(s.id))?.sessionTitles?.[s.id] || title(s.id),
+                    active: s.id === currentShell, description: s.id === currentShell ? "Current" : ""})) : [];
                 const rect = shown && geometry?.panes.get(id);
                 const paneName = ownerGroup.sessionTitles?.[id] || title(id);
                 const inset = percent => percent <= 0 ? "0px" : `calc(${percent}% + 3px)`;
@@ -1492,7 +1523,7 @@ export default function Terminals({ owner, active }) {
                       data-ssh-pane={id}
                       data-stream-state={streamPhases[id]}
                       onPointerDown={() => {
-                        if (ownerGroup.focus !== id)
+                        if (ownerGroup.id === group?.id && ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
                       }}
                       onDragOver={(event) => {
@@ -1519,6 +1550,7 @@ export default function Terminals({ owner, active }) {
                         if (!source && !pane) return;
                         event.preventDefault();
                         event.stopPropagation();
+                        setLayoutDragging(false);
                         const target = paneTarget(event.currentTarget, event.clientX, event.clientY);
                         setLayout(old => pane ? dropPane(old, pane, target) :
                           moveGroup(old, source, target.id, target.type, target.paneId, target.side));
@@ -1536,6 +1568,7 @@ export default function Terminals({ owner, active }) {
                             title="Drag to a pane edge to split, or to the tab bar to detach"
                             {...touchDrag(id, true)}
                             onDragStart={(e) => {
+                              setLayoutDragging(true);
                               draggedPane.current = id;
                               e.dataTransfer.setData(
                                 "application/x-porthub-pane",
@@ -1543,7 +1576,7 @@ export default function Terminals({ owner, active }) {
                               );
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => { draggedPane.current = null; setDrop(null); }}
+                            onDragEnd={() => { setLayoutDragging(false); draggedPane.current = null; setDrop(null); }}
                             className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-2"
                           >
                             <IconGripVertical size={16} className="shrink-0" />
@@ -1634,8 +1667,17 @@ export default function Terminals({ owner, active }) {
                                 preferences?.terminal_theme,
                             ).colors
                           }
-                          visible={active && shown}
-                          autoFocus={shown && id === ownerGroup.focus}
+                          registerSlot={registerSlot} projectedSlot={projected.get(id)} showingGuest={panelGuests.has(id)}
+                          paneVisible={active && shown} visible={(active && shown && !panelGuests.has(id)) || projected.has(id)}
+                          shells={shells}
+                          onNewShell={() => {
+                            const target = hosts.find(h => h.id === session?.hostId);
+                            if (shown && target) connect(target, newRequestId(), undefined, null, id);
+                          }}
+                          onSelectShell={value => {
+                            if (shells.some(s => s.id === value)) changeFiles(id, {shell: value === id ? null : byId.get(value)?.workspaceId || value});
+                          }}
+                          autoFocus={(shown && id === ownerGroup.focus) || projected.has(id)}
                           onEnd={sessionEnded}
                           onMissing={onMissing}
                           onRevoked={onRevoked}
@@ -1670,25 +1712,26 @@ export default function Terminals({ owner, active }) {
         <TabActions
           menu={menu}
           group={menuGroup}
-          mobileFontControls={fontControls(menuGroup.focus, true)}
+          shellId={menuShell}
+          mobileFontControls={fontControls(menuShell, true)}
           canDuplicate={Boolean(duplicateHost) && !connectingHost}
           canShare={Boolean(byId.get(menuGroup.focus)) && !byId.get(menuGroup.focus)?.recovering}
           onShare={() => {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
-            setSharingId(menuGroup.focus);
+            setSharingId(menuShell);
           }}
           onFiles={terminalActions.current.has(menuGroup.focus) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));
             changeFiles(menuGroup.focus, {open: !byId.get(menuGroup.focus)?.files?.open});
           } : undefined}
-          onUploadImage={terminalActions.current.has(menuGroup.focus) ? () => {
+          onUploadImage={terminalActions.current.has(menuShell) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));
-            terminalActions.current.get(menuGroup.focus)?.chooseImage();
+            terminalActions.current.get(menuShell)?.chooseImage();
           } : null}
-          onTmux={terminalActions.current.has(menuGroup.focus)
+          onTmux={terminalActions.current.has(menuShell)
             ? key => {
               setLayout(old => ({ ...old, active: menuGroup.id }));
-              terminalActions.current.get(menuGroup.focus)?.sendTmuxKey(key);
+              terminalActions.current.get(menuShell)?.sendTmuxKey(key);
             }
             : null}
           onDismiss={dismissMenu}
@@ -1923,6 +1966,7 @@ export default function Terminals({ owner, active }) {
                   challenge.requestId,
                   challenge,
                   challenge.missingId,
+                  challenge.panelId,
                 )
               }
             >

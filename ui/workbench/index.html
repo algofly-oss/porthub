@@ -7,8 +7,10 @@
   <style>
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body { background: #1f1f1f; color: #ccc; font: 14px system-ui, sans-serif; }
-    #status { position: absolute; margin: 16px; }
+    #status { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 16px; background: #1f1f1f; }
+    .porthub-drop-folder { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; background-color: var(--vscode-list-dropBackground); }
+    #status button { color: inherit; background: transparent; border: 1px solid #666; border-radius: 4px; padding: 3px 8px; }
   </style>
 </head>
-<body><p id="status" role="status">Opening files…</p><main></main><script type="module" src="./main.js"></script></body>
+<body><p id="status" role="status">Loading files…</p><main></main><script type="module" src="./main.js"></script></body>
 </html>

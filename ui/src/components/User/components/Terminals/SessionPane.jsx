@@ -1,7 +1,8 @@
 import { attachFileDrop } from "./file-drop.mjs";
 import { attachTypingPresence } from "./typing-presence.mjs";
 import { attachTouchScroll } from "./touch-scroll.mjs";
-import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import TerminalFiles from "./TerminalFiles";
 import { Button } from "@/components/ui/button";
 
@@ -25,12 +26,32 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, children }) {
+export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, paneVisible = visible, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, shells, onNewShell, onSelectShell, registerSlot, projectedSlot, showingGuest, children }) {
   const element = useRef(null);
+  const home = useRef(null);
+  // xterm and its WebSocket stay mounted while their surface moves between
+  // the standalone tab and an editor panel on the same SSH host.
+  const [surface] = useState(() => {
+    const node = document.createElement("div");
+    node.className = "relative flex min-h-0 min-w-0 flex-1 flex-col";
+    node.dataset.terminalSession = id;
+    return node;
+  });
+  const setSlot = useCallback(node => {
+    home.current = node;
+    registerSlot(id, node);
+  }, [id, registerSlot]);
+  useLayoutEffect(() => {
+    (projectedSlot || home.current)?.appendChild(surface);
+    return () => surface.remove();
+  }, [projectedSlot, surface]);
+  useLayoutEffect(() => {
+    surface.style.display = showingGuest ? "none" : "";
+  }, [showingGuest, surface]);
   const showFiles = files?.open === true;
   const [filesMounted, setFilesMounted] = useState(false);
   const [terminalBounds, setTerminalBounds] = useState(null);
-  useEffect(() => { if (showFiles && visible) setFilesMounted(true); }, [showFiles, visible]);
+  useEffect(() => { if (showFiles && paneVisible) setFilesMounted(true); }, [showFiles, paneVisible]);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
   const missingCallback = useRef(onMissing);
@@ -387,13 +408,15 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {(filesMounted || (showFiles && visible)) && <TerminalFiles key={id} id={id} visible={showFiles}
+      {(filesMounted || (showFiles && paneVisible)) && <TerminalFiles key={id} id={id} visible={showFiles}
+        shells={shells} onNewShell={onNewShell} onSelectShell={onSelectShell}
         settings={files} onChange={onFilesChange} onBounds={setTerminalBounds}
         onResizeEnd={() => claimViewport.current?.()} />}
-      <div data-live-terminal className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      <div ref={setSlot} data-live-terminal className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         style={showFiles ? terminalBounds
           ? {position: "absolute", ...terminalBounds, background: colors.background}
-          : {display: "none"} : undefined}>
+          : {display: "none"} : undefined} />
+      {createPortal(<>
         {!message && !copySelection && children}
         {copySelection && (
           <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
@@ -424,7 +447,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
           </div>
         )}
         <div className="relative m-2 min-h-0 min-w-0 flex-1 overflow-hidden" ref={element} />
-      </div>
+      </>, surface)}
     </div>
   );
 }
