@@ -44,6 +44,10 @@ def save(path, revision, contents):
 
 
 try:
-    print(json.dumps(save(sys.argv[1], sys.argv[2], sys.stdin.buffer.read())))
+    expected_size = int(sys.argv[3])
+    contents = sys.stdin.buffer.read(expected_size + 1)
+    if len(contents) != expected_size:
+        raise ValueError('File transfer interrupted. Retry the save.')
+    print(json.dumps(save(sys.argv[1], sys.argv[2], contents)))
 except (ValueError, OSError) as error:
     print(json.dumps({'error': str(error)}))

@@ -92,10 +92,11 @@ pub(super) async fn perform(
             .exec(
                 true,
                 format!(
-                    "python3 -c {} {} {}",
+                    "python3 -c {} {} {} {}",
                     quote(include_str!("workspace-save.py")),
                     quote(&path),
-                    quote(&revision)
+                    quote(&revision),
+                    bytes.len()
                 ),
             )
             .await?;
