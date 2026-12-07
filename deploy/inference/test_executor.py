@@ -24,6 +24,11 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req.headers["Authorization"], "Bearer fixture-provider")
             data = await req.json()
             self.calls.append(data)
+            if data.get("user") == "slow-prefill":
+                await asyncio.sleep(0.15)
+            if data.get("user") == "late-failure":
+                await asyncio.sleep(0.15)
+                return web.json_response({"error": "test"}, status=503)
             self.assertEqual(data["model"], "physical")
             if data.get("stream"):
                 res = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -166,6 +171,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.http.get(self.base + "/models", headers=headers)).status, 401
         )
+
+    async def test_keepalive_during_prefill_and_committed_failure(self):
+        with mock.patch("executor.KEEPALIVE_SECONDS", 0.03):
+            for mode in ("slow-prefill", "late-failure"):
+                r = await self.http.post(
+                    self.base + "/chat/completions",
+                    headers=self.headers,
+                    json={
+                        "user": mode,
+                        "model": "coding",
+                        "messages": [{"role": "user", "content": "hello"}],
+                        "stream": True,
+                    },
+                )
+                self.assertEqual(r.status, 200)
+                self.assertEqual(await r.content.readline(), b": keep-alive\n")
+                content = await r.text()
+                self.assertIn(
+                    "[DONE]" if mode == "slow-prefill" else '"error"', content
+                )
+        self.assertEqual(len(self.calls), 2)
 
     async def test_capability_privacy_and_config_revision(self):
         body = {

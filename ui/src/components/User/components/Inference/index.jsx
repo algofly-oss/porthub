@@ -891,7 +891,30 @@ export default function Inference() {
                         },
                         models: Object.fromEntries(
                           [...new Set(gateway.routes.map((r) => r.alias))].map(
-                            (a) => [a, { modelID: a }],
+                            (a) => {
+                              const targets = gateway.routes.filter(
+                                (r) => r.alias === a,
+                              );
+                              return [
+                                a,
+                                {
+                                  name: a,
+                                  modelID: a,
+                                  capabilities: {
+                                    input: targets.some((r) => r.images)
+                                      ? ["text", "image"]
+                                      : ["text"],
+                                    output: ["text"],
+                                    tools: targets.some((r) => r.tools),
+                                  },
+                                  limit: {
+                                    context: Math.max(
+                                      ...targets.map((r) => r.context),
+                                    ),
+                                  },
+                                },
+                              ];
+                            },
                           ),
                         ),
                       },

@@ -8,6 +8,7 @@ import os
 import socket
 import time
 from collections import Counter, defaultdict, deque
+from contextlib import suppress
 from pathlib import Path
 
 import aiohttp
@@ -73,6 +74,51 @@ def attach_prompt(body, prompt):
             raise ValueError("Invalid system message")
     else:
         messages.insert(0, {"role": "system", "content": prompt})
+
+
+KEEPALIVE_SECONDS = 15
+
+
+class Stream:
+    """Keep a long prefill alive and retain normal HTTP errors before commitment."""
+
+    def __init__(self, req):
+        self.req = req
+        self.response = web.StreamResponse(
+            headers={
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            }
+        )
+        self.lock = asyncio.Lock()
+        self.task = asyncio.create_task(self.keepalive())
+
+    async def start(self):
+        async with self.lock:
+            if not self.response.prepared:
+                await self.response.prepare(self.req)
+        return self.response
+
+    async def keepalive(self):
+        while True:
+            await asyncio.sleep(KEEPALIVE_SECONDS)
+            await self.start()
+            await self.response.write(b": keep-alive\n")
+
+    async def stop(self):
+        self.task.cancel()
+        with suppress(asyncio.CancelledError, ConnectionError, RuntimeError):
+            await self.task
+
+    async def error(self, status, message):
+        await self.stop()
+        if not self.response.prepared:
+            return fail(status, message)
+        event = json.dumps({"error": {"message": message, "code": status}}).encode()
+        await self.response.write(b"data: " + event + b"\n\n")
+        await self.response.write_eof()
+        return self.response
 
 
 class Executor:
@@ -469,6 +515,13 @@ class Executor:
         )
         status, provider, ttft, usage, cost = 503, "", None, {}, None
         reason = "All eligible targets busy or cooling down"
+        stream = Stream(req) if body.get("stream") and eligible else None
+
+        async def reject(status, message):
+            return (
+                await stream.error(status, message) if stream else fail(status, message)
+            )
+
         try:
             for r in eligible:
                 p = providers[r["provider"]]
@@ -492,12 +545,14 @@ class Executor:
                     except aiohttp.ClientConnectorError:
                         self.cooldowns[target] = time.monotonic() + 15
                         reason = "Connection failed before submission"
+                        if stream and stream.response.prepared:
+                            return await reject(503, reason)
                         continue
                     async with res:
                         status = res.status
                         if status != 200:
                             status = status if 400 <= status <= 599 else 502
-                            return fail(
+                            return await reject(
                                 status,
                                 (
                                     "Inference provider rejected the request"
@@ -519,17 +574,10 @@ class Executor:
                                 "Content-Type", ""
                             ):
                                 status = 502
-                                return fail(
+                                return await reject(
                                     status, "Provider did not return an event stream"
                                 )
-                            result = web.StreamResponse(
-                                headers={
-                                    "Content-Type": "text/event-stream",
-                                    "Cache-Control": "no-store",
-                                    "X-Accel-Buffering": "no",
-                                }
-                            )
-                            await result.prepare(req)
+                            result = await stream.start()
                             done = False
                             async for line in res.content:
                                 if line.startswith(b"data:"):
@@ -575,6 +623,7 @@ class Executor:
                                 if req.transport:
                                     req.transport.close()
                                 return result
+                            await stream.stop()
                             await result.write_eof()
                         self.warm[anchors[0]] = (target, time.monotonic() + 120)
                         if len(self.warm) > 4096:
@@ -595,19 +644,13 @@ class Executor:
                 except (ValueError, OSError, asyncio.TimeoutError, aiohttp.ClientError):
                     status = 502
                     reason = "Upstream stream or response interrupted"
-                    if (
-                        "result" in locals()
-                        and isinstance(result, web.StreamResponse)
-                        and result.prepared
-                    ):
-                        if req.transport:
-                            req.transport.close()
-                        return result
-                    return fail(status, reason)
+                    return await reject(status, reason)
                 finally:
                     self.target_active[target] -= 1
-            return fail(503, reason)
+            return await reject(503, reason)
         finally:
+            if stream:
+                await stream.stop()
             # Deleting a gateway should also forget an in-flight request when it finishes.
             with self.db:
                 self.db.execute(
