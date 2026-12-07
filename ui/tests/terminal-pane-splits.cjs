@@ -115,10 +115,28 @@ const { launchBrowser } = require("./browser.cjs");
     await page.getByRole("button",{name:"left",exact:true}).click();
     assert(await pane("left").isVisible());
     assert.equal(await page.locator("[data-ssh-pane]:visible").count(),1);
+    async function checkMobileFontMenu(name) {
+      assert.equal(await page.getByRole("group", {name:"Terminal font size"}).count(), 0);
+      await page.getByRole("button", {name:/terminal actions$/}).click();
+      const menu = page.getByRole("menu", {name:"Tab actions"});
+      await menu.getByRole("menuitem", {name:"Increase font size"}).click();
+      assert.equal(await fontSize(name), "15px");
+      await menu.getByText("15 px", {exact:true}).waitFor();
+      await menu.getByRole("menuitem", {name:"Decrease font size"}).click();
+      assert.equal(await fontSize(name), "14px");
+      assert.equal(await menu.getByRole("menuitem", {name:"Reset font size"}).isDisabled(), true);
+      assert.equal(await menu.getByRole("menuitem", {name:saveLabel}).isEnabled(), true);
+      await menu.press("Escape");
+      await menu.waitFor({state:"hidden"});
+    }
+    await checkMobileFontMenu("left");
     await page.setViewportSize({width:1280,height:850});
     await page.getByLabel("Drag GPU monitor pane").hover();
     await page.getByLabel("Move GPU monitor to separate tab").click();
     await page.getByRole("tab", {name:"GPU monitor", exact:true}).waitFor();
+    await page.setViewportSize({width:402,height:850});
+    await checkMobileFontMenu("GPU monitor");
+    await page.setViewportSize({width:1280,height:850});
     const singleTools = page.locator("[data-ssh-header]").getByRole("group", { name: "Terminal font size" });
     await page.getByRole("button", { name: "New terminal", exact:true }).hover();
     await singleTools.getByLabel("Decrease font size").click();

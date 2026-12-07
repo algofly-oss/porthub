@@ -14,6 +14,7 @@ import {
 export default function TabActions({
   menu,
   group,
+  mobileFontControls,
   canDuplicate,
   canShare,
   onShare,
@@ -30,7 +31,7 @@ export default function TabActions({
   const tmuxMenu = useRef(null);
   const tmuxTrigger = useRef(null);
   const tmuxLeaveTimer = useRef(null);
-  const compact = window.innerWidth < 600;
+  const compact = window.matchMedia("(max-width: 639.98px)").matches;
   const [tmuxOpen, setTmuxOpen] = useState(false);
   const [tmuxSession, setTmuxSession] = useState(null);
   const canTmux = Boolean(onTmux);
@@ -117,7 +118,7 @@ export default function TabActions({
       ref={element}
       role="menu"
       aria-label="Tab actions"
-      className={`fixed z-[300] ${compact && tmuxOpen ? "w-72" : "w-52"} max-w-[calc(100vw-12px)] rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg`}
+      className={`fixed z-[300] ${compact && tmuxOpen ? "w-72" : "w-52"} max-w-[calc(100vw-12px)] max-sm:max-h-[calc(100dvh-12px)] max-sm:overflow-y-auto rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg`}
       onKeyDown={(e) => {
         if (e.key === "Escape" || e.key === "Tab") {
           if (e.key === "Escape") e.preventDefault();
@@ -225,6 +226,7 @@ export default function TabActions({
           {name}
         </button>
       ))}
+      {compact && mobileFontControls}
     </div>
   );
 }

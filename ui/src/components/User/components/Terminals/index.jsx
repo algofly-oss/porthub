@@ -102,25 +102,31 @@ function IconButton({ label, children, ...props }) {
   );
 }
 const revealHeaderActions = "pointer-events-none opacity-0 group-hover/font:pointer-events-auto group-hover/font:opacity-100 group-focus-within/font:pointer-events-auto group-focus-within/font:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
-function FontControls({ size, change, save, saved, saving }) {
-  const button = "h-7 w-7 rounded-md md:h-7 md:w-7";
+function FontControls({ size, change, save, saved, saving, inMenu }) {
+  const button = inMenu ? "h-11 w-11" : "h-7 w-7 rounded-md md:h-7 md:w-7";
   return (
     <div role="group" aria-label="Terminal font size"
-      className={`ml-auto flex shrink-0 ${revealHeaderActions}`}
+      className={inMenu ? "mt-1 grid grid-cols-4 justify-items-center border-t border-border pt-1" :
+        `ml-auto hidden shrink-0 sm:flex ${revealHeaderActions}`}
       onMouseDown={event => event.preventDefault()}>
-      <IconButton label="Decrease font size" className={button} disabled={size <= MIN_FONT_SIZE} onClick={() => change(-1)}>
+      {inMenu && (
+        <div className="col-span-4 flex w-full justify-between px-3 pt-1 text-sm">
+          Font size <span className="tabular-nums text-muted-foreground">{size} px</span>
+        </div>
+      )}
+      <IconButton label="Decrease font size" role={inMenu ? "menuitem" : undefined} className={button} disabled={size <= MIN_FONT_SIZE} onClick={() => change(-1)}>
         <IconMinus size={15} />
       </IconButton>
-      <IconButton label="Increase font size" className={button} disabled={size >= MAX_FONT_SIZE} onClick={() => change(1)}>
+      <IconButton label="Increase font size" role={inMenu ? "menuitem" : undefined} className={button} disabled={size >= MAX_FONT_SIZE} onClick={() => change(1)}>
         <IconPlus size={15} />
       </IconButton>
       <IconButton label="Reset font size" title={`Reset font size to ${DEFAULT_FONT_SIZE} px (currently ${size} px)`}
-        className={button} disabled={size === DEFAULT_FONT_SIZE} onClick={() => change(0)}>
+        role={inMenu ? "menuitem" : undefined} className={button} disabled={size === DEFAULT_FONT_SIZE} onClick={() => change(0)}>
         <IconRotateClockwise size={15} />
       </IconButton>
       <IconButton label="Save font size for new terminals"
         title={saved ? `New terminals open at ${size} px` : `Save ${size} px for new terminals`}
-        className={button} disabled={saved || saving} onClick={save}>
+        role={inMenu ? "menuitem" : undefined} className={button} disabled={saved || saving} onClick={save}>
         {saving ? <ConnectionSpinner /> : saved ? <IconCheck size={15} /> : <IconDeviceFloppy size={15} />}
       </IconButton>
     </div>
@@ -631,7 +637,7 @@ export default function Terminals({ owner, active }) {
     }));
     setRename(null);
   }
-  function fontControls(id) {
+  function fontControls(id, inMenu = false) {
     const size = terminalFontSize(byId.get(id)?.fontSize);
     const change = delta => setSessions(all => all.map(session => {
       if (session.id !== id) return session;
@@ -645,7 +651,7 @@ export default function Terminals({ owner, active }) {
       sync.edit(accountWorkspace(layout, sessions, titles.current, recent, size));
       void sync.sync();
     };
-    return <FontControls size={size} change={change} save={save}
+    return <FontControls inMenu={inMenu} size={size} change={change} save={save}
       saved={size === newTerminalFontSize && size === confirmedFontSize}
       saving={size === newTerminalFontSize && size !== confirmedFontSize && !syncError} />;
   }
@@ -1647,6 +1653,7 @@ export default function Terminals({ owner, active }) {
         <TabActions
           menu={menu}
           group={menuGroup}
+          mobileFontControls={fontControls(menuGroup.focus, true)}
           canDuplicate={Boolean(duplicateHost) && !connectingHost}
           canShare={Boolean(byId.get(menuGroup.focus)) && !byId.get(menuGroup.focus)?.recovering}
           onShare={() => {
