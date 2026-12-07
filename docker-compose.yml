@@ -80,6 +80,7 @@ services:
     volumes:
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/data:/data"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/api-socket:/run/porthub-api"
+      - "${PORTHUB_INFERENCE_SOCKET_DIR:-./volumes/porthub/inference-socket}:/run/porthub-inference:ro"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/edge-socket:/run/porthub-edge:ro"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/firewall-socket:/run/porthub-firewall"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/routing-config:/run/porthub-config"

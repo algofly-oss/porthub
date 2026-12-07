@@ -1,0 +1,184 @@
+.page {
+  height: 100%;
+  overflow: auto;
+  color: hsl(var(--foreground));
+  padding: clamp(16px, 3vw, 40px);
+}
+.wrap {
+  max-width: 1000px;
+  margin: auto;
+}
+.header,
+.row,
+.item,
+.copy,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.header,
+.item {
+  justify-content: space-between;
+}
+.header {
+  margin-bottom: 22px;
+}
+.page h1 {
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 650;
+  line-height: 1.2;
+}
+.page h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.page h4,
+.field span {
+  font-size: 14px;
+  font-weight: 550;
+}
+.body,
+.page section,
+.section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.body {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.body section {
+  margin-bottom: 10px;
+}
+.section,
+.gateway,
+.item,
+.copy,
+.page pre {
+  background: hsl(var(--surface));
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  padding: 14px;
+}
+.section button,
+.body section > button {
+  justify-self: start;
+}
+.gateway {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  width: 100%;
+}
+.gateway:hover,
+.tabs button:hover {
+  background: hsl(var(--accent));
+}
+.page small {
+  display: block;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.grid,
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 13px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.field input,
+.field select,
+.field textarea {
+  min-width: 0;
+  width: 100%;
+  border-radius: 6px;
+  background: hsl(var(--muted));
+  color: inherit;
+  padding: 9px 11px;
+  border: 1px solid hsl(var(--border));
+}
+.row,
+.tabs {
+  flex-wrap: wrap;
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.tabs {
+  gap: 4px;
+  border-bottom: 1px solid hsl(var(--border));
+  margin-bottom: 18px;
+  padding-bottom: 5px;
+}
+.tabs button,
+.upload {
+  padding: 8px 10px;
+  font-size: 14px;
+  border-radius: 6px;
+}
+.tabs button[aria-current] {
+  background: hsl(var(--accent));
+  font-weight: 600;
+}
+.copy {
+  justify-content: space-between;
+}
+.copy code {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.metrics b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.metrics {
+  border-block: 1px solid hsl(var(--border));
+  padding-block: 14px;
+}
+.page pre {
+  overflow: auto;
+  font-size: 12px;
+  max-height: 300px;
+}
+.upload {
+  position: relative;
+  cursor: pointer;
+  border: 1px solid hsl(var(--border));
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid currentColor;
+}
+.notice {
+  padding: 10px;
+  background: hsl(var(--muted));
+  margin-bottom: 12px;
+}
+.page summary {
+  cursor: pointer;
+}
+.item {
+  flex-wrap: wrap;
+}
+
+.prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

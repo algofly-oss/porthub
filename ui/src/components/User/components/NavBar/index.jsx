@@ -1,6 +1,7 @@
 import {
   IconServer,
   IconKeyboard,
+  IconCpu,
   IconTerminal2,
   IconPhoto,
   IconLayoutBoard,
@@ -35,6 +36,7 @@ export default function UserNavBar({
     ...(!demo ? [["Terminals", "Terminals", IconTerminal2]] : []),
     ["Access", "Rules", IconRoute],
     ["Proxy", "Proxies", IconWorld],
+    ...(!demo && isAdmin ? [["Inference","AI Gateways",IconCpu]] : []),
     ["Traffic", "Traffic", IconActivity],
     ["Images", "Screenshots", IconPhoto],
     ["Boards", "Boards", IconLayoutBoard],

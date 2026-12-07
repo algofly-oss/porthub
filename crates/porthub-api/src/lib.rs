@@ -1,3 +1,4 @@
+mod inference;
 pub mod private_changes;
 mod private_continuity;
 pub use private_continuity::fleet_command;
@@ -263,6 +264,7 @@ pub fn router(app: Arc<App>) -> Router {
     let depot=native_build_depot::router(app.native_build_depot.clone());
     Router::new()
         .merge(routes::router())
+        .merge(inference::router())
         .merge(auth::two_factor::router())
         .merge(auth::secret_access::router())
         .merge(docs::router())

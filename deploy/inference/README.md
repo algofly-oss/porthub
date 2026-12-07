@@ -1,0 +1,20 @@
+# AI Gateways
+
+The PortHub administrator manages gateways under **AI Gateways**. Each gateway owns its providers, model aliases, independent client keys, system instructions and request statistics. Give clients the displayed base URL, an issued key and an alias. The API implements authenticated model discovery and streamed or ordinary chat completions. Keys can be scoped to explicit aliases and private providers, with concurrency, rate and expiry limits. Rotation invalidates the old key immediately. To overlap keys, issue a second key before revoking the first.
+
+## Executor
+
+Run the executor once on a trusted Linux machine that can reach the workers. Install Python 3.11 or later, the dependencies in `requirements.txt`, and `setfacl` if using socket ACLs. Place the Python modules under `~/.local/share/porthub-inference/app` and the virtual environment under `~/.local/share/porthub-inference/venv`. Install the supplied systemd user service. Configure these environment variables in `~/.config/porthub/inference.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| PH_INFERENCE_STATE | Private persistent directory for the SQLite database and provider encryption key. Back up both with restricted access. |
+| PH_INFERENCE_SOCKET | Absolute path to the trusted executor socket. Mount its parent read-only in Core at `/run/porthub-inference`. The filename there must be `executor.sock`. |
+| PH_SOCKET_ACL_UID | Optional Core user ID allowed to connect to the socket. Grant directory traversal separately. |
+| PH_PRIVATE_BIND, PH_PRIVATE_PORT, PH_PRIVATE_BASE | Private interface address, port, and client-facing origin. Bind to the encrypted network interface or a loopback listener behind private TLS. |
+| PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to local credential file paths. An empty string allows unauthenticated workers. |
+| PH_DEEP_URL, PH_DEEP_OWNERS | Optional existing Deep router URL and comma-separated administrator account IDs entitled to the private registry. These accounts receive the initial private Deep gateway. |
+
+The Unix socket accepts trusted administrator identity from PortHub Core. Restrict the socket and its directory to the service account and Core. For a second installation, configure a separate PH_PEER_SOCKET and forward that socket over SSH. Its administrator IDs use a peer: prefix in PH_DEEP_OWNERS. Its management and public endpoints are isolated from the primary site. The private TCP listener exposes only bearer-authenticated inference. Public HTTPS requests go through the owning PortHub site's `/api/inference/g/<id>/v1` route once public access is enabled. Production TLS proxies must allow the required prefill time and unbuffered SSE.
+
+The gateway preserves client system instructions and tool definitions. The Deep router has its own fixed response style. Disabling PortHub's injection leaves that upstream behavior in effect. Worker-level routing and cache affinity inside Deep are managed by the existing router. Other providers can be bound to the same alias, with capacity and capability checks. Only connection setup failures are retried. Unreported token usage and costs are unknown. Metrics retain 30 days of per-request metadata. Prompts and completions are excluded.

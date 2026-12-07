@@ -1,0 +1,221 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestClient, TestServer
+from executor import Executor, Store, errors
+
+
+class GatewayTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.calls = []
+        upstream = web.Application()
+
+        async def models(req):
+            return web.json_response({"data": [{"id": "physical"}]})
+
+        async def complete(req):
+            self.assertEqual(req.headers["Authorization"], "Bearer fixture-provider")
+            data = await req.json()
+            self.calls.append(data)
+            self.assertEqual(data["model"], "physical")
+            if data.get("stream"):
+                res = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+                await res.prepare(req)
+                await res.write(
+                    b'data: {"model":"physical","choices":[{"delta":{"tool_calls":[{"id":"call","index":0}]}}]}\n\n'
+                )
+                await res.write(
+                    b'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+                )
+                return res
+            return web.json_response(
+                {"model": "physical", "choices": [{"message": {"content": "ok"}}]}
+            )
+
+        upstream.router.add_get("/v1/models", models)
+        upstream.router.add_post("/v1/chat/completions", complete)
+        server = TestServer(upstream)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        self.url = str(server.make_url("/v1"))
+        self.owner = "1" * 24
+        self.auth = {"x-inference-owner": self.owner}
+        self.store = Store(Path(self.temp.name))
+        self.addCleanup(self.store.db.close)
+        self.service = Executor(
+            self.store, {self.url: ""}, "http://private", {self.owner}
+        )
+        self.service.local = self.service.cloud = ClientSession()
+        self.addAsyncCleanup(self.service.local.close)
+        app = web.Application(middlewares=[errors])
+        app.router.add_route("*", "/manage/{path:.*}", self.service.manage)
+        app.router.add_route(
+            "*", "/{ingress}/{gid}/v1/{operation:.*}", self.service.invoke
+        )
+        self.http = TestClient(TestServer(app))
+        await self.http.start_server()
+        self.addAsyncCleanup(self.http.close)
+        self.cfg = {
+            "name": "Testing",
+            "providers": [
+                {
+                    "id": "one",
+                    "name": "Worker",
+                    "url": self.url,
+                    "credential": "fixture-provider",
+                }
+            ],
+            "routes": [
+                {
+                    "alias": "coding",
+                    "model": "physical",
+                    "provider": "one",
+                    "tools": True,
+                    "local_only": True,
+                }
+            ],
+            "ultracave": True,
+            "style": "light",
+            "skills": [
+                {"name": "review", "text": "Review carefully.", "enabled": True}
+            ],
+        }
+        r = await self.http.post("/manage/gateways", headers=self.auth, json=self.cfg)
+        self.g = (await r.json())["id"]
+        self.admin = "/manage/gateways/" + self.g
+        r = await self.http.post(
+            self.admin + "/keys",
+            headers=self.auth,
+            json={"name": "test", "aliases": ["coding"], "local_only": True},
+        )
+        self.headers = {"Authorization": "Bearer " + (await r.json())["key"]}
+        self.base = "/private/" + self.g + "/v1"
+
+    async def test_isolation_rotation_stream_and_telemetry(self):
+        r = await self.http.get("/manage/gateways", headers=self.auth)
+        doc = (await r.json())["gateways"][0]
+        self.assertNotIn("fixture-provider", json.dumps(doc))
+        self.assertNotIn(self.headers["Authorization"][7:], json.dumps(doc))
+        self.assertEqual(
+            (
+                await self.http.get(
+                    "/public/" + self.g + "/v1/models", headers=self.headers
+                )
+            ).status,
+            404,
+        )
+        self.assertEqual((await self.http.get(self.base + "/models")).status, 401)
+        self.assertEqual(
+            (
+                await self.http.get(
+                    self.admin + "/usage", headers={"x-inference-owner": "2" * 24}
+                )
+            ).status,
+            404,
+        )
+        r = await self.http.get(self.base + "/models", headers=self.headers)
+        self.assertEqual([m["id"] for m in (await r.json())["data"]], ["coding"])
+        body = {
+            "model": "coding",
+            "messages": [
+                {"role": "system", "content": "Existing rules"},
+                {"role": "user", "content": "test"},
+            ],
+            "stream": True,
+        }
+        r = await self.http.post(
+            self.base + "/chat/completions", headers=self.headers, json=body
+        )
+        stream = await r.text()
+        self.assertIn('"tool_calls"', stream)
+        self.assertIn('"model":"coding"', stream)
+        self.assertIn("[DONE]", stream)
+        self.assertNotIn("physical", stream)
+        text = self.calls[0]["messages"][0]["content"]
+        self.assertTrue(text.startswith("Existing rules"))
+        self.assertIn("Review carefully.", text)
+        report = await (
+            await self.http.get(self.admin + "/usage", headers=self.auth)
+        ).json()
+        self.assertEqual(report["totals"]["input"], 11)
+        self.assertEqual(report["totals"]["requests"], 1)
+        self.assertNotIn("Existing rules", json.dumps(report))
+        keypath = self.admin + "/keys/" + doc["keys"][0]["id"]
+        replacement = await (await self.http.post(keypath, headers=self.auth)).json()
+        self.assertEqual(
+            (await self.http.get(self.base + "/models", headers=self.headers)).status,
+            401,
+        )
+        headers = {"Authorization": "Bearer " + replacement["key"]}
+        self.assertEqual(
+            (await self.http.get(self.base + "/models", headers=headers)).status, 200
+        )
+        updated = (
+            await (await self.http.get("/manage/gateways", headers=self.auth)).json()
+        )["gateways"][0]
+        await self.http.delete(
+            self.admin + "/keys/" + updated["keys"][0]["id"], headers=self.auth
+        )
+        self.assertEqual(
+            (await self.http.get(self.base + "/models", headers=headers)).status, 401
+        )
+
+    async def test_capability_privacy_and_config_revision(self):
+        body = {
+            "model": "coding",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64,AA=="},
+                        }
+                    ],
+                }
+            ],
+        }
+        self.assertEqual(
+            (
+                await self.http.post(
+                    self.base + "/chat/completions", headers=self.headers, json=body
+                )
+            ).status,
+            400,
+        )
+        self.assertEqual(self.calls, [])
+        config = {**self.cfg, "revision": 1, "public": True}
+        self.assertEqual(
+            (await self.http.put(self.admin, headers=self.auth, json=config)).status,
+            200,
+        )
+        self.assertEqual(
+            (await self.http.put(self.admin, headers=self.auth, json=config)).status,
+            400,
+        )
+        self.assertEqual(
+            (
+                await self.http.get(
+                    "/public/" + self.g + "/v1/models", headers=self.headers
+                )
+            ).status,
+            200,
+        )
+        config["providers"][0]["url"] = "https://example.com/v1"
+        config["revision"] = 2
+        self.assertEqual(
+            (await self.http.put(self.admin, headers=self.auth, json=config)).status,
+            400,
+        )
+        self.assertEqual(self.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
