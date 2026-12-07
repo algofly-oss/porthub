@@ -226,7 +226,7 @@ export default function TabActions({
           {name}
         </button>
       ))}
-      {compact && mobileFontControls}
+      {(compact || window.matchMedia("(hover: none)").matches) && mobileFontControls}
     </div>
   );
 }

@@ -107,7 +107,7 @@ function FontControls({ size, change, save, saved, saving, inMenu }) {
   return (
     <div role="group" aria-label="Terminal font size"
       className={inMenu ? "mt-1 grid grid-cols-4 justify-items-center border-t border-border pt-1" :
-        `ml-auto hidden shrink-0 sm:flex ${revealHeaderActions}`}
+        "absolute right-3 top-2 z-10 hidden rounded-lg border border-border bg-dialog p-0.5 text-foreground opacity-0 hover:opacity-100 focus-within:opacity-100 [@media(min-width:640px)_and_(hover:hover)]:flex"}
       onMouseDown={event => event.preventDefault()}>
       {inMenu && (
         <div className="col-span-4 flex w-full justify-between px-3 pt-1 text-sm">
@@ -1068,7 +1068,7 @@ export default function Terminals({ owner, active }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="group/font flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
+          className="flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
@@ -1378,7 +1378,6 @@ export default function Terminals({ owner, active }) {
           >
             <IconPlus size={18} />
           </Button>
-          {group?.ids.length === 1 && fontControls(group.focus)}
         </div>
         {group && error && errorNotice}
         {!group && (
@@ -1540,7 +1539,6 @@ export default function Terminals({ owner, active }) {
                               </small>
                             </span>
                           </span>
-                          {fontControls(id)}
                           <div className={`flex shrink-0 ${revealHeaderActions}`}>
                             <IconButton label={`Rename ${paneName} pane`} className="h-7 w-7 md:h-7 md:w-7"
                               onClick={() => setRename({ id: ownerGroup.id, paneId: id, value: paneName })}>
@@ -1626,7 +1624,9 @@ export default function Terminals({ owner, active }) {
                           onRevoked={onRevoked}
                           onStreamState={streamState}
                           terminalActions={terminalActions}
-                        />
+                        >
+                          {fontControls(id)}
+                        </SessionPane>
                       )}
                       {drop?.paneId === id && (
                         <div

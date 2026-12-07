@@ -24,7 +24,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions }) {
+export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, children }) {
   const element = useRef(null);
   const endCallback = useRef(onEnd);
   endCallback.current = onEnd;
@@ -372,6 +372,7 @@ export default function SessionPane({ id, fontSize = DEFAULT_FONT_SIZE, colors =
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {!message && !copySelection && children}
       {copySelection && (
         <Button size="sm" variant="secondary" className="absolute right-3 top-2 z-10"
           onClick={async () => { if (await writeTerminalClipboard(copySelection)) setCopySelection(null); }}>
