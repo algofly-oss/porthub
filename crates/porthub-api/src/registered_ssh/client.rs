@@ -649,3 +649,23 @@ async fn openssh_explorer_drop_uploads_into_chosen_directory() -> anyhow::Result
     client.remove_dir(directory).await?;
     result
 }
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH fixture with a disposable attached tmux pane"]
+async fn openssh_tmux_control_scrolls_across_idle_reconnect() -> anyhow::Result<()> {
+    let ssh = Arc::new(openssh_fixture().await?);
+    let namespace = std::env::var("PORTHUB_TEST_TMUX_NAMESPACE")?;
+    anyhow::ensure!(namespace.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let (tx, rx) = mpsc::channel(1);
+    let worker = tokio::spawn(tmux_control(ssh, Some(namespace), rx));
+    for lines in [0, -4, -12, -1] {
+        if lines == -1 { tokio::time::sleep(Duration::from_millis(3300)).await; }
+        let (reply, result) = tokio::sync::oneshot::channel();
+        tx.send((lines, reply)).await?;
+        anyhow::ensure!(tokio::time::timeout(Duration::from_secs(4), result).await??);
+    }
+    drop(tx);
+    worker.await?;
+    Ok(())
+}

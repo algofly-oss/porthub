@@ -1,6 +1,6 @@
 import { attachFileDrop } from "./file-drop.mjs";
 import { attachTypingPresence } from "./typing-presence.mjs";
-import { attachTouchScroll } from "./touch-scroll.mjs";
+import { attachTouchScroll, terminalScrollDuration } from "./touch-scroll.mjs";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import TerminalFiles from "./TerminalFiles";
@@ -133,7 +133,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 4000,
         scrollSensitivity: 1.4,
-        smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
+        smoothScrollDuration: terminalScrollDuration(),
         theme: palette.current,
       });
       mountedTerminal.current = term;

@@ -1,6 +1,6 @@
 import { attachFileDrop } from "@/components/User/components/Terminals/file-drop.mjs";
 import { attachTypingPresence } from "@/components/User/components/Terminals/typing-presence.mjs";
-import { attachTouchScroll } from "@/components/User/components/Terminals/touch-scroll.mjs";
+import { attachTouchScroll, terminalScrollDuration } from "@/components/User/components/Terminals/touch-scroll.mjs";
 import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
 import { attachTerminalInput } from "@/components/User/components/Terminals/input.mjs";
@@ -110,7 +110,7 @@ export default function GuestTerminal() {
           fontSize: 14,
           scrollback: 4000,
           scrollSensitivity: 1.4,
-          smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
+          smoothScrollDuration: terminalScrollDuration(),
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
           theme: terminalTheme(manifest.terminalTheme).colors,
         });
