@@ -4,6 +4,7 @@ import { FileSystemProviderErrorCode, createFileSystemProviderError } from "@cod
 import workbench from "@codingame/monaco-vscode-workbench-service-override";
 import explorer from "@codingame/monaco-vscode-explorer-service-override";
 import configuration from "@codingame/monaco-vscode-configuration-service-override";
+import languages from "@codingame/monaco-vscode-languages-service-override";
 import textmate from "@codingame/monaco-vscode-textmate-service-override";
 import "@codingame/monaco-vscode-javascript-default-extension";
 import "@codingame/monaco-vscode-typescript-basics-default-extension";
@@ -43,7 +44,7 @@ async function start() {
   const folderUri = URI.from({scheme: "ssh-terminal", path});
   let copies;
   registerCustomProvider(folderUri.scheme, sshFiles(request, path, uri => copies?.isDirty(uri)));
-  await initialize({ ...workbench(), ...configuration(), ...explorer(), ...theme(), ...textmate() }, document.querySelector("main"), {
+  await initialize({ ...workbench(), ...configuration(), ...explorer(), ...theme(), ...languages(), ...textmate() }, document.querySelector("main"), {
     workspaceProvider: {workspace: {folderUri}, trusted: false, open: async () => false},
     configurationDefaults: {
       "workbench.colorTheme": "Default Dark Modern",
@@ -53,6 +54,7 @@ async function start() {
       "window.menuBarVisibility": "hidden",
       "window.commandCenter": false,
       "editor.minimap.enabled": false,
+      "editor.experimental.asyncTokenization": false,
       "files.autoSave": "off",
       "files.hotExit": "off",
     },

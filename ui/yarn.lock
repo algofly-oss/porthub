@@ -1095,6 +1095,14 @@
     "@codingame/monaco-vscode-api" "41.0.0"
     "@codingame/monaco-vscode-files-service-override" "41.0.0"
 
+"@codingame/monaco-vscode-languages-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-languages-service-override/-/monaco-vscode-languages-service-override-41.0.0.tgz#9a60b6de2cb5ecab400aecc1041e4e848fc2c863"
+  integrity sha512-9HantEG00x305wXQJzNBIxTKfWmmk1HUuVRCd9yENxIJQycZUKHQeBfgQm+ugTT6UR0SRQuLkq1WIFistepdag==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
 "@codingame/monaco-vscode-layout-service-override@41.0.0":
   version "41.0.0"
   resolved "https://registry.npmjs.org/@codingame/monaco-vscode-layout-service-override/-/monaco-vscode-layout-service-override-41.0.0.tgz#dc50ac8c769b75cb3d896df403266963c6ace32e"

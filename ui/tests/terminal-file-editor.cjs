@@ -28,15 +28,15 @@ const { launchBrowser } = require("./browser.cjs");
       connections++;
       ws.send(JSON.stringify({type:"ready",cols:80,rows:24,replay:false}));
     });
-    let contents = "hello from SSH\n", revision = "first";
+    let contents = 'message = "hello from SSH"\n', revision = "first";
     const writes = [];
     await page.route("**/api/ssh-sessions/fixture/workspace", async route => {
       const body = route.request().postDataJSON();
       let result;
       if (body.op === "root") result = {path:"/project"};
-      else if (body.path !== "/project" && body.path !== "/project/hello.txt") {
+      else if (body.path !== "/project" && body.path !== "/project/hello.py") {
         return route.fulfill({status:400,json:{detail:"No such file"}});
-      } else if (body.op === "list") result = {entries:[["hello.txt",1]]};
+      } else if (body.op === "list") result = {entries:[["hello.py",1]]};
       else if (body.op === "stat") result = {type:body.path === "/project" ? 2 : 1,mtime:1000,ctime:0,size:contents.length};
       else if (body.op === "read") result = {data:Buffer.from(contents).toString("base64"),revision};
       else if (body.op === "save") {
@@ -47,7 +47,8 @@ const { launchBrowser } = require("./browser.cjs");
       }
       await route.fulfill({json:result});
     });
-    page.on("pageerror", e => console.error(e.message));
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
     await page.goto(process.env.PORTHUB_TEST_UI_URL + "/home?view=terminals");
     const open = async () => {
       await page.getByRole("button",{name:/terminal actions$/}).click();
@@ -56,11 +57,12 @@ const { launchBrowser } = require("./browser.cjs");
     assert.equal(await page.locator("iframe[title='Terminal file explorer and editor']").count(),0);
     await open();
     const editor = page.frameLocator("iframe[title='Terminal file explorer and editor']");
-    const file = editor.getByRole("treeitem", {name:/hello\.txt/});
+    const file = editor.getByRole("treeitem", {name:/hello\.py/});
     if (mobile) await file.tap();
     else await file.dblclick();
     const text = editor.locator(".monaco-editor .view-line").filter({hasText:"hello from SSH"}).first();
     await text.click();
+    await text.locator('span[class^="mtk"]').nth(1).waitFor();
     if (process.env.PORTHUB_TEST_SCREENSHOT) await page.screenshot({path:process.env.PORTHUB_TEST_SCREENSHOT});
     const modifier = await page.evaluate(() => /Macintosh|iPhone|iPad/.test(navigator.userAgent) ? "Meta" : "Control");
     await page.keyboard.press(modifier + "+a");
@@ -74,6 +76,7 @@ const { launchBrowser } = require("./browser.cjs");
     await save;
     assert(writes.some(value => value.includes("saved from the editor")), "save persisted the editor buffer");
     assert.equal(connections, 1, "hiding and reopening Files preserves the PTY");
-    console.log("PASS Code - OSS Explorer, editor and keyboard save");
+    assert.deepEqual(errors, [], "the workbench runs without uncaught errors");
+    console.log("PASS Code - OSS Explorer, syntax highlighting, editing and save");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

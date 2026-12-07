@@ -68,6 +68,7 @@
     "@codingame/monaco-vscode-theme-defaults-default-extension": "41.0.0",
     "@codingame/monaco-vscode-theme-service-override": "41.0.0",
     "@codingame/monaco-vscode-workbench-service-override": "41.0.0",
+    "@codingame/monaco-vscode-languages-service-override": "41.0.0",
     "@codingame/monaco-vscode-textmate-service-override": "41.0.0",
     "@codingame/monaco-vscode-javascript-default-extension": "41.0.0",
     "@codingame/monaco-vscode-typescript-basics-default-extension": "41.0.0",
