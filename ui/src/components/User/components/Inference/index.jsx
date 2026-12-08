@@ -1,6 +1,6 @@
 import toast from "react-hot-toast";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconCopy, IconPlus, IconRefresh, IconDotsVertical, IconUpload } from "@tabler/icons-react";
+import { IconCopy, IconPlus, IconRefresh, IconDotsVertical, IconUpload, IconEye } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/workspace";
 import SecretAccess, { secretHeaders } from "@/components/ui/secret-access";
@@ -121,7 +121,7 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
     const timer = setTimeout(() => setKey(""), 60000);
     return () => clearTimeout(timer);
   }, [key]);
-  if (key)
+  if (key && kind !== "keys")
     return (
       <div className="grid min-w-0 gap-1">
         <input className="w-full min-w-0 rounded border border-border bg-control px-2 py-1 font-mono"
@@ -157,15 +157,28 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
         }}
       />
     );
-  return (
-    <div className="flex min-w-0 flex-col items-end gap-1">
-    <Button variant="outline" size="sm" disabled={loading} onClick={kind === "keys" ? () => accessClientKey(copy) : () => setVerifying(true)}>
-      {copy && <IconCopy size={15} />}
-      {label}
-    </Button>
-    {copy && <Button variant="ghost" size="sm" disabled={loading} onClick={() => accessClientKey(false)}>Reveal key</Button>}
-    </div>
-  );
+  if (copy) return <>
+    <ActionIcon variant="subtle" size={32} title="Copy API key" aria-label="Copy API key"
+      disabled={loading} onClick={() => accessClientKey(true)}>
+      <IconCopy size={17} />
+    </ActionIcon>
+    <ActionIcon variant="subtle" size={32} title="Reveal key" aria-label="Reveal key"
+      disabled={loading} onClick={() => accessClientKey(false)}>
+      <IconEye size={17} />
+    </ActionIcon>
+    {key && <Dialog opened title="Client API key" zIndex={360} size="lg" onClose={() => setKey("")}
+      closeButtonProps={{ "aria-label": "Hide key" }}>
+      <div className="flex items-center gap-2">
+        <input data-autofocus aria-label="Revealed API key" readOnly value={key}
+          className="h-11 w-full min-w-0 rounded-md border border-border bg-control px-3 font-mono text-base"
+          onFocus={event => event.currentTarget.select()} />
+        <Copy value={key} notice={notice} />
+      </div>
+    </Dialog>}
+  </>;
+  return <Button variant="outline" size="sm" disabled={loading} onClick={() => setVerifying(true)}>
+    {label}
+  </Button>;
 }
 
 function ActionsMenu({ label, children, disabled }) {
@@ -176,7 +189,7 @@ function ActionsMenu({ label, children, disabled }) {
   </Menu>;
 }
 
-function ClientKeyTable({ gateway, notice, manageKeys, run, setSecret }) {
+function ClientKeyTable({ gateway, notice, manageKeys, run }) {
   const [page, setPage] = useState(1);
   const active = key => !key.revoked && (!key.expires || key.expires > Date.now() / 1000);
   const keys = run ? gateway.keys : gateway.keys.filter(active);
@@ -187,7 +200,7 @@ function ClientKeyTable({ gateway, notice, manageKeys, run, setSecret }) {
     {keys.length ? <div className={css.tableFrame}>
       <Table aria-label="Client keys">
         <TableHeader><TableRow><TableHead>Key</TableHead><TableHead className="hidden sm:table-cell">Model access</TableHead>
-          <TableHead className={run ? "w-32 sm:w-44" : "w-28 sm:w-36"}><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+          <TableHead className={run ? "w-32" : "w-24"}><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
         <TableBody>{keys.slice((current-1)*5, current*5).map(k => <TableRow key={k.id}>
           <TableCell><div className="break-words font-medium">{k.name}</div>
             <small className="font-mono">{k.prefix}…</small>
@@ -585,7 +598,7 @@ function Keys({ gateway, run, secret, setSecret, notice }) {
     [expiry, setExpiry] = useState("");
   return (
     <>
-      <ClientKeyTable gateway={gateway} notice={notice} run={run} setSecret={setSecret} />
+      <ClientKeyTable gateway={gateway} notice={notice} run={run} />
       <details className={css.createKey} open={gateway.keys.length === 0 || undefined}>
         <summary>Issue a client key</summary><div className={css.section}>
         <div className={css.grid}>
