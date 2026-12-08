@@ -29,7 +29,7 @@ In **Models & routing**, add one provider per worker. Under each provider, selec
 | --- | ---: | ---: |
 | Context tokens | 1,048,576 | 131,072 |
 | Concurrent slots | 2 | 1 |
-| Images | Yes | No |
+| Images | Yes | Yes |
 | Prompt tokens/s | 4,100 | 3,100 |
 | Output tokens/s alone | 90 | 114 |
 | Output tokens/s per shared slot | 53 | 114 |
@@ -37,4 +37,6 @@ In **Models & routing**, add one provider per worker. Under each provider, selec
 
 These rates reproduce the original reference scheduler and can be updated independently as worker performance changes. The executor estimates queue time across parallel slots, prefill, overlapping and solo decode, then selects the earliest eligible finish. It adjusts solo decode estimates from completed, non-overlapping streams. Recent rolling prompt hashes can favor a worker with a warm prefix for two minutes. A change of client key, model alias, gateway revision or relevant prompt settings isolates affinity hints. Each worker enforces its tokenizer's exact context limit.
 
-Provider URLs must be reachable **from the executor**. For the reference topology a Luna executor needs private access to Deep port 18080 and Clear port 18181, or separate persistent local forwards to those worker listeners. The 18084 loopback forward belongs to Deep. Give each registered worker its own credential file or vaulted provider key. To stage alongside the legacy gateway, use a separate private gateway and client key. Publish direct bindings on the existing gateway only after testing and approval.
+The deployed executor runs on the URM2 PortHub host. OpenCode on Luna uses the HTTPS base URL `https://porthub.algofly.in/api/inference/g/<gateway-id>/v1` with a scoped client key. Deep and Clear each maintain an outbound SSH link to a separate loopback listener on URM2. The executor reaches those listeners through the registered worker sockets. Client requests, worker selection, and usage accounting continue on URM2 independently of Luna.
+
+When setting up another installation, verify worker reachability from the executor with authenticated model discovery. Exercise streaming and image routing through the unified gateway. Give each worker a separate credential and keep the worker listeners private. The public setting applies to the client-facing gateway.
