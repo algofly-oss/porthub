@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconCopy, IconPlus, IconRefresh } from "@tabler/icons-react";
+import { IconCopy, IconPlus, IconRefresh, IconDotsVertical, IconUpload } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/workspace";
 import SecretAccess, { secretHeaders } from "@/components/ui/secret-access";
@@ -7,13 +7,17 @@ import { Dialog } from "@/components/ui/dialog";
 import { StatusTabs } from "@/components/ui/status-tabs";
 import GatewayInventory from "./GatewayInventory";
 import { useWorkspaceState } from "@/shared/contexts/workspaceCache";
+import { ActionIcon, Menu, Modal } from "@mantine/core";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import ResultsPagination from "@/components/ui/results-pagination";
+import GatewayUsage from "./GatewayUsage";
 import css from "./inference.module.css";
 
 const api = "/api/inference/admin/gateways";
 const tabs = ["Overview", "Models & routing", "API keys", "Usage"];
 const empty = () => ({
   name: "",
-  public: false,
+  public: true,
   ultracave: false,
   style: "standard",
   providers: [],
@@ -156,21 +160,54 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
   );
 }
 
-function OverviewKey({ gateway, notice, manageKeys }) {
-  const [selected, setSelected] = useState("");
-  const keys = gateway.keys.filter(k => k.revealable && !k.revoked && (!k.expires || k.expires > Date.now() / 1000));
-  const current = keys.find(k => k.id === selected) || keys[0];
-  if (!current) return <div><Button size="sm" variant="outline" onClick={manageKeys}>Manage API keys</Button></div>;
-  return <div className={css.row}>
-    {keys.length > 1
-      ? <select className="max-w-full rounded-md bg-control px-2 py-1.5 text-sm" aria-label="Client API key"
-          value={current.id} onChange={event => setSelected(event.target.value)}>
-          {keys.map(k => <option key={k.id} value={k.id}>{k.name} · {k.prefix}…</option>)}
-        </select>
-      : <small>{current.name} · {current.prefix}…</small>}
-    <RevealKey key={current.id} gatewayId={gateway.id} kind="keys" id={current.id}
-      label="Copy API key" copy notice={notice} />
-  </div>;
+function ActionsMenu({ label, children, disabled }) {
+  return <Menu position="bottom-end" withinPortal zIndex={350}>
+    <Menu.Target><ActionIcon variant="subtle" type="button" aria-label={label} disabled={disabled}
+      className="!text-muted-foreground hover:!bg-accent"><IconDotsVertical size={17} /></ActionIcon></Menu.Target>
+    <Menu.Dropdown onKeyDown={e => { if (e.key === "Escape") e.stopPropagation(); }} className="!border-border !bg-dialog">{children}</Menu.Dropdown>
+  </Menu>;
+}
+
+function ClientKeyTable({ gateway, notice, manageKeys, run, setSecret }) {
+  const [page, setPage] = useState(1);
+  const active = key => !key.revoked && (!key.expires || key.expires > Date.now() / 1000);
+  const keys = run ? gateway.keys : gateway.keys.filter(active);
+  const pages = Math.max(1, Math.ceil(keys.length / 5));
+  const current = Math.min(page, pages);
+  return <section>
+    <h3>{run ? "Issued keys" : "Client keys"}</h3>
+    {keys.length ? <div className={css.tableFrame}>
+      <Table aria-label="Client keys">
+        <TableHeader><TableRow><TableHead>Key</TableHead><TableHead className="hidden sm:table-cell">Model access</TableHead>
+          <TableHead className={run ? "w-32 sm:w-44" : "w-28 sm:w-36"}><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+        <TableBody>{keys.slice((current-1)*5, current*5).map(k => <TableRow key={k.id}>
+          <TableCell><div className="break-words font-medium">{k.name}</div>
+            <small className="font-mono">{k.prefix}…</small>
+            {!active(k) && <small>{k.revoked ? "Revoked" : "Expired"}</small>}
+            <span className="break-all text-xs text-muted-foreground sm:hidden">{k.aliases.join(", ")}</span>
+          </TableCell>
+          <TableCell className="hidden break-all sm:table-cell">{k.aliases.join(", ")}</TableCell>
+          <TableCell><div className="flex items-center justify-end gap-1">
+            {active(k) && (k.revealable
+              ? <RevealKey gatewayId={gateway.id} kind="keys" id={k.id} label="Copy API key" copy notice={notice} />
+              : <small>Rotate to copy</small>)}
+            {run && !k.revoked && <ActionsMenu label={`Actions for ${k.name}`}>
+              {active(k) && k.revealable && <Menu.Item onClick={() => run(async () => setSecret((await request(`${api}/${gateway.id}/keys/${k.id}/copy`, "POST")).key))}>Reveal key</Menu.Item>}
+              <Menu.Item onClick={() => {
+                if (window.confirm("Rotate this key and invalidate the previous one?"))
+                  run(async () => setSecret((await request(`${api}/${gateway.id}/keys/${k.id}`, "POST")).key));
+              }}>Rotate key</Menu.Item>
+              <Menu.Item color="red" onClick={() => {
+                if (window.confirm("Revoke this key?")) run(() => request(`${api}/${gateway.id}/keys/${k.id}`, "DELETE"));
+              }}>Revoke key</Menu.Item>
+            </ActionsMenu>}
+          </div></TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+      {pages > 1 && <ResultsPagination count={keys.length} noun="Keys" page={current} pages={pages} pageSize={5} onPage={setPage} />}
+    </div> : <div className={css.empty}>No {run ? "issued" : "active"} client keys.
+      {manageKeys && <Button size="sm" variant="outline" onClick={manageKeys}>Manage API keys</Button>}</div>}
+  </section>;
 }
 
 function AliasRoutes({ routes, providers }) {
@@ -247,7 +284,16 @@ function ModelBinding({ route, edit, remove }) {
   );
 }
 
+function ProviderSection({provider, bindings, children}) {
+  const [open, setOpen] = useState(!provider.name);
+  return <details className={css.provider} open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary><strong>{provider.name || "New provider"}</strong><small>{bindings.length ? [...new Set(bindings.map(r => r.alias || "New binding"))].join(", ") : "No model bindings"}</small></summary>
+    <div className={css.providerFields}>{children}</div>
+  </details>;
+}
+
 function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
+  const importFile = useRef(null);
   const update = (k, v) => setDraft({ ...draft, [k]: v });
   const edit = (k, i, v) =>
     update(
@@ -269,11 +315,6 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
             onChange={(e) => update("name", e.target.value)}
           />
         </Field>
-        <Toggle
-          label="Allow access through the public PortHub URL"
-          value={draft.public}
-          change={(v) => update("public", v)}
-        />
       </div>
       <section>
         <h3>Providers and models</h3>
@@ -293,8 +334,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
           ))}
         </datalist>
         {draft.providers.map((p, i) => (
-          <div className={css.section} key={p.id}>
-            <h4>{p.name || "New provider"}</h4>
+          <ProviderSection key={p.id} provider={p} bindings={draft.routes.filter(r => r.provider === p.id)}>
             <div className={css.grid}>
               <Field label="Provider name">
                 <input
@@ -369,7 +409,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
               Remove provider
             </Button>
             </div>
-          </div>
+          </ProviderSection>
         ))}
         <Button
           variant="outline"
@@ -386,23 +426,21 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
       </section>
       <section>
         <h3>System instructions</h3>
-        <div className={css.row}>
-          <Toggle
-            label="Ultracave"
-            value={draft.ultracave}
-            change={(v) => update("ultracave", v)}
-          />
-          <Field label="Intensity">
-            <select
-              disabled={!draft.ultracave}
-              value={draft.style}
-              onChange={(e) => update("style", e.target.value)}
-            >
-              {["light", "standard", "ultra"].map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
-          </Field>
+        <fieldset className={css.styleSetting}>
+          <legend>Ultracave</legend>
+          <p>Choose how concise the gateway asks the model to be.</p>
+          <div className={css.styleChoices}>{["off","light","standard","ultra"].map(level => (
+            <label key={level}><input type="radio" name="gateway-ultracave" value={level}
+              checked={(draft.ultracave ? draft.style : "off") === level}
+              onChange={() => setDraft(prev => ({...prev, ultracave: level !== "off", style: level === "off" ? prev.style : level}))} />
+              <span>{level[0].toUpperCase() + level.slice(1)}</span></label>
+          ))}</div>
+        </fieldset>
+        <div className={css.skillsHeader}><h4>Custom skills</h4>
+          <div className={css.row}>
+            <Button variant="outline" size="sm" onClick={() => add("skills", {name:"",text:"",enabled:true})}><IconPlus size={15}/>Add skill</Button>
+            <Button variant="outline" size="sm" onClick={() => importFile.current?.click()}><IconUpload size={15}/>Import Markdown</Button>
+          </div>
         </div>
         {draft.skills.map((s, i) => (
           <div className={css.section} key={i}>
@@ -468,17 +506,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
             </select>
           </Field>
         )}
-        <div className={css.row}>
-          <Button
-            variant="outline"
-            onClick={() => add("skills", { name: "", text: "", enabled: true })}
-          >
-            Add skill
-          </Button>
-          <label className={css.upload}>
-            Import Markdown
-            <input
-              type="file"
+        <input ref={importFile} hidden aria-label="Import skill file" type="file"
               accept=".md,.markdown,text/markdown,text/plain"
               onChange={async (e) => {
                 const file = e.target.files[0];
@@ -506,9 +534,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
                 }
               }}
             />
-          </label>
-        </div>
-        <details>
+        <details className={css.advanced}>
           <summary>Preview effective instructions</summary>
           <pre className={css.prompt}>
             {[
@@ -547,8 +573,9 @@ function Keys({ gateway, run, secret, setSecret, notice }) {
     [expiry, setExpiry] = useState("");
   return (
     <>
-      <div className={css.section}>
-        <h3>Issue a client key</h3>
+      <ClientKeyTable gateway={gateway} notice={notice} run={run} setSecret={setSecret} />
+      <details className={css.createKey} open={gateway.keys.length === 0 || undefined}>
+        <summary>Issue a client key</summary><div className={css.section}>
         <div className={css.grid}>
           <Field label="Key name">
             <input
@@ -630,9 +657,10 @@ function Keys({ gateway, run, secret, setSecret, notice }) {
           Create key
         </Button>
       </div>
+      </details>
       {secret && (
         <div className={css.section}>
-          <h4>New client key</h4>
+          <h4>Client key</h4>
           <div className={css.copy}>
             <code>{secret}</code>
             <Copy value={secret} notice={notice} />
@@ -642,207 +670,9 @@ function Keys({ gateway, run, secret, setSecret, notice }) {
           </div>
         </div>
       )}
-      {gateway.keys.map((k) => (
-        <div key={k.id} className={css.item}>
-          <div>
-            <strong>{k.name}</strong>
-            <small>
-              {k.prefix}… · {k.aliases.join(", ")} ·{" "}
-              {k.revoked
-                ? "Revoked"
-                : k.expires && k.expires < Date.now() / 1000
-                  ? "Expired"
-                  : "Active"}
-            </small>
-          </div>
-          {!k.revoked &&
-            (!k.expires || k.expires > Date.now() / 1000) &&
-            (k.revealable ? (
-              <RevealKey
-                gatewayId={gateway.id}
-                kind="keys"
-                id={k.id}
-                label="Reveal client key"
-                notice={notice}
-              />
-            ) : (
-              <small>
-                This key was saved as a hash. Rotate it to get a revealable key.
-              </small>
-            ))}
-          {!k.revoked && (
-            <div className={css.row}>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Rotate this key and invalidate the previous one?",
-                    )
-                  )
-                    run(async () =>
-                      setSecret(
-                        (
-                          await request(
-                            api + "/" + gateway.id + "/keys/" + k.id,
-                            "POST",
-                          )
-                        ).key,
-                      ),
-                    );
-                }}
-              >
-                Rotate
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  if (window.confirm("Revoke this key?"))
-                    run(() =>
-                      request(
-                        api + "/" + gateway.id + "/keys/" + k.id,
-                        "DELETE",
-                      ),
-                    );
-                }}
-              >
-                Revoke
-              </Button>
-            </div>
-          )}
-        </div>
-      ))}
     </>
   );
 }
-function Usage({ gateway }) {
-  const [filters, setFilters] = useState({
-      hours: "24",
-      alias: "",
-      provider: "",
-      key_id: "",
-    }),
-    [report, setReport] = useState(null),
-    [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    async function load() {
-      try {
-        const value = await request(
-          api + "/" + gateway.id + "/usage?" + new URLSearchParams(filters),
-        );
-        if (live) {
-          setReport(value);
-          setError("");
-        }
-      } catch (e) {
-        if (live) setError(msg(e));
-      }
-    }
-    load();
-    const timer = setInterval(load, 15000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, [gateway.id, filters]);
-  const choices = {
-    hours: [
-      ["1", "Last hour"],
-      ["24", "Last 24 hours"],
-      ["168", "Last 7 days"],
-      ["720", "Last 30 days"],
-    ],
-    alias: [...new Set(gateway.routes.map((r) => r.alias))].map((a) => [a, a]),
-    provider: gateway.providers.map((p) => [p.id, p.name]),
-    key_id: gateway.keys.map((k) => [k.id, k.name]),
-  };
-  return (
-    <>
-      <div className={css.grid}>
-        {Object.entries(choices).map(([k, opts]) => (
-          <Field
-            key={k}
-            label={
-              {
-                hours: "Time range",
-                alias: "Model",
-                provider: "Provider",
-                key_id: "Client key",
-              }[k]
-            }
-          >
-            <select
-              value={filters[k]}
-              onChange={(e) => setFilters({ ...filters, [k]: e.target.value })}
-            >
-              {k !== "hours" && <option value="">All</option>}
-              {opts.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ))}
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {report && (
-        <>
-          <div className={css.metrics}>
-            {Object.entries({
-              Requests: report.totals.requests,
-              Errors: report.totals.errors,
-              "Active now": report.active,
-              "Input tokens": report.totals.input,
-              "Output tokens": report.totals.output,
-              "Cached tokens": report.totals.cached,
-              "Mean first token":
-                report.totals.ttft != null
-                  ? Math.round(report.totals.ttft) + " ms"
-                  : null,
-              "Estimated cost":
-                report.totals.cost != null
-                  ? "$" + report.totals.cost.toFixed(4)
-                  : null,
-            }).map(([k, v]) => (
-              <div key={k}>
-                <small>{k}</small>
-                <b>{v ?? "—"}</b>
-              </div>
-            ))}
-          </div>
-          <h3>Recent requests</h3>
-          {report.requests.length === 0 && (
-            <small>No requests in this period.</small>
-          )}
-          {report.requests.map((r) => (
-            <details className={css.section} key={r.id}>
-              <summary>
-                {new Date(r.stamp * 1000).toLocaleTimeString()} · {r.alias} ·{" "}
-                {r.status} · {r.ms} ms
-              </summary>
-              <small>
-                {gateway.keys.find((k) => k.id === r.key_id)?.name} ·{" "}
-                {gateway.providers.find((p) => p.id === r.provider)?.name ||
-                  "No provider"}{" "}
-                · {r.reason}
-              </small>
-              <small>
-                Ultracave {r.style} ·{" "}
-                {JSON.parse(r.skills).join(", ") || "No custom skills"} ·{" "}
-                {r.injected_bytes} instruction bytes
-              </small>
-            </details>
-          ))}
-        </>
-      )}
-    </>
-  );
-}
-
 export default function Inference() {
   const [catalog, setCatalog] = useWorkspaceState("inference.catalog", null);
   const [traffic, setTraffic] = useWorkspaceState("inference.traffic", null);
@@ -960,7 +790,24 @@ export default function Inference() {
             return;
           back();
         }}
-        title={gateway?.name || "Create gateway"}
+        title={gateway ? <div className="flex w-full min-w-0 items-center justify-between gap-2 pr-2">
+          <span className="truncate">{gateway.name}</span>
+          <ActionsMenu label="Gateway actions" disabled={busy}>
+            <Menu.Item onClick={() => {
+              if (!window.confirm(gateway.public ? "Make this gateway private and stop access through its public URL?" : "Enable public access with a gateway API key?")) return;
+              run(async () => {
+                const next = await request(api + "/" + gateway.id, "PUT", {...gateway, public: !gateway.public});
+                setDraft(prev => prev && {...prev, public: next.public, revision: next.revision});
+              });
+            }}>{gateway.public ? "Make private" : "Enable public access"}</Menu.Item>
+            <Menu.Item color="red" onClick={() => {
+              if (window.confirm(`Delete ${gateway.name} and revoke all its keys?`))
+                run(async () => { await request(api + "/" + gateway.id, "DELETE"); back(); });
+            }}>Delete gateway</Menu.Item>
+          </ActionsMenu>
+        </div> : "Create gateway"}
+        classNames={{title:"flex-1 min-w-0"}}
+        scrollAreaComponent={Modal.NativeScrollArea}
         size="xl"
         closeButtonProps={{ "aria-label": "Close gateway" }}
       >
@@ -978,6 +825,7 @@ export default function Inference() {
                 options={tabs.map((label) => ({ label, value: label }))}
                 onChange={(t) => {
                   setTab(t);
+                  setNotice("");
                   setSecret("");
                   if (t === "Models & routing" && !draft)
                     setDraft(structuredClone(gateway));
@@ -994,10 +842,10 @@ export default function Inference() {
                     <Copy value={base} notice={setNotice} />
                   </div>
                 </Field>
-                <OverviewKey key={gateway.id} gateway={gateway} notice={setNotice} manageKeys={() => setTab("API keys")} />
+                <ClientKeyTable key={gateway.id} gateway={gateway} notice={setNotice} manageKeys={() => setTab("API keys")} />
                 <h3>Model routes</h3>
                 <AliasRoutes routes={gateway.routes} providers={gateway.providers} />
-                <h3>OpenCode</h3>
+                <details className={css.setup}><summary>OpenCode configuration</summary>
                 <small>
                   Use a client key from the API keys tab for
                   OPENCODE_GATEWAY_KEY.
@@ -1047,7 +895,8 @@ export default function Inference() {
                     2,
                   )}
                 </pre>
-                <div className={css.row}>
+                </details>
+                <div className={css.skillsHeader}>
                   <h3>Provider health</h3>
                   <Button size="sm" variant="outline" onClick={probe}>
                     <IconRefresh size={16} /> Check providers
@@ -1101,24 +950,7 @@ export default function Inference() {
                   >
                     {gateway ? "Publish changes" : "Create gateway"}
                   </Button>
-                  {gateway && (
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            "Delete this gateway and revoke all its keys?",
-                          )
-                        )
-                          run(async () => {
-                            await request(api + "/" + active, "DELETE");
-                            back();
-                          });
-                      }}
-                    >
-                      Delete gateway
-                    </Button>
-                  )}
+
                 </div>
               </>
             )}
@@ -1131,7 +963,7 @@ export default function Inference() {
                 notice={setNotice}
               />
             )}
-            {gateway && tab === "Usage" && <Usage gateway={gateway} />}
+            {gateway && tab === "Usage" && <GatewayUsage key={gateway.id} gateway={gateway} loadReport={request} />}
           </fieldset>
         </div>
       </Dialog>

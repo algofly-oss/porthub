@@ -197,6 +197,7 @@ class Executor:
             None,
             {
                 "name": "Deep inference",
+                "public": False,
                 "providers": [{"id": "deep", "name": "Deep router", "url": url}],
                 "routes": [
                     {
@@ -397,6 +398,15 @@ class Executor:
             if query.get(field):
                 where.append(field + "=?")
                 args.append(query[field])
+        if query.get("outcome") == "error":
+            where.append("status>=400")
+        elif query.get("outcome") == "success":
+            where.append("status BETWEEN 200 AND 399")
+        size = min(100, max(1, int(query.get("page_size", "100"))))
+        snapshot = (int(query["snapshot"]) if query.get("snapshot") else
+                    self.db.execute("SELECT COALESCE(MAX(rowid),0) FROM usage").fetchone()[0])
+        where.append("rowid<=?")
+        args.append(snapshot)
         criterion = " AND ".join(where)
         totals = self.db.execute(
             "SELECT COUNT(*) requests,COUNT(CASE WHEN status>=400 THEN 1 END) errors,"
@@ -404,14 +414,17 @@ class Executor:
             + criterion,
             args,
         ).fetchone()
+        pages = max(1, (totals["requests"] + size - 1) // size)
+        page = min(pages, max(1, int(query.get("page", "1"))))
         rows = self.db.execute(
             "SELECT * FROM usage WHERE "
             + criterion
-            + " ORDER BY stamp DESC,rowid DESC LIMIT 100",
-            args,
+            + " ORDER BY stamp DESC,rowid DESC LIMIT ? OFFSET ?",
+            [*args, size, (page - 1) * size],
         )
         return {
             "totals": dict(totals),
+            "pagination": {"page": page, "pages": pages, "snapshot": snapshot},
             "requests": [dict(r) for r in rows],
             "active": sum(self.active[k["id"]] for k in self.keys(gid)),
         }

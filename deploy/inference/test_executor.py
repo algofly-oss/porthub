@@ -71,6 +71,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.http.close)
         self.cfg = {
             "name": "Testing",
+            "public": False,
             "providers": [
                 {
                     "id": "one",
@@ -104,6 +105,26 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         )
         self.headers = {"Authorization": "Bearer " + (await r.json())["key"]}
         self.base = "/private/" + self.g + "/v1"
+
+    async def test_public_default_and_existing_private_edits(self):
+        config = {k:v for k,v in self.cfg.items() if k != "public"}
+        created = await self.http.post("/manage/gateways", headers=self.auth, json=config)
+        self.assertTrue((await created.json())["public"])
+        updated = await self.http.put(self.admin, headers=self.auth, json={**config, "revision":1})
+        self.assertFalse((await updated.json())["public"])
+
+    def test_usage_pages_remain_stable_and_filter_all_history(self):
+        stamp = int(time.time())
+        with self.store.db:
+            self.store.db.executemany("INSERT INTO usage(id,gateway,stamp,status) VALUES(?,?,?,?)",
+                [(str(i),self.g,stamp,503 if i % 3 == 0 else 200) for i in range(210)])
+        first = self.service.usage(self.g, {"page_size":"5", "outcome":"error"})
+        self.assertEqual(first["pagination"]["pages"], 14)
+        self.assertEqual(first["totals"]["errors"], 70)
+        with self.store.db:
+            self.store.db.execute("INSERT INTO usage(id,gateway,stamp,status) VALUES(?,?,?,?)", ("new",self.g,stamp,500))
+        last = self.service.usage(self.g, {"page_size":"5","page":"14","outcome":"error","snapshot":str(first["pagination"]["snapshot"])})
+        self.assertEqual([r["id"] for r in last["requests"]], ["12","9","6","3","0"])
 
     async def test_public_names_preserve_key_scope_and_survive_renames(self):
         named = "/named/testing/v1/models"

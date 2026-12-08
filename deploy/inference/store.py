@@ -139,7 +139,7 @@ class Store:
     def validate(self, raw, private_urls):
         result = {
             "name": string(raw.get("name"), "gateway name", 80),
-            "public": raw.get("public") is True,
+            "public": raw.get("public", True) is True,
         }
         style = raw.get("style", "standard")
         if style not in ("light", "standard", "ultra"):
@@ -265,7 +265,10 @@ class Store:
                 ).fetchone()
                 if not row:
                     raise KeyError()
-                old = {p["id"]: p["url"] for p in json.loads(row[0])["providers"]}
+                previous = json.loads(row[0])
+                if "public" not in raw:
+                    config["public"] = previous["public"]
+                old = {p["id"]: p["url"] for p in previous["providers"]}
                 changed = self.db.execute(
                     "UPDATE gateways SET config=?,revision=revision+1 WHERE id=? AND owner=? AND revision=?",
                     (json.dumps(config), gid, owner, raw.get("revision")),
