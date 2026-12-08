@@ -76,9 +76,41 @@ function Copy({ value, notice }) {
     </Button>
   );
 }
-function RevealKey({ gatewayId, kind, id, label, notice }) {
+function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
   const [verifying, setVerifying] = useState(false);
   const [key, setKey] = useState("");
+  const [loading, setLoading] = useState(false);
+  async function accessClientKey() {
+    if (loading) return;
+    setLoading(true);
+    try {
+      const result = request(`${api}/${gatewayId}/keys/${id}/copy`, "POST").then(data => data.key);
+      if (copy) {
+        try {
+          // Start the clipboard operation during the click gesture on Safari.
+          if (window.ClipboardItem && navigator.clipboard?.write) {
+            await navigator.clipboard.write([new ClipboardItem({
+              "text/plain": result.then(value => new Blob([value], {type: "text/plain"})),
+            })]);
+          } else {
+            await navigator.clipboard.writeText(await result);
+          }
+          notice("API key copied");
+          return;
+        } catch {
+          const value = await result;
+          setKey(value);
+          notice("Clipboard unavailable. Select the key to copy it.");
+        }
+      } else {
+        setKey(await result);
+      }
+    } catch (error) {
+      notice(msg(error));
+    } finally {
+      setLoading(false);
+    }
+  }
   useEffect(() => {
     if (!key) return;
     const timer = setTimeout(() => setKey(""), 60000);
@@ -117,10 +149,28 @@ function RevealKey({ gatewayId, kind, id, label, notice }) {
       />
     );
   return (
-    <Button variant="outline" size="sm" onClick={() => setVerifying(true)}>
+    <Button variant="outline" size="sm" disabled={loading} onClick={kind === "keys" ? accessClientKey : () => setVerifying(true)}>
+      {copy && <IconCopy size={15} />}
       {label}
     </Button>
   );
+}
+
+function OverviewKey({ gateway, notice, manageKeys }) {
+  const [selected, setSelected] = useState("");
+  const keys = gateway.keys.filter(k => k.revealable && !k.revoked && (!k.expires || k.expires > Date.now() / 1000));
+  const current = keys.find(k => k.id === selected) || keys[0];
+  if (!current) return <div><Button size="sm" variant="outline" onClick={manageKeys}>Manage API keys</Button></div>;
+  return <div className={css.row}>
+    {keys.length > 1
+      ? <select className="max-w-full rounded-md bg-control px-2 py-1.5 text-sm" aria-label="Client API key"
+          value={current.id} onChange={event => setSelected(event.target.value)}>
+          {keys.map(k => <option key={k.id} value={k.id}>{k.name} · {k.prefix}…</option>)}
+        </select>
+      : <small>{current.name} · {current.prefix}…</small>}
+    <RevealKey key={current.id} gatewayId={gateway.id} kind="keys" id={current.id}
+      label="Copy API key" copy notice={notice} />
+  </div>;
 }
 
 function AliasRoutes({ routes, providers }) {
@@ -881,7 +931,7 @@ export default function Inference() {
     setNotice("");
   }
   const base = gateway && (gateway.public
-    ? window.location.origin + "/api/inference/" + (gateway.slug || "g/" + gateway.id)
+    ? (catalog?.public_origin || window.location.origin) + "/api/inference/" + (gateway.slug || "g/" + gateway.id)
     : privateBase + "/g/" + gateway.id) + "/v1";
   return (
     <div className="workspace-page">
@@ -944,6 +994,7 @@ export default function Inference() {
                     <Copy value={base} notice={setNotice} />
                   </div>
                 </Field>
+                <OverviewKey key={gateway.id} gateway={gateway} notice={setNotice} manageKeys={() => setTab("API keys")} />
                 <h3>Model routes</h3>
                 <AliasRoutes routes={gateway.routes} providers={gateway.providers} />
                 <h3>OpenCode</h3>

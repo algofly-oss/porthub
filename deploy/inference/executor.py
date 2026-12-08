@@ -232,6 +232,9 @@ class Executor:
             return fail(403, "Administrator required")
         gid, kind, secret_id = (req.match_info[k] for k in ("gid", "kind", "id"))
         self.config(gid, req.app.get(SITE, "") + owner)
+        return self.secret_response(gid, kind, secret_id)
+
+    def secret_response(self, gid, kind, secret_id):
         if kind == "providers":
             row = self.db.execute(
                 "SELECT sealed FROM credentials WHERE gateway=? AND provider=?", (gid, secret_id)
@@ -278,6 +281,7 @@ class Executor:
                         "gateways": [self.describe(r[0], owner) for r in gids],
                         "groups": self.store.groups(owner),
                         "private_base": self.private_base,
+                        "public_origin": os.getenv("PH_PEER_PUBLIC_ORIGIN" if req.app.get(SITE) else "PH_PUBLIC_ORIGIN"),
                         "styles": STYLES,
                         "private_providers": (
                             list(self.private) if owner in self.owners else []
@@ -307,6 +311,8 @@ class Executor:
             return web.json_response(
                 {"key": self.store.issue(gid, await req.json(), cfg)}, status=201
             )
+        if len(parts) == 5 and parts[2] == "keys" and parts[4] == "copy" and method == "POST":
+            return self.secret_response(gid, "keys", parts[3])
         if len(parts) == 4 and parts[2] == "keys":
             kid = parts[3]
             old = next(

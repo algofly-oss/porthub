@@ -1,6 +1,6 @@
 # AI Gateways
 
-The PortHub administrator manages gateways under **AI Gateways**. Each gateway owns its providers, model aliases, independent client keys, system instructions and request statistics. Give clients the displayed base URL, an issued key and an alias. The API implements authenticated model discovery and streamed or ordinary chat completions. Keys can be scoped to explicit aliases and private providers, with concurrency, rate and expiry limits. Rotation invalidates the old key immediately. To overlap keys, issue a second key before revoking the first.
+The PortHub administrator manages gateways under **AI Gateways**. Each gateway owns its providers, model aliases, independent client keys, system instructions and request statistics. Copy an active client key from the gateway overview using the owning administrator session. Revealing a stored upstream provider credential requires step-up verification. Give clients the displayed base URL, an issued key and an alias. The API implements authenticated model discovery and streamed or ordinary chat completions. Keys can be scoped to explicit aliases and private providers, with concurrency, rate and expiry limits. Rotation invalidates the old key immediately. To overlap keys, issue a second key before revoking the first.
 
 ## Executor
 
@@ -12,6 +12,7 @@ Run the executor once on a trusted Linux machine that can reach the workers. Ins
 | PH_INFERENCE_SOCKET | Absolute path to the trusted executor socket. Mount its parent read-only in Core at `/run/porthub-inference`. The filename there must be `executor.sock`. |
 | PH_SOCKET_ACL_UID | Optional Core user ID allowed to connect to the socket. Grant directory traversal separately. |
 | PH_PRIVATE_BIND, PH_PRIVATE_PORT, PH_PRIVATE_BASE | Private interface address, port, and client-facing origin. Bind to the encrypted network interface or a loopback listener behind private TLS. |
+| PH_PUBLIC_ORIGIN, PH_PEER_PUBLIC_ORIGIN | Optional canonical HTTPS origins displayed for public gateways on the primary and peer sites. |
 | PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to local credential file paths. An empty string allows unauthenticated workers. |
 | PH_WORKER_SOCKETS | Optional JSON mapping from exact registered private worker base URLs to local Unix sockets forwarded to those workers over SSH. Worker authentication and model paths use the registered provider configuration. |
 | PH_PRIVATE_CIDRS | Optional comma-separated private network ranges. Authorized administrators can add worker URLs by literal IP within those ranges in the UI. Other private hostnames require an exact operator registration. |

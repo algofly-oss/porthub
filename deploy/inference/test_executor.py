@@ -307,7 +307,15 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("no-store", r.headers["Cache-Control"])
             self.assertEqual((await self.http.post(url, headers={"x-inference-owner": "2"*24})).status, 404)
             self.assertEqual((await self.http.post("/manage" + url, headers=self.auth)).status, 404)
+        copy_url = self.admin + "/keys/" + kid + "/copy"
+        copied = await self.http.post(copy_url, headers=self.auth)
+        self.assertEqual((await copied.json())["key"], client)
+        self.assertIn("no-store", copied.headers["Cache-Control"])
+        self.assertEqual((await self.http.post(copy_url)).status, 403)
+        self.assertEqual((await self.http.post(copy_url, headers={"x-inference-owner": "2"*24})).status, 404)
+        self.assertEqual((await self.http.post(self.admin + "/providers/one/copy", headers=self.auth)).status, 404)
         await self.http.delete(self.admin + "/keys/" + kid, headers=self.auth)
+        self.assertEqual((await self.http.post(copy_url, headers=self.auth)).status, 404)
         self.assertEqual((await self.http.post(f"/disclose/{self.g}/keys/{kid}", headers=self.auth)).status, 404)
 
     async def test_card_traffic_counts_client_payloads_and_isolates_owners(self):
