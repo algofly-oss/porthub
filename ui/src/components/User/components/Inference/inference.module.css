@@ -168,7 +168,7 @@
 .providerFields { display: grid; gap: 12px; margin-top: 16px; }
 .styleSetting legend { font-weight: 600; padding-inline: 4px; }
 .styleSetting p, .tokenStats dt, .usageStats dt, .requestFacts dt { color: hsl(var(--muted-foreground)); font-size: 13px; }
-.styleChoices { display: inline-flex; max-width: 100%; margin-top: 10px; padding: 3px; gap: 2px; border-radius: 7px; background: hsl(var(--muted)); }
+.styleChoices { display: inline-flex; flex-wrap: wrap; max-width: 100%; margin-top: 10px; padding: 3px; gap: 2px; border-radius: 7px; background: hsl(var(--muted)); }
 .styleChoices label { position: relative; cursor: pointer; }
 .styleChoices input { position: absolute; opacity: 0; }
 .styleChoices span { display: block; padding: 6px 12px; border-radius: 5px; font-size: 14px; }

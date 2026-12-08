@@ -429,11 +429,11 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
         <fieldset className={css.styleSetting}>
           <legend>Ultracave</legend>
           <p>Choose how concise the gateway asks the model to be.</p>
-          <div className={css.styleChoices}>{["off","light","standard","ultra"].map(level => (
+          <div className={css.styleChoices}>{["off", "light", "standard", "ultra", "mega"].map(level => (
             <label key={level}><input type="radio" name="gateway-ultracave" value={level}
               checked={(draft.ultracave ? draft.style : "off") === level}
               onChange={() => setDraft(prev => ({...prev, ultracave: level !== "off", style: level === "off" ? prev.style : level}))} />
-              <span>{level[0].toUpperCase() + level.slice(1)}</span></label>
+              <span>{level === "mega" ? "Mega Cave" : level[0].toUpperCase() + level.slice(1)}</span></label>
           ))}</div>
         </fieldset>
         <div className={css.skillsHeader}><h4>Custom skills</h4>

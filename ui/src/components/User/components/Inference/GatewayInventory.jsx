@@ -55,7 +55,7 @@ export default function GatewayInventory({ items, groups, snapshot, open, create
   return <>
     <InventoryToolbar label="Gateway tools"
       search={<SearchField label="Search gateways" placeholder="Search gateways…" value={query} onChange={choose(setQuery)}/>}
-      status={<SearchSelect label="Gateway access" className="md:!w-32" value={access} onChange={choose(setAccess)} options={[{value:"all",label:"All"},{value:"private",label:"Private only"},{value:"public",label:"Public + private"}]}/>}
+      status={<SearchSelect label="Gateway access" className="md:!w-32" value={access} onChange={choose(setAccess)} options={[{value:"all",label:"All"},{value:"private",label:"Private only"},{value:"public",label:"Public"}]}/>}
       filters={[
         {label:"Group",control:<SearchSelect label="Filter gateway group" value={filteredGroup} onChange={choose(setGroup)} options={[{value:"all",label:"All groups"},{value:"ungrouped",label:"Ungrouped"},...groups.map(g=>({value:g.id,label:g.name}))]}/>},
         {label:"Sort gateways",control:<SearchSelect label="Sort gateways" value={sort} onChange={choose(setSort)} options={INVENTORY_SORT_OPTIONS}/>},
@@ -74,7 +74,7 @@ export default function GatewayInventory({ items, groups, snapshot, open, create
           <TableRow key={g.id} className="cursor-pointer" onClick={() => open(g)}>
             <TableCell className="min-w-0"><button className="max-w-full break-words text-left text-[15px] font-medium hover:underline focus-visible:underline"
               onClick={e => {e.stopPropagation(); open(g);}}>{g.name}</button>
-              <p className="mt-1 text-xs text-muted-foreground">{g.public ? "Public + private" : "Private network"} · {keyCount} {keyCount===1 ? "key" : "keys"}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{g.public ? "Public" : "Private network"} · {keyCount} {keyCount===1 ? "key" : "keys"}</p>
               <p className="mt-1 text-xs text-muted-foreground md:hidden">{aliases.length} {aliases.length===1 ? "model" : "models"}{labels.length > 0 && " · "+labels.map(l=>l.name).join(", ")}</p>
             </TableCell>
             <TableCell className="hidden break-all text-sm md:table-cell">{aliases.join(", ") || "—"}</TableCell>

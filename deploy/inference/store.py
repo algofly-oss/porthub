@@ -142,7 +142,7 @@ class Store:
             "public": raw.get("public", True) is True,
         }
         style = raw.get("style", "standard")
-        if style not in ("light", "standard", "ultra"):
+        if style not in ("light", "standard", "ultra", "mega"):
             raise ValueError("Unknown Ultracave intensity")
         result.update(style=style, ultracave=raw.get("ultracave") is True)
         for field, limit in (("skills", 16), ("providers", 32), ("routes", 128)):
