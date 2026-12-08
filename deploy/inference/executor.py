@@ -332,6 +332,15 @@ class Executor:
             )
         if len(parts) == 5 and parts[2] == "keys" and parts[4] == "copy" and method == "POST":
             return self.secret_response(gid, "keys", parts[3])
+        if len(parts) == 5 and parts[2] == "keys" and parts[4] == "record" and method == "DELETE":
+            with self.db:
+                deleted = self.db.execute(
+                    "DELETE FROM keys WHERE id=? AND gateway=? AND revoked IS NOT NULL",
+                    (parts[3], gid),
+                ).rowcount
+            if not deleted:
+                raise KeyError()
+            return web.json_response({"deleted": True})
         if len(parts) == 4 and parts[2] == "keys":
             kid = parts[3]
             old = next(

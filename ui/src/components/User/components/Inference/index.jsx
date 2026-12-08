@@ -1,3 +1,4 @@
+import toast from "react-hot-toast";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconCopy, IconPlus, IconRefresh, IconDotsVertical, IconUpload } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ function Copy({ value, notice }) {
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);
-          notice("Copied");
+          toast.success("Copied");
         } catch {
           notice("Select the text to copy it");
         }
@@ -84,12 +85,12 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
   const [verifying, setVerifying] = useState(false);
   const [key, setKey] = useState("");
   const [loading, setLoading] = useState(false);
-  async function accessClientKey() {
+  async function accessClientKey(copyRequested) {
     if (loading) return;
     setLoading(true);
     try {
       const result = request(`${api}/${gatewayId}/keys/${id}/copy`, "POST").then(data => data.key);
-      if (copy) {
+      if (copyRequested) {
         try {
           // Start the clipboard operation during the click gesture on Safari.
           if (window.ClipboardItem && navigator.clipboard?.write) {
@@ -99,12 +100,12 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
           } else {
             await navigator.clipboard.writeText(await result);
           }
-          notice("API key copied");
+          toast.success("API key copied");
           return;
         } catch {
           const value = await result;
           setKey(value);
-          notice("Clipboard unavailable. Select the key to copy it.");
+          toast.error("Clipboard unavailable. Select the revealed key to copy it.");
         }
       } else {
         setKey(await result);
@@ -122,12 +123,16 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
   }, [key]);
   if (key)
     return (
-      <div className={css.copy}>
-        <code>{key}</code>
+      <div className="grid min-w-0 gap-1">
+        <input className="w-full min-w-0 rounded border border-border bg-control px-2 py-1 font-mono"
+          aria-label={kind === "keys" ? "Revealed API key" : "Revealed provider key"}
+          readOnly value={key} onFocus={e => e.currentTarget.select()} />
+        <div className="flex justify-end">
         <Copy value={key} notice={notice} />
         <Button variant="ghost" size="sm" onClick={() => setKey("")}>
           Hide
         </Button>
+        </div>
       </div>
     );
   if (verifying)
@@ -153,10 +158,13 @@ function RevealKey({ gatewayId, kind, id, label, notice, copy = false }) {
       />
     );
   return (
-    <Button variant="outline" size="sm" disabled={loading} onClick={kind === "keys" ? accessClientKey : () => setVerifying(true)}>
+    <div className="flex min-w-0 flex-col items-end gap-1">
+    <Button variant="outline" size="sm" disabled={loading} onClick={kind === "keys" ? () => accessClientKey(copy) : () => setVerifying(true)}>
       {copy && <IconCopy size={15} />}
       {label}
     </Button>
+    {copy && <Button variant="ghost" size="sm" disabled={loading} onClick={() => accessClientKey(false)}>Reveal key</Button>}
+    </div>
   );
 }
 
@@ -191,8 +199,11 @@ function ClientKeyTable({ gateway, notice, manageKeys, run, setSecret }) {
             {active(k) && (k.revealable
               ? <RevealKey gatewayId={gateway.id} kind="keys" id={k.id} label="Copy API key" copy notice={notice} />
               : <small>Rotate to copy</small>)}
-            {run && !k.revoked && <ActionsMenu label={`Actions for ${k.name}`}>
-              {active(k) && k.revealable && <Menu.Item onClick={() => run(async () => setSecret((await request(`${api}/${gateway.id}/keys/${k.id}/copy`, "POST")).key))}>Reveal key</Menu.Item>}
+            {run && <ActionsMenu label={`Actions for ${k.name}`}>
+              {k.revoked ? <Menu.Item color="red" onClick={() => {
+                if (window.confirm(`Permanently delete the revoked key "${k.name}"? Request history will be kept.`))
+                  run(() => request(`${api}/${gateway.id}/keys/${k.id}/record`, "DELETE"));
+              }}>Delete key</Menu.Item> : <>
               <Menu.Item onClick={() => {
                 if (window.confirm("Rotate this key and invalidate the previous one?"))
                   run(async () => setSecret((await request(`${api}/${gateway.id}/keys/${k.id}`, "POST")).key));
@@ -200,6 +211,7 @@ function ClientKeyTable({ gateway, notice, manageKeys, run, setSecret }) {
               <Menu.Item color="red" onClick={() => {
                 if (window.confirm("Revoke this key?")) run(() => request(`${api}/${gateway.id}/keys/${k.id}`, "DELETE"));
               }}>Revoke key</Menu.Item>
+              </>}
             </ActionsMenu>}
           </div></TableCell>
         </TableRow>)}</TableBody>
@@ -662,7 +674,7 @@ function Keys({ gateway, run, secret, setSecret, notice }) {
         <div className={css.section}>
           <h4>Client key</h4>
           <div className={css.copy}>
-            <code>{secret}</code>
+            <input aria-label="Client API key" className="w-full min-w-0 rounded border border-border bg-control px-2 py-1 font-mono" readOnly value={secret} onFocus={e => e.currentTarget.select()} />
             <Copy value={secret} notice={notice} />
             <Button variant="ghost" onClick={() => setSecret("")}>
               Dismiss

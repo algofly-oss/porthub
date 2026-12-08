@@ -106,6 +106,24 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.headers = {"Authorization": "Bearer " + (await r.json())["key"]}
         self.base = "/private/" + self.g + "/v1"
 
+    async def test_delete_requires_revocation_and_preserves_usage(self):
+        key = self.service.keys(self.g)[0]
+        path = self.admin + "/keys/" + key["id"]
+        response = await self.http.delete(path + "/record", headers=self.auth)
+        self.assertEqual(response.status, 404)
+        response = await self.http.post(
+            self.base + "/chat/completions", headers=self.headers,
+            json={"model": "coding", "messages": [{"role": "user", "content": "Hello"}], "stream": True},
+        )
+        await response.read()
+        self.assertEqual(response.status, 200)
+        self.assertEqual((await self.http.delete(path, headers=self.auth)).status, 200)
+        self.assertEqual((await self.http.delete(path + "/record", headers=self.auth)).status, 200)
+        self.assertEqual(self.service.keys(self.g), [])
+        report = await self.http.get(self.admin + "/usage", headers=self.auth)
+        self.assertEqual((await report.json())["requests"][0]["key_id"], key["id"])
+        self.assertEqual((await self.http.get(self.base + "/models", headers=self.headers)).status, 401)
+
     async def test_public_default_and_existing_private_edits(self):
         config = {k:v for k,v in self.cfg.items() if k != "public"}
         created = await self.http.post("/manage/gateways", headers=self.auth, json=config)
