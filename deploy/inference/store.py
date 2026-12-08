@@ -66,6 +66,9 @@ class Store:
             PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS gateways(id TEXT PRIMARY KEY, owner TEXT NOT NULL, config TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
             CREATE INDEX IF NOT EXISTS by_owner ON gateways(owner);
+            CREATE TABLE IF NOT EXISTS gateway_slugs(
+                gateway TEXT PRIMARY KEY REFERENCES gateways ON DELETE CASCADE,
+                site TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(site,slug));
             CREATE TABLE IF NOT EXISTS gateway_groups(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, UNIQUE(owner,name));
             CREATE TABLE IF NOT EXISTS gateway_group_members(
@@ -80,6 +83,31 @@ class Store:
                 style TEXT, skills TEXT, injected_bytes INTEGER, reason TEXT, cost REAL);
             CREATE INDEX IF NOT EXISTS usage_time ON usage(gateway,stamp);
         """)
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            missing = self.db.execute("""
+                SELECT g.id,g.owner,g.config FROM gateways g
+                LEFT JOIN gateway_slugs s ON s.gateway=g.id
+                WHERE s.gateway IS NULL ORDER BY g.rowid
+            """).fetchall()
+            for gid, owner, config in missing:
+                self.assign_slug(gid, owner, json.loads(config)["name"])
+
+    def assign_slug(self, gid, owner, name):
+        site = owner.rpartition(":")[0]
+        stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        stem = re.sub(r"-(?:inference|gateway)$", "", stem) or "gateway"
+        if stem in {"g", "admin", "reveal"}:
+            stem += "-gateway"
+        slug = stem
+        number = 1
+        while not self.db.execute(
+            "INSERT INTO gateway_slugs VALUES(?,?,?) ON CONFLICT(site,slug) DO NOTHING",
+            (gid, site, slug),
+        ).rowcount:
+            number += 1
+            slug = f"{stem}-{number}"
 
     def groups(self, owner):
         rows = self.db.execute("""
@@ -258,6 +286,7 @@ class Store:
                     "INSERT INTO gateways(id,owner,config) VALUES(?,?,?)",
                     (gid, owner, json.dumps(config)),
                 )
+                self.assign_slug(gid, owner, config["name"])
             for p in raw.get("providers", []):
                 if p.get("credential"):
                     secret = string(p["credential"], "credential", 8192)

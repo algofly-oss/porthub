@@ -880,14 +880,9 @@ export default function Inference() {
     setSecret("");
     setNotice("");
   }
-  const base =
-    gateway &&
-    (gateway.public
-      ? window.location.origin + "/api/inference/g"
-      : privateBase + "/g") +
-      "/" +
-      gateway.id +
-      "/v1";
+  const base = gateway && (gateway.public
+    ? window.location.origin + "/api/inference/" + (gateway.slug || "g/" + gateway.id)
+    : privateBase + "/g/" + gateway.id) + "/v1";
   return (
     <div className="workspace-page">
       <PageHeader title="AI Gateways" />

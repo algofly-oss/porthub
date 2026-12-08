@@ -374,6 +374,7 @@ class Executor:
             )
             p["health"] = self.last_health.get((gid, p["url"]))
             p["upstream_style"] = p["url"] == os.getenv("PH_DEEP_URL")
+        cfg["slug"] = self.db.execute("SELECT slug FROM gateway_slugs WHERE gateway=?", (gid,)).fetchone()[0]
         cfg["keys"] = self.keys(gid)
         cfg["prompt"] = effective_prompt(cfg)
         since = int(time.time()) - 86400
@@ -463,8 +464,17 @@ class Executor:
 
     async def invoke(self, req):
         gid = req.match_info["gid"]
+        ingress = req.match_info.get("ingress")
+        if ingress == "named":
+            row = self.db.execute(
+                "SELECT gateway FROM gateway_slugs WHERE site=? AND slug=?",
+                (req.app.get(SITE, "").rstrip(":"), gid),
+            ).fetchone()
+            if not row:
+                return fail(404, "Gateway unavailable on this address")
+            gid = row[0]
         cfg = self.config(gid)
-        if req.match_info.get("ingress") == "public" and (
+        if ingress in {"public", "named"} and (
             not cfg["public"]
             or self.db.execute("SELECT owner FROM gateways WHERE id=?", (gid,))
             .fetchone()[0]
@@ -819,7 +829,7 @@ async def serve():
                 control.router.add_route("*", "/manage/{path:.*}", service.manage)
                 control.router.add_post("/disclose/{gid}/{kind}/{id}", service.disclose)
                 control.router.add_route(
-                    "*", "/{ingress:public}/{gid}/v1/{operation:.*}", service.invoke
+                    "*", "/{ingress:public|named}/{gid}/v1/{operation:.*}", service.invoke
                 )
                 runner = web.AppRunner(
                     control, access_log=None, handler_cancellation=True

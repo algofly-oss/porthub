@@ -105,6 +105,33 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.headers = {"Authorization": "Bearer " + (await r.json())["key"]}
         self.base = "/private/" + self.g + "/v1"
 
+    async def test_public_names_preserve_key_scope_and_survive_renames(self):
+        named = "/named/testing/v1/models"
+        self.assertEqual((await self.http.get(named, headers=self.headers)).status, 404)
+        cfg = dict(self.cfg, name="Renamed", revision=1, public=True)
+        saved = await self.http.put(self.admin, headers=self.auth, json=cfg)
+        self.assertEqual((await saved.json())["slug"], "testing")
+        self.assertEqual((await self.http.get(named)).status, 401)
+        self.assertEqual((await self.http.get(named, headers=self.headers)).status, 200)
+        legacy = f"/public/{self.g}/v1/models"
+        self.assertEqual((await self.http.get(legacy, headers=self.headers)).status, 200)
+
+        duplicate = await self.http.post("/manage/gateways", headers=self.auth,
+                                         json=dict(self.cfg, public=True))
+        self.assertEqual((await duplicate.json())["slug"], "testing-2")
+        self.assertEqual((await self.http.get("/named/testing-2/v1/models", headers=self.headers)).status, 401)
+        peer = self.store.save("peer:" + self.owner, None,
+                               dict(self.cfg, name="Other site", public=True), {self.url: ""})
+        self.assertEqual((await self.http.get("/named/other-site/v1/models", headers=self.headers)).status, 404)
+        # Simulate a database from before stable names were introduced.
+        with self.store.db:
+            self.store.db.execute("DELETE FROM gateway_slugs WHERE gateway=?", (peer,))
+        migrated = Store(Path(self.temp.name))
+        self.addCleanup(migrated.db.close)
+        self.assertEqual(tuple(migrated.db.execute(
+            "SELECT site,slug FROM gateway_slugs WHERE gateway=?", (peer,)
+        ).fetchone()), ("peer", "other-site"))
+
     async def test_gateway_groups_are_isolated_and_membership_survives_edits(self):
         root = "/manage/groups"
         group = await self.http.post(root,headers=self.auth,json={"name":"Lab"})
