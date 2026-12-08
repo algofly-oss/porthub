@@ -564,7 +564,11 @@ export default function Terminals({ owner, active }) {
       socket?.off("/stc/machines/config-changed", refreshCatalog);
     };
   }, [active, ready, owner, layout.active, socket]);
-  const group = layout.groups.find((g) => g.id === layout.active);
+  const ownerSessions = new Map(sessions.map(s => [s.workspaceId || s.id, s]));
+  const tabs = layout.groups.filter(g => !ownerSessions.has(g.panelOwner));
+  const selectedGroup = layout.groups.find(g => g.id === layout.active);
+  const selectedOwner = ownerSessions.get(selectedGroup?.panelOwner);
+  const group = selectedOwner ? tabs.find(g => g.ids.includes(selectedOwner.id)) : selectedGroup;
   useEffect(() => {
     if (!active) return;
     const selected = tabstrip.current?.querySelector('[aria-selected="true"]');
@@ -790,6 +794,7 @@ export default function Terminals({ owner, active }) {
                           ids: [data.id],
                           focus: data.id,
                           split: false,
+                          ...(panelId && {panelOwner: byId.get(panelId)?.workspaceId || panelId}),
                         },
                       ],
                   active: panelId ? old.active :
@@ -989,7 +994,7 @@ export default function Terminals({ owner, active }) {
     const target = headerTarget(element, x);
     if (!target) return null;
     if (target.type !== "detach") return target;
-    const last = layout.groups[layout.groups.length - 1];
+    const last = tabs[tabs.length - 1];
     return last ? { id: last.id, type: "after" } : null;
   }
   function touchDrag(id, pane = false) {
@@ -1052,6 +1057,7 @@ export default function Terminals({ owner, active }) {
       },
     };
   }
+  const panelOwners = new Map(layout.groups.filter(g => ownerSessions.has(g.panelOwner)).map(g => [g.id, g.panelOwner]));
   const panelGuests = new Map();
   const projected = new Map();
   const shownIds = new Set(group?.split ? group.ids : [group?.focus]);
@@ -1059,7 +1065,7 @@ export default function Terminals({ owner, active }) {
     const owner = byId.get(id);
     if (!active || !owner?.files?.open || !owner.files.shell || !shellSlots[id]) continue;
     const guest = sessions.find(s => (s.workspaceId || s.id) === owner.files.shell && s.hostId === owner.hostId);
-    if (!guest || guest.recovering || guest.revoked || shownIds.has(guest.id) || projected.has(guest.id)) continue;
+    if (!guest || (panelOwners.has(guest.id) && panelOwners.get(guest.id) !== (owner.workspaceId || id)) || guest.recovering || guest.revoked || shownIds.has(guest.id) || projected.has(guest.id)) continue;
     panelGuests.set(id, guest.id);
     projected.set(guest.id, shellSlots[id]);
   }
@@ -1179,9 +1185,9 @@ export default function Terminals({ owner, active }) {
                 setLayout((old) => ({ ...old, active: "catalog" }))
               }
               onKeyDown={(e) => {
-                if (e.key === "ArrowRight" && layout.groups.length) {
+                if (e.key === "ArrowRight" && tabs.length) {
                   e.preventDefault();
-                  activateTab(layout.groups[0]);
+                  activateTab(tabs[0]);
                   tabstrip.current
                     ?.querySelectorAll('[role="tab"]')[1]
                     ?.focus();
@@ -1199,7 +1205,7 @@ export default function Terminals({ owner, active }) {
               />{" "}
               <span>All Hosts</span>
             </button>
-            {layout.groups.map((g) => (
+            {tabs.map((g) => (
               <div
                 key={g.id}
                 data-tab-slot={g.id}
@@ -1302,7 +1308,7 @@ export default function Terminals({ owner, active }) {
                     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
                     const delta = e.key === "ArrowLeft" ? -1 : 1,
                       neighbor =
-                        layout.groups[layout.groups.indexOf(g) + delta];
+                        tabs[tabs.indexOf(g) + delta];
                     if (!neighbor) {
                       if (delta === -1 && !e.altKey) {
                         e.preventDefault();
@@ -1327,7 +1333,7 @@ export default function Terminals({ owner, active }) {
                       activateTab(neighbor);
                       tabstrip.current
                         ?.querySelectorAll('[role="tab"]')
-                        [layout.groups.indexOf(neighbor) + 1]?.focus();
+                        [tabs.indexOf(neighbor) + 1]?.focus();
                     }
                   }}
                   title={`${groupTitle(g)} · Alt + Left or Right moves this tab.`}
@@ -1534,7 +1540,7 @@ export default function Terminals({ owner, active }) {
                 const session = byId.get(id);
                 const currentShell = panelGuests.get(id) || id;
                 const shells = shown && session?.files?.open ? sessions.filter(s => s.hostId === session.hostId &&
-                  !s.recovering && !s.revoked && (s.id === id || (!shownIds.has(s.id) && (!projected.has(s.id) || s.id === currentShell))))
+                  !s.recovering && !s.revoked && (s.id === id || panelOwners.get(s.id) === (session.workspaceId || id) || s.id === currentShell))
                   .map(s => ({id: s.id, label: layout.groups.find(g => g.ids.includes(s.id))?.sessionTitles?.[s.id] || title(s.id),
                     active: s.id === currentShell, description: s.id === currentShell ? "Current" : ""})) : [];
                 const rect = shown && geometry?.panes.get(id);
@@ -1760,6 +1766,11 @@ export default function Terminals({ owner, active }) {
           onShare={() => {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
             setSharingId(menuShell);
+          }}
+          editorOpen={Boolean(byId.get(menuGroup.focus)?.files?.open)}
+          onEditorCommand={command => {
+            setLayout(old => ({...old, active: menuGroup.id}));
+            terminalActions.current.get(menuGroup.focus)?.editorCommand(command);
           }}
           onFiles={terminalActions.current.has(menuGroup.focus) ? () => {
             setLayout(old => ({ ...old, active: menuGroup.id }));

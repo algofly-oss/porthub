@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconCopy,
+  IconDeviceFloppy,
+  IconLayoutSidebar,
   IconFolder,
   IconPhoto,
   IconShare,
@@ -22,6 +24,8 @@ export default function TabActions({
   onShare,
   onUploadImage,
   onFiles,
+  editorOpen,
+  onEditorCommand,
   onTmux,
   onDismiss,
   onRename,
@@ -98,7 +102,12 @@ export default function TabActions({
     };
   }, [onDismiss, menu.trigger]);
   const items = [
-    [IconFolder, "Files", onFiles, !onFiles],
+    [IconFolder, editorOpen ? "Hide files" : "Files", onFiles, !onFiles],
+    ...(editorOpen ? [
+      [IconDeviceFloppy, "Save active file", () => onEditorCommand("porthub-save")],
+      [IconLayoutSidebar, "Toggle file explorer", () => onEditorCommand("porthub-explorer")],
+      [IconTerminal2, "Show terminal panel", () => onEditorCommand("porthub-terminal")],
+    ] : []),
     [IconCopy, "Duplicate", onDuplicate, !canDuplicate],
     [IconPencil, "Rename", onRename],
     [IconPhoto, "Upload image", onUploadImage, !onUploadImage],

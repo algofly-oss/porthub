@@ -31,6 +31,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
   const broadcast = useRef(null);
   broadcast.current = { send: onBroadcastInput, toggle: onToggleBroadcast };
   const home = useRef(null);
+  const editorFrame = useRef(null);
   // xterm and its WebSocket stay mounted while their surface moves between
   // the standalone tab and an editor panel on the same SSH host.
   const [surface] = useState(() => {
@@ -357,7 +358,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
             setMessage("");
             claim();
             readyTerminal.current = term;
-            terminalActions.current.set(id, { sendTmuxKey, chooseImage, sendInput, focus: () => focusTerminal(term) });
+            terminalActions.current.set(id, { editorCommand: command => editorFrame.current?.contentWindow?.postMessage(command, location.origin), sendTmuxKey, chooseImage, sendInput, focus: () => focusTerminal(term) });
             if (selected.current) focusTerminal(term);
           }
         } catch {
@@ -428,7 +429,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {(filesMounted || (showFiles && paneVisible)) && <TerminalFiles key={id} id={id} visible={showFiles}
+      {(filesMounted || (showFiles && paneVisible)) && <TerminalFiles frame={editorFrame} key={id} id={id} visible={showFiles}
         shells={shells} onNewShell={onNewShell} onSelectShell={onSelectShell}
         settings={files} onChange={onFilesChange} onBounds={setTerminalBounds}
         onResizeEnd={() => claimViewport.current?.()} />}

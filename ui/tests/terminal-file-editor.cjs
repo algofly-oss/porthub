@@ -92,15 +92,11 @@ const { launchBrowser } = require("./browser.cjs");
     finishListing();
     const file = editor.getByRole("treeitem", {name:/network\.rs/});
     await file.waitFor();
-    const saveTool = page.getByRole("button",{name:"Save active file"});
-    const opacity = () => saveTool.evaluate(el => getComputedStyle(el.parentElement).opacity);
-    if (await page.evaluate(() => matchMedia("(hover:hover)").matches)) {
-      await page.mouse.move(1,1);
-      assert.equal(await opacity(), "0");
-      await saveTool.hover();
-      assert.equal(await opacity(), "1");
-    } else {
-      assert.equal(await opacity(), "1", "touch users can reach the file actions");
+    const filesArea = page.getByRole("region", {name:"Terminal files"});
+    assert.equal((await filesArea.locator("iframe").boundingBox()).y, (await filesArea.boundingBox()).y, "the editor starts directly below the workspace tabs");
+    async function editorAction(name) {
+      await page.getByRole("button",{name:/terminal actions$/}).click();
+      await page.getByRole("menuitem",{name,exact:true}).click();
     }
     await page.waitForFunction(() => {
       const doc = document.querySelector("iframe[title]").contentDocument;
@@ -158,11 +154,11 @@ const { launchBrowser } = require("./browser.cjs");
     const modifier = await page.evaluate(() => /Macintosh|iPhone|iPad/.test(navigator.userAgent) ? "Meta" : "Control");
     await page.keyboard.press(modifier + "+a");
     await page.keyboard.insertText("saved from the editor");
-    await page.getByRole("button", {name:"Hide files"}).click();
+    await editorAction("Hide files");
     await open();
     await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().click();
     const save = page.waitForResponse(r => r.url().endsWith("/workspace") && r.request().postDataJSON()?.op === "save");
-    if (mobile) await page.getByRole("button",{name:"Save active file"}).click();
+    if (mobile) await editorAction("Save active file");
     else await page.keyboard.press(modifier + "+s");
     await save;
     assert(writes.some(value => value.includes("saved from the editor")), "save persisted the editor buffer");
@@ -184,6 +180,7 @@ const { launchBrowser } = require("./browser.cjs");
     const original = page.locator('[data-ssh-pane="fixture"]');
     await editor.getByRole("button",{name:"New terminal on this machine",exact:false}).click();
     await original.locator('[data-terminal-session="second"]').waitFor();
+    assert.equal(await page.locator('[data-tab-slot="second"]').count(), 0, "panel shells stay out of the terminal manager");
     assert.equal(await original.locator('[data-terminal-session="fixture"]').isVisible(), false);
     await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().waitFor();
     await original.locator('[data-terminal-session="second"] textarea').focus();
@@ -193,16 +190,19 @@ const { launchBrowser } = require("./browser.cjs");
     const secondKey = sessions.find(s => s.id === "second").workspaceId;
     for (let i = 0; i < 100 && !demo.uiState.terminals.state.layout.sessionRefs.some(s => s.files?.shell === secondKey); i++)
       await page.waitForTimeout(50);
+    sessions.push({...session, id:"z-standalone", workspaceId:"independent"});
     await page.reload();
     await original.locator('[data-terminal-session="second"]').waitFor();
+    assert.equal(await page.locator('[data-tab-slot="second"]').count(), 0, "panel shells stay out of the terminal manager");
     await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().waitFor();
     const count = connections;
     await editor.getByRole("button",{name:"Switch terminal",exact:false}).click();
+    assert.equal(await editor.getByRole("option").count(), 2, "the panel only lists its own shells");
     await editor.getByRole("option",{name:/SSH project \(1\)/}).click();
     await original.locator('[data-terminal-session="fixture"]').waitFor();
     assert.equal(connections, count, "switching shells preserves their streams");
     if (!mobile && browser.browserType().name() === "chromium") {
-      const tab = page.locator('[data-ssh-group="second"]');
+      const tab = page.locator('[data-ssh-group="z-standalone"]');
       const start = await tab.boundingBox(), dest = await page.locator('iframe[title]').boundingBox();
       await page.mouse.move(start.x + start.width/2, start.y + start.height/2);
       await page.mouse.down();
