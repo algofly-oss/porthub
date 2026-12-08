@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web
 from aiohttp.resolver import ThreadedResolver
+from scheduler import Scheduler, fingerprints
 from store import Store, digest, uid
 
 STYLES = {
@@ -169,10 +170,8 @@ class Executor:
         self.traffic_started = int(time.time())
         self.active = Counter()
         self.recent = defaultdict(deque)
-        self.target_active = Counter()
+        self.scheduler = Scheduler()
         self.last_health = {}
-        self.cooldowns = {}
-        self.warm = {}
         self.deep_alias = "qwen4-35b-a3b-heretic-1m"
 
     def config(self, gid, owner=None):
@@ -521,9 +520,7 @@ class Executor:
         if type(reserve) is not int or reserve < 0:
             return fail(400, "Invalid output token limit")
         text_bytes = len(
-            json.dumps(
-                [body["messages"], body.get("tools", [])], ensure_ascii=False
-            ).encode()
+            json.dumps(body, ensure_ascii=False).encode()
         )
         largest = max(r["context"] for r in candidates)
         candidates = [
@@ -533,7 +530,7 @@ class Executor:
             and (not schema or r["schema"])
             and (not body.get("tools") or r["tools"])
             and reserve < r["context"]
-            and (r["context"] == largest or text_bytes + reserve + 4096 <= r["context"])
+            and (r["context"] == largest or text_bytes + (reserve or 16384) + 4096 <= r["context"])
         ]
         if not candidates:
             return fail(
@@ -550,52 +547,22 @@ class Executor:
         self.active[kid] += 1
         try:
             return await self.generate(
-                req, gid, cfg, body, prompt, kid, candidates, providers, traffic
+                req, gid, cfg, body, prompt, kid, candidates, providers, traffic, text_bytes
             )
         finally:
             self.active[kid] -= 1
 
-    async def generate(self, req, gid, cfg, body, prompt, kid, candidates, providers, traffic):
+    async def generate(self, req, gid, cfg, body, prompt, kid, candidates, providers, traffic, text_bytes):
         started = time.monotonic()
         alias = body["model"]
-        # Affinity is a short-lived hint. Scope by key, model, and published config.
-        history = body["messages"]
-        anchors = [
-            digest(
-                json.dumps(
-                    [kid, alias, cfg["revision"], history[:n], body.get("tools")],
-                    ensure_ascii=False,
-                )
-            )
-            for n in sorted({max(1, len(history) - 2), len(history)}, reverse=True)
-        ]
-        affinity = next(
-            (
-                self.warm[a][0]
-                for a in anchors
-                if a in self.warm and self.warm[a][1] > started
-            ),
-            None,
-        )
-
-        def identity(r):
-            return (providers[r["provider"]]["url"], r["model"])
-
-        eligible = [
-            r
-            for r in candidates
-            if self.cooldowns.get(identity(r), 0) <= started
-            and self.target_active[identity(r)] < r["slots"]
-        ]
-        eligible.sort(
-            key=lambda r: (
-                self.target_active[identity(r)] / r["slots"],
-                identity(r) != affinity,
-            )
-        )
+        prefixes = fingerprints(body, (gid, kid, cfg["revision"]))
+        effort = body.get("reasoning_effort")
+        typical = {"off": 384, "low": 640, "high": 1024, "xhigh": 1536}
+        output = min(body.get("max_completion_tokens", body.get("max_tokens", 16384)),
+                     typical.get(effort, 1024) if isinstance(effort, str) else 1024)
         status, provider, ttft, usage, cost = 503, "", None, {}, None
         reason = "All eligible targets busy or cooling down"
-        stream = Stream(req, traffic) if body.get("stream") and eligible else None
+        stream = Stream(req, traffic) if body.get("stream") and candidates else None
 
         async def reject(status, message):
             return (
@@ -603,12 +570,18 @@ class Executor:
             )
 
         try:
-            for r in eligible:
+            remaining = list(candidates)
+            while remaining:
+                reservation = self.scheduler.reserve(remaining, providers, max(1, text_bytes // 4), output, prefixes)
+                if reservation is None:
+                    break
+                r, target, job, warm = reservation
+                remaining.remove(r)
                 p = providers[r["provider"]]
-                target = identity(r)
                 provider = p["id"]
-                self.target_active[target] += 1
-                reason = "Warm prefix" if target == affinity else "Available capacity"
+                reason = "Warm prefix" if warm else "Earliest estimated finish"
+                success = unavailable = False
+                first_token = last_token = rate = None
                 try:
                     client, headers = self.connection(gid, p)
                     payload = {**body, "model": r["model"]}
@@ -623,7 +596,7 @@ class Executor:
                             allow_redirects=False,
                         )
                     except aiohttp.ClientConnectorError:
-                        self.cooldowns[target] = time.monotonic() + 15
+                        unavailable = True
                         reason = "Connection failed before submission"
                         if stream and stream.response.prepared:
                             return await reject(503, reason)
@@ -678,7 +651,7 @@ class Executor:
                                             if isinstance(chunk.get("usage"), dict)
                                             else usage
                                         )
-                                        if ttft is None and any(
+                                        if any(
                                             c.get("delta", {}).get(f)
                                             for c in chunk.get("choices", [])
                                             for f in (
@@ -687,9 +660,10 @@ class Executor:
                                                 "tool_calls",
                                             )
                                         ):
-                                            ttft = round(
-                                                (time.monotonic() - started) * 1000
-                                            )
+                                            last_token = time.monotonic()
+                                            if first_token is None:
+                                                first_token = last_token
+                                                ttft = round((first_token - started) * 1000)
                                         line = (
                                             b"data: "
                                             + json.dumps(
@@ -705,9 +679,10 @@ class Executor:
                                 return result
                             await stream.stop()
                             await result.write_eof()
-                        self.warm[anchors[0]] = (target, time.monotonic() + 120)
-                        if len(self.warm) > 4096:
-                            self.warm.pop(next(iter(self.warm)))
+                        success = True
+                        tokens = usage.get("completion_tokens")
+                        if first_token is not None and last_token > first_token and type(tokens) is int and tokens >= 64:
+                            rate = (tokens - 1) / (last_token - first_token)
                         if (
                             r["input_price"] is not None
                             and r["output_price"] is not None
@@ -726,7 +701,7 @@ class Executor:
                     reason = "Upstream stream or response interrupted"
                     return await reject(status, reason)
                 finally:
-                    self.target_active[target] -= 1
+                    self.scheduler.finish(target, job, r, prefixes, success, unavailable, rate)
             return await reject(503, reason)
         finally:
             if stream:

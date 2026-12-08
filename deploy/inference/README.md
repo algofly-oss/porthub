@@ -18,4 +18,22 @@ Run the executor once on a trusted Linux machine that can reach the workers. Ins
 
 The Unix socket accepts trusted administrator identity from PortHub Core. Restrict the socket and its directory to the service account and Core. For a second installation, configure a separate PH_PEER_SOCKET and forward that socket over SSH. Its administrator IDs use a peer: prefix in PH_DEEP_OWNERS. Its management and public endpoints are isolated from the primary site. The private TCP listener exposes only bearer-authenticated inference. Public HTTPS requests go through the owning PortHub site's `/api/inference/g/<id>/v1` route once public access is enabled. Production TLS proxies must allow the required prefill time and unbuffered SSE.
 
-The gateway preserves client system instructions and tool definitions. The Deep router has its own fixed response style. Disabling PortHub's injection leaves that upstream behavior in effect. Worker-level routing and cache affinity inside Deep are managed by the existing router. Other providers can be bound to the same alias, with capacity and capability checks. Only connection setup failures are retried. Unreported token usage and costs are unknown. Metrics retain 30 days of per-request metadata. Prompts and completions are excluded.
+The gateway preserves client system instructions and tool definitions. The Deep router has its own fixed response style. Disabling PortHub's injection leaves that upstream behavior in effect. A gateway connected to Deep’s legacy router sees one upstream. To schedule the workers in PortHub, add each private worker as a provider and give both model bindings the same client alias. Only connection setup failures are retried. Unreported token usage and costs are unknown. Metrics retain 30 days of per-request metadata. Prompts and completions are excluded.
+
+## Direct Deep and Clear routing
+
+In **Models & routing**, add one provider per worker. Under each provider, select **Add model binding**. Use the client alias `qwen4-35b-a3b-heretic-1m` and upstream ID `qwen4-35b-a3b-heretic` for both. The routing preview shows both providers under one alias. Expand **Capabilities and scheduling**, enable **Local only** and **Use measured private worker speeds**, and enter the worker profile.
+
+| Reference profile | Deep | Clear |
+| --- | ---: | ---: |
+| Context tokens | 1,048,576 | 131,072 |
+| Concurrent slots | 2 | 1 |
+| Images | Yes | No |
+| Prompt tokens/s | 4,100 | 3,100 |
+| Output tokens/s alone | 90 | 114 |
+| Output tokens/s per shared slot | 53 | 114 |
+| Startup seconds | 0.47 | 0.30 |
+
+These rates reproduce the original reference scheduler and can be updated independently as worker performance changes. The executor estimates queue time across parallel slots, prefill, overlapping and solo decode, then selects the earliest eligible finish. It adjusts solo decode estimates from completed, non-overlapping streams. Recent rolling prompt hashes can favor a worker with a warm prefix for two minutes. A change of client key, model alias, gateway revision or relevant prompt settings isolates affinity hints. Each worker enforces its tokenizer's exact context limit.
+
+Provider URLs must be reachable **from the executor**. For the reference topology a Luna executor needs private access to Deep port 18080 and Clear port 18181, or separate persistent local forwards to those worker listeners. The 18084 loopback forward belongs to Deep. Give each registered worker its own credential file or vaulted provider key. To stage alongside the legacy gateway, use a separate private gateway and client key. Publish direct bindings on the existing gateway only after testing and approval.

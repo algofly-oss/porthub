@@ -8,7 +8,7 @@ export function isPasteKey(event) {
 
 // Keep binary clipboard contents out of the terminal byte stream. A completed
 // upload is delivered as one bracketed paste, which Codex recognizes as an image.
-export function attachImagePaste(element, { upload, paste, status, signal }) {
+export function attachImagePaste(element, { upload, paste, pasteFilePath = paste, status, signal }) {
   let pending = Promise.resolve();
   function image(file) {
     if (!file?.size || file.size > IMAGE_LIMIT) { status("Images must be 50 MB or smaller."); return; }
@@ -19,7 +19,7 @@ export function attachImagePaste(element, { upload, paste, status, signal }) {
       const path = await upload(file);
       if (signal.aborted) return;
       if (typeof path !== "string" || !path || /[\r\n\x00\x1b]/.test(path)) throw Error("Invalid image transfer response.");
-      paste(path);
+      pasteFilePath(path);
       status("");
     }).catch(error => {
       if (!signal.aborted) status(error.message || "Image paste failed. Please try again.");

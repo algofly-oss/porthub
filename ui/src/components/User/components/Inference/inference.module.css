@@ -151,3 +151,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.binding {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 14px;
+}
+.advanced > :not(summary) { margin-top: 12px; }
+.aliases > div { padding-block: 9px; border-bottom: 1px solid hsl(var(--border)); }
+.aliases dt, .aliases dd { overflow-wrap: anywhere; }
+.aliases dd { display: grid; color: hsl(var(--muted-foreground)); font-size: 14px; }

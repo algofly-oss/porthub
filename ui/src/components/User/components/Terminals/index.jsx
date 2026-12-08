@@ -11,6 +11,7 @@ import {
   IconAlertCircle,
   IconArrowBarToRight,
   IconGripVertical,
+  IconHierarchy2,
   IconDeviceFloppy,
   IconCheck,
   IconLoader2,
@@ -397,6 +398,11 @@ export default function Terminals({ owner, active }) {
   const [rename, setRename] = useState(null);
   const [menu, setMenu] = useState(null);
   const terminalActions = useRef(new Map());
+  const [broadcastGroup, setBroadcastGroup] = useState(null);
+  useEffect(() => {
+    if (broadcastGroup && !layout.groups.some(g => g.id === broadcastGroup && g.split && g.ids.length > 1))
+      setBroadcastGroup(null);
+  }, [layout.groups, broadcastGroup]);
   const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
@@ -1057,6 +1063,23 @@ export default function Terminals({ owner, active }) {
     panelGuests.set(id, guest.id);
     projected.set(guest.id, shellSlots[id]);
   }
+  const split = active && group?.split && group.ids.length > 1;
+  const broadcasting = split && broadcastGroup === group.id;
+  const visibleShell = pane => panelGuests.get(pane) || pane;
+  function toggleBroadcast(source, toggle = true) {
+    if (!split || !group.ids.some(pane => visibleShell(pane) === source)) return false;
+    if (toggle) setBroadcastGroup(current => current === group.id ? null : group.id);
+    return true;
+  }
+  function broadcastInput(source, bytes) {
+    if (!broadcasting) return;
+    const members = group.ids.map(visibleShell);
+    if (!members.includes(source)) return;
+    for (const target of members) {
+      if (target !== source && !byId.get(target)?.revoked)
+        terminalActions.current.get(target)?.sendInput(bytes);
+    }
+  }
   const menuShell = panelGuests.get(menuGroup?.focus) || menuGroup?.focus;
   const geometry = group?.split ? paneGeometry(group) : null;
   function resizeDivider(divider, ratio) {
@@ -1522,8 +1545,13 @@ export default function Terminals({ owner, active }) {
                       aria-label={paneName + " terminal"}
                       data-ssh-pane={id}
                       data-stream-state={streamPhases[id]}
-                      onPointerDown={() => {
-                        if (ownerGroup.id === group?.id && ownerGroup.focus !== id)
+                      onFocusCapture={event => {
+                        if (event.target.matches(".xterm-helper-textarea") && shown &&
+                            event.target.closest("[data-ssh-pane]") === event.currentTarget && ownerGroup.focus !== id)
+                          patchGroup(g => ({ ...g, focus: id }));
+                      }}
+                      onPointerDown={event => {
+                        if (event.target.closest("[data-ssh-pane]") === event.currentTarget && ownerGroup.id === group?.id && ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
                       }}
                       onDragOver={(event) => {
@@ -1556,7 +1584,7 @@ export default function Terminals({ owner, active }) {
                           moveGroup(old, source, target.id, target.type, target.paneId, target.side));
                         setDrop(null);
                       }}
-                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? "rounded-lg border border-zinc-800 sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]" : ""}`}
+                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? `rounded-lg border ${ownerGroup.focus === id ? "border-zinc-600" : broadcasting && shown && streamPhases[currentShell] === "ready" ? "border-dotted border-zinc-500" : "border-zinc-800"} sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]` : ""}`}
                       style={rect ? { "--pane-left": inset(rect.left), "--pane-right": inset(100 - rect.right),
                         "--pane-top": inset(rect.top), "--pane-bottom": inset(100 - rect.bottom) } : undefined}
                     >
@@ -1588,6 +1616,17 @@ export default function Terminals({ owner, active }) {
                             </span>
                           </span>
                           <div className={`flex shrink-0 ${revealHeaderActions}`}>
+                            {ownerGroup.split && (
+                              <IconButton label="Broadcast input" aria-pressed={Boolean(broadcasting && shown)}
+                                title={`Broadcast input (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘B" : "Ctrl+Shift+B"})`}
+                                className="h-7 w-7 aria-pressed:bg-control aria-pressed:text-blue-400 md:h-7 md:w-7"
+                                onClick={() => {
+                                  toggleBroadcast(currentShell);
+                                  terminalActions.current.get(currentShell)?.focus();
+                                }}>
+                                <IconHierarchy2 size={15} />
+                              </IconButton>
+                            )}
                             <IconButton label={`Rename ${paneName} pane`} className="h-7 w-7 md:h-7 md:w-7"
                               onClick={() => setRename({ id: ownerGroup.id, paneId: id, value: paneName })}>
                               <IconPencil size={15} />
@@ -1677,7 +1716,9 @@ export default function Terminals({ owner, active }) {
                           onSelectShell={value => {
                             if (shells.some(s => s.id === value)) changeFiles(id, {shell: value === id ? null : byId.get(value)?.workspaceId || value});
                           }}
-                          autoFocus={(shown && id === ownerGroup.focus) || projected.has(id)}
+                          autoFocus={visibleShell(group?.focus) === id && (shown || projected.has(id))}
+                          onBroadcastInput={broadcastInput}
+                          onToggleBroadcast={toggleBroadcast}
                           onEnd={sessionEnded}
                           onMissing={onMissing}
                           onRevoked={onRevoked}

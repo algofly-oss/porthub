@@ -151,6 +151,19 @@ class Store:
                 ):
                     raise ValueError("Use a nonnegative price per million tokens")
                 rates[f] = rate
+            performance = r.get("performance") or {}
+            if not isinstance(performance, dict):
+                raise ValueError("Invalid worker performance profile")
+            if performance:
+                if not next(p["local"] for p in providers if p["id"] == provider):
+                    raise ValueError("Worker scheduling requires a registered private provider")
+                for field, default, low in (("prefill_tps", 3000, 0.01), ("decode_tps", 90, 0.01),
+                                            ("batched_decode_tps", performance.get("decode_tps", 90), 0.01),
+                                            ("startup_seconds", 0.4, 0)):
+                    value = performance.get(field, default)
+                    if type(value) not in (int, float) or not low <= value <= 10000000:
+                        raise ValueError("Invalid worker performance value for " + field)
+                performance = {k: performance[k] for k in ("prefill_tps", "decode_tps", "batched_decode_tps", "startup_seconds") if k in performance}
             routes.append(
                 {
                     "alias": alias,
@@ -163,6 +176,7 @@ class Store:
                         for f in ("images", "tools", "schema", "local_only")
                     },
                     **rates,
+                    **({"performance": performance} if performance else {}),
                 }
             )
         for alias in {r["alias"] for r in routes}:

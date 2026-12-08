@@ -36,8 +36,14 @@ const { launchBrowser } = require("./browser.cjs");
       await route.fulfill({json:json ?? {}});
     });
     let opened = 0;
+    const inputs = new Map(), sockets = new Map();
     await page.routeWebSocket("**/api/ssh-sessions/*/stream", ws => {
       opened++;
+      const id = new URL(ws.url()).pathname.split("/").at(-2);
+      const chunks = [];
+      inputs.set(id, chunks);
+      sockets.set(id, ws);
+      ws.onMessage(data => { if (Buffer.isBuffer(data)) chunks.push(data.toString()); });
       ws.send(JSON.stringify({type:"ready",cols:80,rows:24,replay:false}));
     });
     await page.goto(new URL("/home?view=terminals", origin).href);
@@ -49,6 +55,39 @@ const { launchBrowser } = require("./browser.cjs");
     }
     const separator = direction => page.locator('[role="separator"][aria-label^="Resize "][aria-orientation="' + direction + '"]');
     await separator("horizontal").waitFor();
+    const terminalInput = name => pane(name).locator(".xterm-helper-textarea");
+    const broadcast = name => pane(name).getByRole("button", {name:"Broadcast input"});
+    async function checkBytes(left, right) {
+      const until = Date.now() + 3000;
+      const received = id => inputs.get("live-" + id)?.join("");
+      while (Date.now() < until && (received("left") !== left || received("right") !== right))
+        await page.waitForTimeout(20);
+      assert.deepEqual([received("left"), received("right"), received("third")], [left, right, ""]);
+    }
+    const border = region => region.evaluate(el => getComputedStyle(el).borderTopStyle);
+    const borderColor = region => region.evaluate(el => getComputedStyle(el).borderTopColor);
+    await terminalInput("left").press("a");
+    await checkBytes("a", "");
+    assert.equal(await border(pane("right")), "solid");
+    assert.notEqual(await borderColor(pane("left")), await borderColor(pane("right")));
+    await page.getByLabel("Drag left pane").hover();
+    await broadcast("left").click();
+    await terminalInput("left").press("b");
+    await checkBytes("ab", "b");
+    assert.equal(await border(pane("right")), "dotted");
+    await pane("right").locator(".xterm-screen").click();
+    await terminalInput("right").press("c");
+    await checkBytes("abc","bc");
+    assert.equal(await border(pane("left")), "dotted");
+    assert.equal(await border(pane("right")), "solid");
+    sockets.get("live-right").send(Buffer.from("\x1b[5n"));
+    await checkBytes("abc","bc\x1b[0n");
+    await page.getByLabel("Drag right pane").hover();
+    await broadcast("right").click();
+    await terminalInput("right").press("d");
+    await checkBytes("abc","bc\x1b[0nd");
+    assert.equal(await border(pane("left")), "solid");
+    console.log("PASS split group broadcast, focus handoff, terminal replies, receiver borders and toggle off");
     const fontSize = name => pane(name).locator(".xterm-rows").evaluate(el => getComputedStyle(el).fontSize);
     const fontTools = name => pane(name).locator("[data-terminal-surface]").getByRole("group", { name: "Terminal font size" });
     async function hoverFontTools(region) {

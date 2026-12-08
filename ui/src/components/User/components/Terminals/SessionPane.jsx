@@ -26,8 +26,10 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, paneVisible = visible, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, shells, onNewShell, onSelectShell, registerSlot, projectedSlot, showingGuest, children }) {
+export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, paneVisible = visible, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, onBroadcastInput, onToggleBroadcast, shells, onNewShell, onSelectShell, registerSlot, projectedSlot, showingGuest, children }) {
   const element = useRef(null);
+  const broadcast = useRef(null);
+  broadcast.current = { send: onBroadcastInput, toggle: onToggleBroadcast };
   const home = useRef(null);
   // xterm and its WebSocket stay mounted while their surface moves between
   // the standalone tab and an editor panel on the same SSH host.
@@ -260,19 +262,37 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
         for (let i = 0; i < bytes.length; i += 32768)
           socket.send(bytes.subarray(i, i + 32768));
       }
+      let localPaste = false;
+      function pasteFilePath(path) {
+        localPaste = true;
+        try { term.paste(path); } finally { localPaste = false; }
+      }
+      function mirrorInput(bytes) {
+        if (!localPaste && document.activeElement === term.textarea)
+          broadcast.current.send?.(id, bytes);
+      }
       term.attachCustomKeyEventHandler((event) => {
+        const modifier = /Mac|iPhone|iPad/.test(navigator.platform)
+          ? event.metaKey && !event.ctrlKey && !event.shiftKey
+          : event.ctrlKey && event.shiftKey && !event.metaKey;
+        if (modifier && !event.altKey && !event.isComposing && event.key.toLowerCase() === "b" &&
+            broadcast.current.toggle?.(id, event.type === "keydown" && !event.repeat)) {
+          event.preventDefault();
+          return false;
+        }
         if (isPasteKey(event)) return false;
         if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
             event.isComposing || event.key.toLowerCase() !== "l") return true;
         // Let the remote shell handle Ctrl+L while keeping focus in this pane.
         event.preventDefault();
         event.stopPropagation();
-        if (event.type === "keydown") sendInput(Uint8Array.of(0x0c));
+        if (event.type === "keydown") { const bytes = Uint8Array.of(0x0c); sendInput(bytes); mirrorInput(bytes); }
         return false;
       });
       const chooseImage = attachImagePaste(element.current, {
         signal: controller.signal,
         status: setPasteStatus,
+        pasteFilePath,
         paste: text => { if (socket.readyState === WebSocket.OPEN) term.paste(text); else throw Error("The terminal disconnected. Paste again after reconnecting."); },
         upload: async file => {
           if (socket.readyState !== WebSocket.OPEN) throw Error("Wait for the terminal to connect before pasting.");
@@ -287,11 +307,11 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
       attachFileDrop(element.current, {
         url: `/api/ssh-sessions/${encodeURIComponent(id)}/files`, signal: controller.signal,
         ready: () => socket.readyState === WebSocket.OPEN,
-        paste: text => term.paste(text),
+        paste: pasteFilePath,
       });
       const presence = attachTypingPresence(term, element.current, controller.signal);
       const writeOutput = terminalOutput(term, () => disposed);
-      const sendTmuxKey = attachTerminalInput(term, sendInput);
+      const sendTmuxKey = attachTerminalInput(term, sendInput, mirrorInput);
       socket.onmessage = ({ data }) => {
         if (disposed) return;
         if (data instanceof ArrayBuffer) {
@@ -337,7 +357,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
             setMessage("");
             claim();
             readyTerminal.current = term;
-            terminalActions.current.set(id, { sendTmuxKey, chooseImage });
+            terminalActions.current.set(id, { sendTmuxKey, chooseImage, sendInput, focus: () => focusTerminal(term) });
             if (selected.current) focusTerminal(term);
           }
         } catch {

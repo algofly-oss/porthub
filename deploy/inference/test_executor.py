@@ -174,6 +174,78 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             (await self.http.get(self.base + "/models", headers=headers)).status, 401
         )
 
+    async def test_direct_private_workers_share_an_alias(self):
+        # Two real HTTP listeners exercise transport, admission, alias rewriting and completion.
+        started = asyncio.Queue()
+        release = asyncio.Event()
+
+        async def complete(req):
+            data = await req.json()
+            await started.put((req.app[worker_name], data["model"]))
+            await release.wait()
+            return web.json_response({"model": data["model"], "choices": []})
+
+        worker_name = web.AppKey("worker_name", str)
+        providers, routes = [], []
+        for name, slots, context, speed in (("deep", 2, 1048576, 90), ("clear", 1, 131072, 114)):
+            app = web.Application()
+            app[worker_name] = name
+            app.router.add_post("/v1/chat/completions", complete)
+            server = TestServer(app)
+            await server.start_server()
+            self.addAsyncCleanup(server.close)
+            url = str(server.make_url("/v1"))
+            self.service.private[url] = ""
+            providers.append({"id": name, "name": name, "url": url})
+            routes.append(dict(self.cfg["routes"][0], provider=name, model="physical-" + name,
+                               slots=slots, context=context, images=name == "deep",
+                               performance={"prefill_tps": 4100 if slots == 2 else 3100,
+                                            "startup_seconds": 0.47 if slots == 2 else 0.3,
+                                            "decode_tps": speed, "batched_decode_tps": 53 if slots == 2 else speed}))
+        config = dict(self.cfg, revision=1, providers=providers, routes=routes)
+        self.assertEqual((await self.http.put(self.admin, headers=self.auth, json=config)).status, 200)
+        body = {"model": "coding", "messages": [{"role": "user", "content": "hi"}]}
+        calls = [asyncio.create_task(self.http.post(self.base + "/chat/completions", headers=self.headers, json=body)) for _ in range(4)]
+        try:
+            landed = [await asyncio.wait_for(started.get(), 3) for _ in calls]
+            self.assertEqual(set(landed), {("deep", "physical-deep"), ("clear", "physical-clear")})
+        finally:
+            release.set()
+            responses = await asyncio.gather(*calls)
+        for resp in responses:
+            self.assertEqual((await resp.json())["model"], "coding")
+        for content in (["image"], "a" * 135000):
+            if isinstance(content, list):
+                content = [{"type": "image_url", "image_url": {"url":"data:image/png;base64,AA=="}}]
+            resp = await self.http.post(self.base + "/chat/completions", headers=self.headers, json={
+                **body, "messages": [{"role":"user","content":content}]})
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(await started.get(), ("deep", "physical-deep"))
+        self.assertFalse(self.service.scheduler.active)
+
+    def test_scheduler_learns_solo_rate_and_scopes_prefixes(self):
+        from scheduler import Scheduler, fingerprints
+        sched = Scheduler()
+        prof = {"decode_tps": 90, "prefill_tps": 4100}
+        a = {"provider":"a","model":"worker","slots":2,"performance":prof}
+        b = dict(a,provider="b",performance=dict(prof,prefill_tps=4300))
+        providers = {k: {"url":"http://" + k} for k in ("a","b")}
+        body = {"model":"coding","messages":[{"role":"user","content":"abc " * 10000}]}
+        prefix = fingerprints(body, ("gateway","key",1))
+        _, worker, job, warm = sched.reserve([a], providers, 10000, 64, prefix)
+        self.assertFalse(warm)
+        sched.finish(worker, job, a, prefix, True, False, 110)
+        self.assertAlmostEqual(sched.rates[worker],94)
+        body["messages"].append({"role":"user","content":"follow up"})
+        for scope, expected in ((("gateway","key",1),a), (("gateway","other",1),b), (("gateway","key",2),b)):
+            r, target, job, warm = sched.reserve([a,b], providers, 10000, 64, fingerprints(body,scope))
+            self.assertEqual(r,expected)
+            self.assertEqual(warm,expected == a)
+            sched.finish(target,job,r,[],False,False,None)
+        r,target,job,_ = sched.reserve([a],providers,1,1,[])
+        sched.finish(target,job,r,[],False,True,None)
+        self.assertIsNone(sched.reserve([a],providers,1,1,[]))
+
     async def test_verified_disclosure_is_owner_scoped_and_revocable(self):
         catalog = (await (await self.http.get("/manage/gateways", headers=self.auth)).json())["gateways"][0]
         kid = catalog["keys"][0]["id"]

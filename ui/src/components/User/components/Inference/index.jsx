@@ -124,6 +124,80 @@ function RevealKey({ gatewayId, kind, id, label, notice }) {
   );
 }
 
+function AliasRoutes({ routes, providers }) {
+  const aliases = [...new Set(routes.map(r => r.alias).filter(Boolean))];
+  if (!aliases.length) return <small>No model aliases configured.</small>;
+  return (
+    <dl className={css.aliases}>
+      {aliases.map(alias => (
+        <div key={alias}>
+          <dt><code>{alias}</code></dt>
+          <dd>{routes.filter(r => r.alias === alias).map(r => {
+            const provider = providers.find(p => p.id === r.provider);
+            return <span key={JSON.stringify([r.provider, r.model, routes.indexOf(r)])}>
+              {provider?.name || "Unnamed provider"} · {r.model || "Choose a model"}
+            </span>;
+          })}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function ModelBinding({ route, edit, remove }) {
+  const update = (field, value) => edit({ [field]: value });
+  return (
+    <div className={css.binding}>
+      <div className={css.grid}>
+        <Field label="Upstream model ID">
+          <input value={route.model} onChange={e => update("model", e.target.value)} />
+        </Field>
+        <Field label="Client model alias">
+          <input list="gateway-aliases" value={route.alias} onChange={e => update("alias", e.target.value)} />
+        </Field>
+      </div>
+      <details className={css.advanced}>
+        <summary>Capabilities and scheduling</summary>
+        <div className={css.grid}>
+          {[
+            ["context", "Context tokens"], ["slots", "Concurrent slots"],
+            ["input_price", "Input USD per 1M tokens"], ["output_price", "Output USD per 1M tokens"],
+          ].map(([k, label]) => (
+            <Field key={k} label={label}>
+              <input type="number" min={k.includes("price") ? 0 : 1} step={k.includes("price") ? "any" : 1}
+                value={route[k] ?? ""} onChange={e => update(k, e.target.value === "" ? null : Number(e.target.value))} />
+            </Field>
+          ))}
+        </div>
+        <div className={css.row}>
+          {[["images","Images"],["tools","Tools"],["schema","JSON schema"],["local_only","Local only"]].map(([k,label]) => (
+            <Toggle key={k} label={label} value={route[k]} change={value => update(k, value)} />
+          ))}
+        </div>
+        <Toggle label="Use measured private worker speeds" value={route.performance}
+          change={enabled => update("performance", enabled ? {prefill_tps:3000, decode_tps:90, startup_seconds:0.4} : null)} />
+        {route.performance && <div className={css.grid}>
+          {[["prefill_tps","Prompt tokens/s"],["decode_tps","Output tokens/s alone"],
+            ["batched_decode_tps","Output tokens/s per shared slot"],["startup_seconds","Startup seconds"]].map(([k,label]) => (
+            <Field key={k} label={label}>
+              <input type="number" min={k === "startup_seconds" ? 0 : 0.01} step="any"
+                placeholder={k === "batched_decode_tps" ? String(route.performance.decode_tps ?? 90) : undefined}
+                value={route.performance[k] ?? ""}
+                onChange={e => {
+                  const performance = {...route.performance};
+                  if (e.target.value === "") delete performance[k];
+                  else performance[k] = Number(e.target.value);
+                  update("performance", performance);
+                }} />
+            </Field>
+          ))}
+        </div>}
+      </details>
+      <Button size="sm" variant="ghost" onClick={remove}>Remove binding</Button>
+    </div>
+  );
+}
+
 function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
   const update = (k, v) => setDraft({ ...draft, [k]: v });
   const edit = (k, i, v) =>
@@ -153,7 +227,11 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
         />
       </div>
       <section>
-        <h3>Providers</h3>
+        <h3>Providers and models</h3>
+        <small>Choose the model each provider runs. Use the same client alias on multiple providers to balance requests between them.</small>
+        <datalist id="gateway-aliases">
+          {[...new Set(draft.routes.map(r => r.alias).filter(Boolean))].map(alias => <option key={alias} value={alias} />)}
+        </datalist>
         <datalist id="inference-endpoints">
           {[
             ...new Set([
@@ -167,6 +245,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
         </datalist>
         {draft.providers.map((p, i) => (
           <div className={css.section} key={p.id}>
+            <h4>{p.name || "New provider"}</h4>
             <div className={css.grid}>
               <Field label="Provider name">
                 <input
@@ -220,6 +299,13 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
                 instructions.
               </small>
             )}
+            {draft.routes.map((route, index) => route.provider === p.id && (
+              <ModelBinding key={index} route={route} edit={patch => edit("routes", index, patch)} remove={() => remove("routes", index)} />
+            ))}
+            <div className={css.row}>
+            <Button size="sm" variant="outline" onClick={() => add("routes", {
+              provider:p.id, alias:"", model:"", context:131072, slots:4,
+            })}><IconPlus size={15} /> Add model binding</Button>
             <Button
               size="sm"
               variant="ghost"
@@ -233,6 +319,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
             >
               Remove provider
             </Button>
+            </div>
           </div>
         ))}
         <Button
@@ -245,96 +332,8 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
         </Button>
       </section>
       <section>
-        <h3>Model aliases</h3>
-        {draft.routes.map((r, i) => (
-          <div className={css.section} key={i}>
-            <div className={css.grid}>
-              {[
-                ["alias", "Client model alias"],
-                ["model", "Upstream model ID"],
-              ].map(([k, l]) => (
-                <Field key={k} label={l}>
-                  <input
-                    value={r[k]}
-                    onChange={(e) => edit("routes", i, { [k]: e.target.value })}
-                  />
-                </Field>
-              ))}
-              <Field label="Provider">
-                <select
-                  value={r.provider}
-                  onChange={(e) =>
-                    edit("routes", i, { provider: e.target.value })
-                  }
-                >
-                  {draft.providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name || "Unnamed provider"}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {[
-                ["context", "Context tokens"],
-                ["slots", "Concurrent slots"],
-                ["input_price", "Input USD per 1M"],
-                ["output_price", "Output USD per 1M"],
-              ].map(([k, l]) => (
-                <Field key={k} label={l}>
-                  <input
-                    type="number"
-                    min={k.includes("price") ? 0 : 1}
-                    step={k.includes("price") ? "any" : "1"}
-                    value={r[k] ?? ""}
-                    onChange={(e) =>
-                      edit("routes", i, {
-                        [k]:
-                          e.target.value === "" ? null : Number(e.target.value),
-                      })
-                    }
-                  />
-                </Field>
-              ))}
-            </div>
-            <div className={css.row}>
-              {[
-                ["images", "Images"],
-                ["tools", "Tools"],
-                ["schema", "JSON schema"],
-                ["local_only", "Local only"],
-              ].map(([k, l]) => (
-                <Toggle
-                  key={k}
-                  label={l}
-                  value={r[k]}
-                  change={(v) => edit("routes", i, { [k]: v })}
-                />
-              ))}
-            </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => remove("routes", i)}
-            >
-              Remove binding
-            </Button>
-          </div>
-        ))}
-        <Button
-          variant="outline"
-          disabled={!draft.providers.length}
-          onClick={() =>
-            add("routes", {
-              provider: draft.providers[0].id,
-              alias: "",
-              model: "",
-              context: 131072,
-              slots: 4,
-            })
-          }
-        >
-          Add model binding
-        </Button>
+        <h3>Routing preview</h3>
+        <AliasRoutes routes={draft.routes} providers={draft.providers} />
       </section>
       <section>
         <h3>System instructions</h3>
@@ -1036,12 +1035,8 @@ export default function Inference() {
                     <Copy value={base} notice={setNotice} />
                   </div>
                 </Field>
-                <h3>Models</h3>
-                <p>
-                  {[...new Set(gateway.routes.map((r) => r.alias))].join(
-                    ", ",
-                  ) || "No models configured"}
-                </p>
+                <h3>Model routes</h3>
+                <AliasRoutes routes={gateway.routes} providers={gateway.providers} />
                 <h3>OpenCode</h3>
                 <small>
                   Use a client key from the API keys tab for
