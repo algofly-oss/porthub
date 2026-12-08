@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Request, State},
     http::{header, StatusCode},
     response::Response,
-    routing::any,
+    routing::{any, post},
     Router,
 };
 use std::sync::{Arc, OnceLock};
@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 pub fn router() -> Router<Arc<App>> {
     Router::new()
         .route("/api/inference/admin/{*path}", any(manage))
+        .route("/api/inference/reveal/{gid}/{kind}/{id}", post(reveal))
         .route("/api/inference/g/{*path}", any(invoke))
 }
 
@@ -39,6 +40,23 @@ async fn manage(
         .get_object_id("_id")
         .map_err(|_| ApiError::unauthenticated())?;
     forward("manage", path, req, Some(owner.to_hex())).await
+}
+
+async fn reveal(
+    State(app): State<Arc<App>>,
+    Path((gid, kind, id)): Path<(String, String, String)>,
+    req: Request,
+) -> ApiResult<Response> {
+    let user = auth::current_user(&app, req.headers()).await?;
+    if user.get_str("role") != Ok("admin") {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Administrator access required"));
+    }
+    if !matches!(kind.as_str(), "keys" | "providers") {
+        return Err(ApiError::bad_request("Unknown credential type."));
+    }
+    auth::secret_access::require(&app, req.headers(), &format!("inference-gateway:{gid}")).await?;
+    let owner = user.get_object_id("_id").map_err(|_| ApiError::unauthenticated())?;
+    forward("disclose", format!("{gid}/{kind}/{id}"), req, Some(owner.to_hex())).await
 }
 
 async fn invoke(Path(path): Path<String>, req: Request) -> ApiResult<Response> {
