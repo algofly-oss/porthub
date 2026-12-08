@@ -97,11 +97,25 @@ def attach_prompt(body, prompt):
 KEEPALIVE_SECONDS = 15
 
 
+class GatewayTraffic:
+    """Keep one second of client payload totals per bucket, including live SSE."""
+    def __init__(self):
+        self.buckets = deque(maxlen=31)
+
+    def add(self, incoming=0, outgoing=0):
+        stamp = int(time.time())
+        if not self.buckets or self.buckets[-1]["timestamp"] != stamp:
+            self.buckets.append({"timestamp": stamp, "in_bytes": 0, "out_bytes": 0})
+        self.buckets[-1]["in_bytes"] += incoming
+        self.buckets[-1]["out_bytes"] += outgoing
+
+
 class Stream:
     """Keep a long prefill alive and retain normal HTTP errors before commitment."""
 
-    def __init__(self, req):
+    def __init__(self, req, traffic):
         self.req = req
+        self.traffic = traffic
         self.response = web.StreamResponse(
             headers={
                 "Content-Type": "text/event-stream",
@@ -118,11 +132,15 @@ class Stream:
                 await self.response.prepare(self.req)
         return self.response
 
+    async def write(self, data):
+        await self.response.write(data)
+        self.traffic.add(outgoing=len(data))
+
     async def keepalive(self):
         while True:
             await asyncio.sleep(KEEPALIVE_SECONDS)
             await self.start()
-            await self.response.write(b": keep-alive\n")
+            await self.write(b": keep-alive\n")
 
     async def stop(self):
         self.task.cancel()
@@ -134,7 +152,7 @@ class Stream:
         if not self.response.prepared:
             return fail(status, message)
         event = json.dumps({"error": {"message": message, "code": status}}).encode()
-        await self.response.write(b"data: " + event + b"\n\n")
+        await self.write(b"data: " + event + b"\n\n")
         await self.response.write_eof()
         return self.response
 
@@ -147,6 +165,8 @@ class Executor:
             private_base.rstrip("/"),
             owners,
         )
+        self.traffic = defaultdict(GatewayTraffic)
+        self.traffic_started = int(time.time())
         self.active = Counter()
         self.recent = defaultdict(deque)
         self.target_active = Counter()
@@ -200,10 +220,34 @@ class Executor:
         return [
             {**dict(row), **json.loads(row["scope"])}
             for row in self.db.execute(
-                "SELECT id,name,prefix,scope,expires,revoked FROM keys WHERE gateway=? ORDER BY rowid DESC",
+                "SELECT id,name,prefix,scope,expires,revoked,EXISTS(SELECT 1 FROM client_secrets WHERE key_id=keys.id) AS revealable FROM keys WHERE gateway=? ORDER BY rowid DESC",
                 (gid,),
             )
         ]
+
+    async def disclose(self, req):
+        # Only Core's step-up-verified route forwards to this Unix-socket path.
+        owner = req.headers.get("x-inference-owner", "")
+        if len(owner) != 24 or any(c not in "0123456789abcdef" for c in owner):
+            return fail(403, "Administrator required")
+        gid, kind, secret_id = (req.match_info[k] for k in ("gid", "kind", "id"))
+        self.config(gid, req.app.get(SITE, "") + owner)
+        if kind == "providers":
+            row = self.db.execute(
+                "SELECT sealed FROM credentials WHERE gateway=? AND provider=?", (gid, secret_id)
+            ).fetchone()
+        elif kind == "keys":
+            row = self.db.execute(
+                "SELECT sealed FROM client_secrets JOIN keys ON keys.id=key_id "
+                "WHERE gateway=? AND key_id=? AND revoked IS NULL AND (expires IS NULL OR expires>?)",
+                (gid, secret_id, int(time.time())),
+            ).fetchone()
+        else:
+            raise KeyError()
+        if not row:
+            return fail(404, "No saved key is available to reveal")
+        return web.json_response({"key": self.store.cipher.decrypt(row[0]).decode()},
+                                 headers={"Cache-Control": "private, no-store"})
 
     async def manage(self, req):
         owner = req.headers.get("x-inference-owner", "")
@@ -211,6 +255,13 @@ class Executor:
             return fail(403, "Administrator required")
         owner = req.app.get(SITE, "") + owner
         parts = req.match_info["path"].split("/")
+        if parts == ["traffic"] and req.method == "GET":
+            end = int(time.time()) - 1
+            samples = {}
+            for (gid,) in self.db.execute("SELECT id FROM gateways WHERE owner=?", (owner,)):
+                meter = self.traffic.get(gid)
+                samples[gid] = [b for b in meter.buckets if end - 30 < b["timestamp"] <= end] if meter else []
+            return web.json_response({"end": end, "start": self.traffic_started, "gateways": samples})
         if parts[0] != "gateways":
             raise KeyError()
         method = req.method
@@ -247,6 +298,7 @@ class Executor:
                 self.db.execute(
                     "DELETE FROM gateways WHERE id=? AND owner=?", (gid, owner)
                 )
+            self.traffic.pop(gid, None)
             return web.json_response({"deleted": True})
         if parts[2:] == ["keys"] and method == "POST":
             return web.json_response(
@@ -270,6 +322,7 @@ class Executor:
                         "UPDATE keys SET revoked=? WHERE id=? AND gateway=?",
                         (int(time.time()), kid, gid),
                     )
+                    self.db.execute("DELETE FROM client_secrets WHERE key_id=?", (kid,))
                 return web.json_response({"revoked": True})
         if parts[2:] == ["usage"] and method == "GET":
             return web.json_response(self.usage(gid, req.query))
@@ -289,6 +342,7 @@ class Executor:
                 "SELECT 1 FROM credentials WHERE gateway=? AND provider=?",
                 (gid, p["id"]),
             ).fetchone()
+            p["revealable"] = bool(saved)
             p["authenticated"] = bool(
                 saved or (p["local"] and self.private.get(p["url"]))
             )
@@ -403,6 +457,13 @@ class Executor:
         )
         if not key:
             return fail(401, "Invalid or expired gateway API key")
+        traffic = self.traffic[gid]
+        response = await self.authorized(req, gid, cfg, key, traffic)
+        if isinstance(response, web.Response) and response.body:
+            traffic.add(outgoing=len(response.body))
+        return response
+
+    async def authorized(self, req, gid, cfg, key, traffic):
         scope = json.loads(key["scope"])
         providers = {p["id"]: p for p in cfg["providers"]}
         routes = [
@@ -431,6 +492,8 @@ class Executor:
             return web.json_response({"object": "list", "data": models})
         if req.match_info["operation"] != "chat/completions" or req.method != "POST":
             return fail(404, "Unknown inference endpoint")
+        raw = await req.read()
+        traffic.add(incoming=len(raw))
         body = await req.json()
         if (
             not isinstance(body, dict)
@@ -487,12 +550,12 @@ class Executor:
         self.active[kid] += 1
         try:
             return await self.generate(
-                req, gid, cfg, body, prompt, kid, candidates, providers
+                req, gid, cfg, body, prompt, kid, candidates, providers, traffic
             )
         finally:
             self.active[kid] -= 1
 
-    async def generate(self, req, gid, cfg, body, prompt, kid, candidates, providers):
+    async def generate(self, req, gid, cfg, body, prompt, kid, candidates, providers, traffic):
         started = time.monotonic()
         alias = body["model"]
         # Affinity is a short-lived hint. Scope by key, model, and published config.
@@ -532,7 +595,7 @@ class Executor:
         )
         status, provider, ttft, usage, cost = 503, "", None, {}, None
         reason = "All eligible targets busy or cooling down"
-        stream = Stream(req) if body.get("stream") and eligible else None
+        stream = Stream(req, traffic) if body.get("stream") and eligible else None
 
         async def reject(status, message):
             return (
@@ -605,7 +668,7 @@ class Executor:
                                         chunk = json.loads(value)
                                         if chunk.get("error"):
                                             status = 502
-                                            await result.write(
+                                            await stream.write(
                                                 b'data: {"error":{"message":"Upstream stream failed"}}\n\n'
                                             )
                                             break
@@ -634,7 +697,7 @@ class Executor:
                                             ).encode()
                                             + b"\n"
                                         )
-                                await result.write(line)
+                                await stream.write(line)
                             if not done:
                                 status = 502
                                 if req.transport:
@@ -747,6 +810,7 @@ async def serve():
                 control = app()
                 control[SITE] = namespace
                 control.router.add_route("*", "/manage/{path:.*}", service.manage)
+                control.router.add_post("/disclose/{gid}/{kind}/{id}", service.disclose)
                 control.router.add_route(
                     "*", "/{ingress:public}/{gid}/v1/{operation:.*}", service.invoke
                 )

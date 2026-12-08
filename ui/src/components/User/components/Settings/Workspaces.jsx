@@ -1,13 +1,13 @@
 import useInventoryPage from "@/shared/hooks/useInventoryPage";
-import { useEffect } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useRouter } from "next/router";
 import axios from "axios";
 import { Popover } from "@mantine/core";
 import { IconBuildingCommunity } from "@tabler/icons-react";
 import { SearchField } from "@/components/ui/workspace";
 
-export default function Workspaces({ collapsed = false, withinPortal = true, onSelected }) {
+export default function Workspaces() {
   const router = useRouter();
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState("");
@@ -27,23 +27,22 @@ export default function Workspaces({ collapsed = false, withinPortal = true, onS
     <Popover
       opened={opened}
       onChange={open}
-      withinPortal={withinPortal}
-      position="top-start"
+      withinPortal
+      position="bottom-start"
       width={280}
       zIndex={410}
       transitionProps={{ duration: 0 }}
     >
       <Popover.Target>
-        <button
+        <Button
           type="button"
-          aria-label="Workspaces"
-          title="Workspaces"
+          variant="secondary"
+          aria-expanded={opened}
           onClick={() => open(!opened)}
-          className={`flex h-10 items-center gap-2 rounded-lg text-sm text-muted-foreground hover:bg-control hover:text-foreground ${collapsed ? "w-10 justify-center" : "w-full px-3"}`}
         >
           <IconBuildingCommunity size={18} />
-          {!collapsed && "Workspaces"}
-        </button>
+          Workspaces
+        </Button>
       </Popover.Target>
       <Popover.Dropdown className="!rounded-xl !border-border !bg-dialog !p-3 !text-foreground">
         <p className="mb-2 text-sm font-medium">Private workspace</p>
@@ -72,7 +71,6 @@ export default function Workspaces({ collapsed = false, withinPortal = true, onS
                   className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-control ${item.id === value ? "bg-primary/10 text-primary" : ""}`}
                   onClick={() => {
                     setOpened(false);
-                    onSelected?.();
                     router.push(
                       {
                         pathname: "/home",

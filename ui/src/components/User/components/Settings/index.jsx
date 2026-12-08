@@ -1,3 +1,4 @@
+import Workspaces from "./Workspaces";
 import TwoFactor from "./TwoFactor";
 import {useDemo} from "@/shared/demo/DemoProvider";
 import useUrlTab from "@/shared/hooks/useUrlTab";
@@ -16,7 +17,7 @@ import useToast from "@/shared/hooks/useToast";
 import { authActions } from "@/redux/features/authSlice";
 import Link from "next/link";
 import { PageHeader } from "@/components/ui/workspace";
-import { IconUser, IconShieldLock, IconBell, IconPalette, IconSun, IconMoon, IconDeviceMobile, IconCheck, IconDeviceDesktop, IconArrowUpRight } from "@tabler/icons-react";
+import { IconBook2, IconUser, IconShieldLock, IconBell, IconPalette, IconSun, IconMoon, IconDeviceMobile, IconCheck, IconDeviceDesktop, IconArrowUpRight } from "@tabler/icons-react";
 import useTheme from "@/shared/hooks/useTheme";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -538,6 +539,14 @@ export default function Settings({ active = true }) {
             {emailChanged && <SettingsRow title="Confirm Email Change" description="Enter your current password to update the email used to sign in."><label className="block text-sm font-medium">Current password<div className="relative mt-2"><Input required type={passwordVisibility.profileCurrent ? "text" : "password"} autoComplete="current-password" className="pr-10" value={profileForm.currentPassword} onChange={event=>setProfileForm(current=>({...current,currentPassword:event.target.value}))} />{renderPasswordToggle("profileCurrent",passwordVisibility.profileCurrent)}</div></label></SettingsRow>}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-5"><Button type="button" variant="ghost" onClick={resetProfileForm} disabled={isSavingProfile}>Discard Changes</Button><Button type="submit" disabled={isSavingProfile}>{isSavingProfile ? "Saving…" : "Save Profile"}</Button></div>
           </form>
+          <SettingsRow title="Workspace and help">
+            <div className="flex flex-wrap gap-2">
+              <Workspaces />
+              <Button variant="secondary" asChild>
+                <Link href="/guide"><IconBook2 size={18} />User guide</Link>
+              </Button>
+            </div>
+          </SettingsRow>
         </section>
 
         <section hidden={category !== "security"}>

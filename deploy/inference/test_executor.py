@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.service.local = self.service.cloud = ClientSession()
         self.addAsyncCleanup(self.service.local.close)
         app = web.Application(middlewares=[errors])
+        app.router.add_post("/disclose/{gid}/{kind}/{id}", self.service.disclose)
         app.router.add_route("*", "/manage/{path:.*}", self.service.manage)
         app.router.add_route(
             "*", "/{ingress}/{gid}/v1/{operation:.*}", self.service.invoke
@@ -171,6 +173,41 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.http.get(self.base + "/models", headers=headers)).status, 401
         )
+
+    async def test_verified_disclosure_is_owner_scoped_and_revocable(self):
+        catalog = (await (await self.http.get("/manage/gateways", headers=self.auth)).json())["gateways"][0]
+        kid = catalog["keys"][0]["id"]
+        client = self.headers["Authorization"][7:]
+        for kind, item, expected in (("keys", kid, client), ("providers", "one", "fixture-provider")):
+            url = f"/disclose/{self.g}/{kind}/{item}"
+            self.assertNotIn(expected, json.dumps(catalog))
+            r = await self.http.post(url, headers=self.auth)
+            self.assertEqual((await r.json())["key"], expected)
+            self.assertIn("no-store", r.headers["Cache-Control"])
+            self.assertEqual((await self.http.post(url, headers={"x-inference-owner": "2"*24})).status, 404)
+            self.assertEqual((await self.http.post("/manage" + url, headers=self.auth)).status, 404)
+        await self.http.delete(self.admin + "/keys/" + kid, headers=self.auth)
+        self.assertEqual((await self.http.post(f"/disclose/{self.g}/keys/{kid}", headers=self.auth)).status, 404)
+
+    async def test_card_traffic_counts_client_payloads_and_isolates_owners(self):
+        body = {"model": "coding", "messages": [{"role": "user", "content": "test"}]}
+        inbound = outbound = 0
+        for stream in (False, True):
+            data = json.dumps({**body, "stream": stream}).encode()
+            response = await self.http.post(self.base + "/chat/completions", headers=self.headers, data=data)
+            self.assertEqual(response.status, 200)
+            inbound += len(data)
+            outbound += len(await response.read())
+        with mock.patch("executor.time.time", return_value=time.time() + 2):
+            url = "/manage/traffic"
+            samples = (await (await self.http.get(url, headers=self.auth)).json())["gateways"][self.g]
+            self.assertEqual(sum(s["in_bytes"] for s in samples), inbound)
+            self.assertEqual(sum(s["out_bytes"] for s in samples), outbound)
+            other = await self.http.get(url, headers={"x-inference-owner": "2" * 24})
+            self.assertEqual((await other.json())["gateways"], {})
+        with mock.patch("executor.time.time", return_value=time.time() + 31):
+            report = await (await self.http.get(url, headers=self.auth)).json()
+            self.assertEqual(report["gateways"][self.g], [])
 
     async def test_keepalive_during_prefill_and_committed_failure(self):
         with mock.patch("executor.KEEPALIVE_SECONDS", 0.03):

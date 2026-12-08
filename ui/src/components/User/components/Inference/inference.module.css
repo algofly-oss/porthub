@@ -1,33 +1,12 @@
-.page {
-  height: 100%;
-  overflow: auto;
-  color: hsl(var(--foreground));
-  padding: clamp(16px, 3vw, 40px);
-}
-.wrap {
-  max-width: 1000px;
-  margin: auto;
-}
-.header,
 .row,
 .item,
-.copy,
-.tabs {
+.copy {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.header,
 .item {
   justify-content: space-between;
-}
-.header {
-  margin-bottom: 22px;
-}
-.page h1 {
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 650;
-  line-height: 1.2;
 }
 .page h3 {
   font-size: 17px;
@@ -68,13 +47,15 @@
   justify-self: start;
 }
 .gateway {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
   text-align: left;
   width: 100%;
 }
-.gateway:hover,
-.tabs button:hover {
+.gateway:hover {
   background: hsl(var(--accent));
 }
 .page small {
@@ -105,8 +86,7 @@
   padding: 9px 11px;
   border: 1px solid hsl(var(--border));
 }
-.row,
-.tabs {
+.row {
   flex-wrap: wrap;
 }
 .toggle {
@@ -115,21 +95,10 @@
   gap: 6px;
   font-size: 14px;
 }
-.tabs {
-  gap: 4px;
-  border-bottom: 1px solid hsl(var(--border));
-  margin-bottom: 18px;
-  padding-bottom: 5px;
-}
-.tabs button,
 .upload {
   padding: 8px 10px;
   font-size: 14px;
   border-radius: 6px;
-}
-.tabs button[aria-current] {
-  background: hsl(var(--accent));
-  font-weight: 600;
 }
 .copy {
   justify-content: space-between;

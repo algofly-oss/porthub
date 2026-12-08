@@ -69,6 +69,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS credentials(gateway TEXT REFERENCES gateways ON DELETE CASCADE, provider TEXT, sealed BLOB NOT NULL, PRIMARY KEY(gateway,provider));
             CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, gateway TEXT REFERENCES gateways ON DELETE CASCADE, name TEXT NOT NULL,
                 digest TEXT UNIQUE NOT NULL, prefix TEXT NOT NULL, scope TEXT NOT NULL, expires INTEGER, revoked INTEGER);
+            CREATE TABLE IF NOT EXISTS client_secrets(key_id TEXT PRIMARY KEY REFERENCES keys ON DELETE CASCADE, sealed BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY, gateway TEXT REFERENCES gateways ON DELETE CASCADE, stamp INTEGER NOT NULL,
                 key_id TEXT, alias TEXT, provider TEXT, status INTEGER, ms INTEGER, ttft INTEGER, input INTEGER, output INTEGER, cached INTEGER,
                 style TEXT, skills TEXT, injected_bytes INTEGER, reason TEXT, cost REAL);
@@ -245,6 +246,7 @@ class Store:
         if expiry is not None:
             number(expiry, "expiry", int(time.time()) + 1, 253402300799)
         secret = token()
+        kid = uid()
         with self.db:
             if replace:
                 changed = self.db.execute(
@@ -253,10 +255,11 @@ class Store:
                 ).rowcount
                 if not changed:
                     raise ValueError("Key is already revoked")
+                self.db.execute("DELETE FROM client_secrets WHERE key_id=?", (replace,))
             self.db.execute(
                 "INSERT INTO keys VALUES(?,?,?,?,?,?,?,NULL)",
                 (
-                    uid(),
+                    kid,
                     gid,
                     name,
                     digest(secret),
@@ -265,4 +268,5 @@ class Store:
                     expiry,
                 ),
             )
+            self.db.execute("INSERT INTO client_secrets VALUES(?,?)", (kid, self.cipher.encrypt(secret.encode())))
         return secret
