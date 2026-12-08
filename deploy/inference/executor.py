@@ -8,7 +8,7 @@ import os
 import socket
 import time
 from collections import Counter, defaultdict, deque
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -171,6 +171,7 @@ class Executor:
         self.active = Counter()
         self.recent = defaultdict(deque)
         self.scheduler = Scheduler()
+        self.private_transports = {}
         self.last_health = {}
         self.deep_alias = "qwen4-35b-a3b-heretic-1m"
 
@@ -261,6 +262,8 @@ class Executor:
                 meter = self.traffic.get(gid)
                 samples[gid] = [b for b in meter.buckets if end - 30 < b["timestamp"] <= end] if meter else []
             return web.json_response({"end": end, "start": self.traffic_started, "gateways": samples})
+        if parts[0] == "groups":
+            return await self.manage_group(req, owner, parts)
         if parts[0] != "gateways":
             raise KeyError()
         method = req.method
@@ -273,6 +276,7 @@ class Executor:
                 return web.json_response(
                     {
                         "gateways": [self.describe(r[0], owner) for r in gids],
+                        "groups": self.store.groups(owner),
                         "private_base": self.private_base,
                         "styles": STYLES,
                         "private_providers": (
@@ -330,6 +334,29 @@ class Executor:
                 await asyncio.gather(*(self.probe(gid, p) for p in cfg["providers"]))
             )
         raise KeyError()
+
+    async def manage_group(self, req, owner, parts):
+        if req.method in ("POST", "PUT") and len(parts) == (1 if req.method == "POST" else 2):
+            name = (await req.json()).get("name")
+            group = self.store.save_group(owner, parts[1] if len(parts) == 2 else None, name)
+            return web.json_response(group, status=201 if req.method == "POST" else 200)
+        if len(parts) < 2 or not self.db.execute(
+            "SELECT 1 FROM gateway_groups WHERE id=? AND owner=?", (parts[1], owner)
+        ).fetchone():
+            raise KeyError()
+        with self.db:
+            if len(parts) == 2 and req.method == "DELETE":
+                self.db.execute("DELETE FROM gateway_groups WHERE id=?", (parts[1],))
+            elif len(parts) == 4 and parts[2] == "members" and req.method in ("PUT", "DELETE"):
+                self.config(parts[3], owner)
+                pair = (parts[1], parts[3])
+                if req.method == "PUT":
+                    self.db.execute("INSERT OR IGNORE INTO gateway_group_members VALUES(?,?)", pair)
+                else:
+                    self.db.execute("DELETE FROM gateway_group_members WHERE group_id=? AND gateway_id=?", pair)
+            else:
+                raise KeyError()
+        return web.json_response({"saved": True})
 
     def allowed_private(self, owner):
         return self.private if owner in self.owners else {}
@@ -407,7 +434,7 @@ class Executor:
                     literal = None
             if literal and not literal.is_global:
                 raise ValueError("Register private endpoints on the executor")
-        return (self.local if p["local"] else self.cloud), (
+        return (self.private_transports.get(p["url"], self.local) if p["local"] else self.cloud), (
             {"Authorization": "Bearer " + key} if key else {}
         )
 
@@ -768,7 +795,12 @@ async def serve():
         connector=aiohttp.TCPConnector(resolver=CloudResolver()),
         timeout=timeout,
         read_bufsize=1024 * 1024,
-    ) as cloud:
+    ) as cloud, AsyncExitStack() as transports:
+        for url, path in json.loads(os.getenv("PH_WORKER_SOCKETS", "{}")).items():
+            if url not in registry.keys() or not Path(path).is_absolute():
+                raise ValueError("Worker socket requires a registered private endpoint and an absolute path")
+            service.private_transports[url] = await transports.enter_async_context(aiohttp.ClientSession(
+                connector=aiohttp.UnixConnector(path=path), timeout=timeout, read_bufsize=1024 * 1024))
         service.local, service.cloud = local, cloud
 
         def app():

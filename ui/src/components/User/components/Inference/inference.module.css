@@ -33,7 +33,6 @@
   margin-bottom: 10px;
 }
 .section,
-.gateway,
 .item,
 .copy,
 .page pre {
@@ -45,18 +44,6 @@
 .section button,
 .body section > button {
   justify-self: start;
-}
-.gateway {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 20px;
-  text-align: left;
-  width: 100%;
-}
-.gateway:hover {
-  background: hsl(var(--accent));
 }
 .page small {
   display: block;

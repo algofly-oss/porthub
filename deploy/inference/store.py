@@ -66,6 +66,11 @@ class Store:
             PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS gateways(id TEXT PRIMARY KEY, owner TEXT NOT NULL, config TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
             CREATE INDEX IF NOT EXISTS by_owner ON gateways(owner);
+            CREATE TABLE IF NOT EXISTS gateway_groups(
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, UNIQUE(owner,name));
+            CREATE TABLE IF NOT EXISTS gateway_group_members(
+                group_id TEXT REFERENCES gateway_groups ON DELETE CASCADE,
+                gateway_id TEXT REFERENCES gateways ON DELETE CASCADE, PRIMARY KEY(group_id,gateway_id));
             CREATE TABLE IF NOT EXISTS credentials(gateway TEXT REFERENCES gateways ON DELETE CASCADE, provider TEXT, sealed BLOB NOT NULL, PRIMARY KEY(gateway,provider));
             CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, gateway TEXT REFERENCES gateways ON DELETE CASCADE, name TEXT NOT NULL,
                 digest TEXT UNIQUE NOT NULL, prefix TEXT NOT NULL, scope TEXT NOT NULL, expires INTEGER, revoked INTEGER);
@@ -75,6 +80,33 @@ class Store:
                 style TEXT, skills TEXT, injected_bytes INTEGER, reason TEXT, cost REAL);
             CREATE INDEX IF NOT EXISTS usage_time ON usage(gateway,stamp);
         """)
+
+    def groups(self, owner):
+        rows = self.db.execute("""
+            SELECT g.id,g.name,m.gateway_id FROM gateway_groups g
+            LEFT JOIN gateway_group_members m ON m.group_id=g.id
+            WHERE g.owner=? ORDER BY g.name,g.id,m.gateway_id
+        """, (owner,))
+        groups = {}
+        for group_id, name, gateway_id in rows:
+            group = groups.setdefault(group_id, {"id": group_id, "name": name, "members": []})
+            if gateway_id:
+                group["members"].append(gateway_id)
+        return list(groups.values())
+
+    def save_group(self, owner, group_id, name):
+        name = string(name, "group name", 80)
+        try:
+            with self.db:
+                if group_id is None:
+                    group_id = uid()
+                    self.db.execute("INSERT INTO gateway_groups VALUES(?,?,?)", (group_id, owner, name))
+                elif not self.db.execute("UPDATE gateway_groups SET name=? WHERE id=? AND owner=?",
+                                         (name, group_id, owner)).rowcount:
+                    raise KeyError()
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("A gateway group already has this name") from exc
+        return {"id": group_id, "name": name}
 
     def validate(self, raw, private_urls):
         result = {

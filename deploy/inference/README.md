@@ -13,6 +13,7 @@ Run the executor once on a trusted Linux machine that can reach the workers. Ins
 | PH_SOCKET_ACL_UID | Optional Core user ID allowed to connect to the socket. Grant directory traversal separately. |
 | PH_PRIVATE_BIND, PH_PRIVATE_PORT, PH_PRIVATE_BASE | Private interface address, port, and client-facing origin. Bind to the encrypted network interface or a loopback listener behind private TLS. |
 | PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to local credential file paths. An empty string allows unauthenticated workers. |
+| PH_WORKER_SOCKETS | Optional JSON mapping from exact registered private worker base URLs to local Unix sockets forwarded to those workers over SSH. Worker authentication and model paths use the registered provider configuration. |
 | PH_PRIVATE_CIDRS | Optional comma-separated private network ranges. Authorized administrators can add worker URLs by literal IP within those ranges in the UI. Other private hostnames require an exact operator registration. |
 | PH_DEEP_URL, PH_DEEP_OWNERS | Optional existing Deep router URL and comma-separated administrator account IDs entitled to the private registry. These accounts receive the initial private Deep gateway. |
 

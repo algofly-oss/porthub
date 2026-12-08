@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/workspace";
 import SecretAccess, { secretHeaders } from "@/components/ui/secret-access";
 import { Dialog } from "@/components/ui/dialog";
 import { StatusTabs } from "@/components/ui/status-tabs";
-import TrafficSparkline from "@/components/ui/traffic-sparkline";
+import GatewayInventory from "./GatewayInventory";
 import { useWorkspaceState } from "@/shared/contexts/workspaceCache";
 import css from "./inference.module.css";
 
@@ -20,7 +20,6 @@ const empty = () => ({
   routes: [],
   skills: [],
 });
-const countLabel = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const msg = (e) => e.message || "Request failed";
 
 async function request(path, method = "GET", payload, headers = {}) {
@@ -794,39 +793,6 @@ function Usage({ gateway }) {
   );
 }
 
-function GatewayTraffic({ gateway, snapshot }) {
-  const buckets = snapshot?.gateways?.[gateway.id];
-  const samples = [];
-  if (buckets) {
-    const bySecond = new Map(
-      buckets.map((sample) => [sample.timestamp, sample]),
-    );
-    for (
-      let t = Math.max(snapshot.start, snapshot.end - 29);
-      t <= snapshot.end;
-      t++
-    ) {
-      samples.push(
-        bySecond.get(t) || { timestamp: t, in_bytes: 0, out_bytes: 0 },
-      );
-    }
-  }
-  return (
-    <div className="w-40 max-w-full shrink-0">
-      <small>Traffic · 30s</small>
-      {buckets ? (
-        <TrafficSparkline
-          samples={samples}
-          now={snapshot.end}
-          label={gateway.name + " API traffic"}
-        />
-      ) : (
-        <small>{snapshot ? "Unavailable" : "Measuring…"}</small>
-      )}
-    </div>
-  );
-}
-
 export default function Inference() {
   const [catalog, setCatalog] = useWorkspaceState("inference.catalog", null);
   const [traffic, setTraffic] = useWorkspaceState("inference.traffic", null);
@@ -923,71 +889,19 @@ export default function Inference() {
       gateway.id +
       "/v1";
   return (
-    <div className={`workspace-page ${css.page}`}>
-      <PageHeader
-        title="AI Gateways"
-        actions={
-          <Button
-            onClick={() => {
-              setDraft(empty());
-              setNotice("");
-            }}
-          >
-            <IconPlus size={16} /> Create gateway
-          </Button>
-        }
-      />
-      <div className="data-scroll min-w-0">
-        {showList && notice && (
-          <p role="status" className={css.notice}>
-            {notice}
-          </p>
-        )}
-        <section>
-          {!catalog ? (
-            notice ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setNotice("");
-                  load().catch((e) => setNotice(msg(e)));
-                }}
-              >
-                Retry
-              </Button>
-            ) : (
-              <p role="status">Loading gateways…</p>
-            )
-          ) : !items.length ? (
-            <p>
-              Create a gateway to connect a model provider and issue a client
-              key.
-            </p>
-          ) : (
-            items.map((g) => (
-              <button
-                className={css.gateway}
-                key={g.id}
-                onClick={() => open(g)}
-              >
-                <div className="min-w-0 break-words">
-                  <strong>{g.name}</strong>
-                  <small>
-                    {g.public ? "Public + private" : "Private network"} ·{" "}
-                    {countLabel(
-                      new Set(g.routes.map((r) => r.alias)).size,
-                      "model",
-                    )}{" "}
-                    ·{" "}
-                    {countLabel(g.keys.filter((k) => !k.revoked).length, "key")}{" "}
-                    · {countLabel(g.requests_24h, "request")} in 24h
-                  </small>
-                </div>
-                <GatewayTraffic gateway={g} snapshot={traffic} />
-              </button>
-            ))
-          )}
-        </section>
+    <div className="workspace-page">
+      <PageHeader title="AI Gateways" />
+      <div className="machine-list-pane flex min-h-0 flex-1 flex-col">
+        {showList && notice && <p role="status" className={css.notice}>{notice}</p>}
+        {catalog ? <GatewayInventory items={items} groups={catalog.groups || []} snapshot={traffic} open={open}
+          create={() => { setDraft(empty()); setNotice(""); }}
+          mutate={async (suffix,method,data) => {
+            const result = await request("/api/inference/admin/groups" + suffix,method,data);
+            await load();
+            return result;
+          }} /> : notice ? <Button variant="secondary" onClick={() => {
+            setNotice(""); load().catch(e => setNotice(msg(e)));
+          }}>Retry</Button> : <p role="status">Loading gateways…</p>}
       </div>
       <Dialog
         opened={!showList}

@@ -105,6 +105,28 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.headers = {"Authorization": "Bearer " + (await r.json())["key"]}
         self.base = "/private/" + self.g + "/v1"
 
+    async def test_gateway_groups_are_isolated_and_membership_survives_edits(self):
+        root = "/manage/groups"
+        group = await self.http.post(root,headers=self.auth,json={"name":"Lab"})
+        self.assertEqual(group.status,201)
+        path = root + "/" + (await group.json())["id"]
+        member = path + "/members/" + self.g
+        self.assertEqual((await self.http.post(root,headers=self.auth,json={"name":"lab"})).status,400)
+        for _ in range(2):
+            self.assertEqual((await self.http.put(member,headers=self.auth)).status,200)
+        other = {"x-inference-owner":"2"*24}
+        self.assertEqual((await self.http.delete(member,headers=other)).status,404)
+        their_group = (await (await self.http.post(root,headers=other,json={"name":"Lab"})).json())["id"]
+        self.assertEqual((await self.http.put(f"{root}/{their_group}/members/{self.g}",headers=other)).status,404)
+        await self.http.put(path,headers=self.auth,json={"name":"Production"})
+        catalog = await (await self.http.get("/manage/gateways",headers=self.auth)).json()
+        self.assertEqual(catalog["groups"],[{"id":path.split("/")[-1],"name":"Production","members":[self.g]}])
+        self.assertEqual(catalog["gateways"][0]["revision"],1)
+        await self.http.delete(path,headers=self.auth)
+        catalog = await (await self.http.get("/manage/gateways",headers=self.auth)).json()
+        self.assertEqual(catalog["groups"],[])
+        self.assertEqual(catalog["gateways"][0]["id"],self.g)
+
     async def test_isolation_rotation_stream_and_telemetry(self):
         r = await self.http.get("/manage/gateways", headers=self.auth)
         doc = (await r.json())["gateways"][0]
