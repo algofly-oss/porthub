@@ -21,6 +21,7 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/inference/admin/{*path}", any(manage))
         .route("/api/inference/reveal/{gid}/{kind}/{id}", post(reveal))
         .route("/api/inference/g/{*path}", any(invoke))
+        .route("/api/inference/{slug}/v1/{*operation}", any(invoke_named))
 }
 
 async fn manage(
@@ -61,6 +62,13 @@ async fn reveal(
 
 async fn invoke(Path(path): Path<String>, req: Request) -> ApiResult<Response> {
     forward("public", path, req, None).await
+}
+
+async fn invoke_named(
+    Path((slug, operation)): Path<(String, String)>,
+    req: Request,
+) -> ApiResult<Response> {
+    forward("named", format!("{slug}/v1/{operation}"), req, None).await
 }
 
 fn unavailable() -> ApiError {
