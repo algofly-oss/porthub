@@ -193,9 +193,8 @@ pub fn cli_path(user: bool, bin_directory: Option<&Path>) -> Result<PathBuf> {
     }))
 }
 
-/// Add a user-installed CLI directory to the invoking user's shell startup
-/// files when it is not already on PATH. System installs use /usr/local/bin,
-/// which is already part of the standard system PATH.
+/// Register the CLI in the Windows machine environment or the Unix user's shell.
+/// Unix system installs already publish the CLI at its configured absolute path.
 pub fn register_cli_path(directory: &Path, user_install: bool) -> Result<()> {
     #[cfg(windows)]
     {
@@ -234,14 +233,15 @@ pub fn register_cli_path(directory: &Path, user_install: bool) -> Result<()> {
     anyhow::bail!("automatic PATH registration is not available for this platform yet");
     #[cfg(unix)]
     {
+        // sudo's secure_path can omit /usr/local/bin even when the login shell
+        // includes it. The installer's PATH tells us nothing about other users.
+        if !user_install {
+            return Ok(());
+        }
         let path = env::var_os("PATH").unwrap_or_default();
         if env::split_paths(&path).any(|entry| entry == directory) {
             return Ok(());
         }
-        anyhow::ensure!(
-            user_install,
-            "system CLI directory is not on PATH; install under /usr/local/bin or choose a PATH directory"
-        );
         let home = directories::BaseDirs::new()
             .context("user home directory unavailable")?
             .home_dir()
