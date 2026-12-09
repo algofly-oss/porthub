@@ -4,11 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terminal files</title>
+  <script>
+    document.documentElement.dataset.theme = new URLSearchParams(location.hash.slice(1)).get("theme") === "light" ? "light" : "dark";
+  </script>
   <style>
+    :root { color-scheme: dark; --surface: #1f1f1f; --text: #ccc; }
+    :root[data-theme="light"] { color-scheme: light; --surface: #fff; --text: #333; }
+    body:has(#status) main { opacity: 0; pointer-events: none; }
+    #status::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px;
+      border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+    #status[role="status"]::before { animation: spin 750ms linear infinite; }
+    #status[role="alert"]::before { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #status[role="status"]::before { animation: none; } }
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
-    body { background: #1f1f1f; color: #ccc; font: 14px system-ui, sans-serif; }
-    #status { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 16px; background: #1f1f1f; }
+    body { background: var(--surface); color: var(--text); font: 14px system-ui, sans-serif; }
+    #status { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 16px; background: var(--surface); }
     .porthub-drop-folder { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; background-color: var(--vscode-list-dropBackground); }
+    .part.panel > .title:has(> .porthub-shell-tabs:not([hidden])) > .composite-bar-container { display: none; }
+    .porthub-shell-tabs:not([hidden]) { display: flex; align-items: stretch; flex: 1 1 auto; gap: 2px;
+      min-width: 0; padding-inline: 4px; overflow-x: auto; scrollbar-width: none; }
+    .porthub-shell-tabs button { flex: 0 0 auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis;
+      white-space: nowrap; border: 0; border-radius: 6px 6px 0 0; padding: 0 10px; font: inherit;
+      color: var(--vscode-panelTitle-inactiveForeground); background: transparent; cursor: pointer; }
+    .porthub-shell-tabs button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .porthub-shell-tabs button[aria-pressed="true"] { color: var(--vscode-panelTitle-activeForeground);
+      background: var(--vscode-panel-background); }
+    .porthub-shell-tabs button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
     #status button { color: inherit; background: transparent; border: 1px solid #666; border-radius: 4px; padding: 3px 8px; }
   </style>
 </head>

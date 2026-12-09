@@ -1,4 +1,4 @@
-import { initialize, getService, ICommandService, IViewsService, IEditorService, IWorkingCopyService } from "@codingame/monaco-vscode-api";
+import { initialize, getService, ICommandService, IViewsService, IEditorService, IWorkingCopyService, IConfigurationService, ConfigurationTarget, IExplorerService } from "@codingame/monaco-vscode-api";
 import { URI } from "@codingame/monaco-vscode-api/vscode/vs/base/common/uri";
 import { FileSystemProviderErrorCode, createFileSystemProviderError } from "@codingame/monaco-vscode-api/vscode/vs/platform/files/common/files";
 import workbench from "@codingame/monaco-vscode-workbench-service-override";
@@ -27,13 +27,36 @@ import { sshFiles } from "./provider";
 
 window.MonacoEnvironment = { getWorker: (_, label) => label === "TextMateWorker" ? new TextMateWorker() : new EditorWorker() };
 const status = document.querySelector("#status");
+const params = new URLSearchParams(location.hash.slice(1));
+let colorScheme = params.get("theme") === "light" ? "light" : "dark";
+let config;
+const themeName = () => colorScheme === "light" ? "Default Light Modern" : "Default Dark Modern";
+let themeUpdate = Promise.resolve();
+function applyTheme() {
+  if (!config) return themeUpdate;
+  themeUpdate = themeUpdate.catch(() => {}).then(() =>
+    config.updateValue("workbench.colorTheme", themeName(), ConfigurationTarget.MEMORY));
+  return themeUpdate;
+}
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin || event.source !== parent || event.data?.type !== "porthub-theme") return;
+  const next = event.data.colorScheme;
+  if ((next !== "light" && next !== "dark") || next === colorScheme) return;
+  colorScheme = next;
+  document.documentElement.dataset.theme = next;
+  params.set("theme", next);
+  history.replaceState(null, "", "#" + params.toString());
+  void applyTheme().catch(console.error);
+});
+parent.postMessage({type: "porthub-theme-ready"}, location.origin);
 
 async function start() {
-  const params = new URLSearchParams(location.hash.slice(1));
   const session = params.get("session");
   if (!session) throw Error("Open Files from a connected terminal.");
+  let starting = true;
   async function request(payload) {
     const response = await fetch('/api/ssh-sessions/' + encodeURIComponent(session) + '/workspace', {
+      signal: starting ? AbortSignal.timeout(35000) : undefined,
       method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -54,7 +77,7 @@ async function start() {
   function fileRequest(payload) {
     if (payload.path === path && initial.has(payload.op)) {
       const result = initial.get(payload.op);
-      initial.delete(payload.op);
+      if (!starting) initial.delete(payload.op);
       return Promise.resolve(result);
     }
     return request(payload);
@@ -63,15 +86,17 @@ async function start() {
   registerCustomProvider(folderUri.scheme, sshFiles(fileRequest, path, uri => copies?.isDirty(uri)));
   await initialize({ ...workbench(), ...configuration(), ...explorer(), ...theme(), ...languages(), ...textmate() }, document.querySelector("main"), {
     workspaceProvider: {workspace: {folderUri}, trusted: false, open: async () => false},
+    initialColorTheme: {themeType: colorScheme},
     configurationDefaults: {
       "workbench.iconTheme": "material-icon-theme",
-      "workbench.colorTheme": "Default Dark Modern",
+      "workbench.colorTheme": themeName(),
       "workbench.startupEditor": "none",
       "workbench.activityBar.location": "hidden",
       "workbench.statusBar.visible": false,
       "workbench.layoutControl.enabled": false,
       "window.menuBarVisibility": "hidden",
       "window.commandCenter": false,
+      "window.autoDetectColorScheme": false,
       "editor.minimap.enabled": false,
       "editor.experimental.asyncTokenization": false,
       "files.autoSave": "off",
@@ -79,9 +104,17 @@ async function start() {
     },
   });
   const views = await getService(IViewsService);
-  await openTerminalPanel(views, Number(params.get("terminalHeight")));
+  config = await getService(IConfigurationService);
+  await applyTheme();
   await views.openView("workbench.explorer.fileView", false);
+  const files = await getService(IExplorerService);
+  await files.refresh(false);
+  const rootError = files.roots.find(root => root.error)?.error;
+  if (rootError) throw rootError;
+  initial.clear();
+  starting = false;
   await enableExplorerDrop(path);
+  await openTerminalPanel(views, Number(params.get("terminalHeight")));
   const commands = await getService(ICommandService);
   const editors = await getService(IEditorService);
   editors.onDidActiveEditorChange(() => {
@@ -112,7 +145,8 @@ async function start() {
   parent.postMessage({type: "porthub-folder", path, homeFallback}, location.origin);
 }
 start().catch(error => {
-  status.textContent = error.message + " ";
+  status.setAttribute("role", "alert");
+  status.textContent = (error.name === "TimeoutError" ? "File explorer connection timed out." : error.message) + " ";
   const retry = document.createElement("button");
   retry.textContent = "Retry";
   retry.onclick = () => location.reload();

@@ -1,3 +1,4 @@
+import { useMantineColorScheme } from "@mantine/core";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSelector } from "react-redux";
@@ -134,6 +135,7 @@ function FontControls({ size, change, save, saved, saving, inMenu }) {
   );
 }
 export default function Terminals({ owner, active }) {
+  const { colorScheme } = useMantineColorScheme();
   const preferences = useSelector(authSelector)?.preferences;
   const socket = useContext(SocketContext);
 
@@ -1482,7 +1484,7 @@ export default function Terminals({ owner, active }) {
         <>
           {group && group.ids.length > 1 && (
             <div
-              className="flex shrink-0 gap-1 overflow-x-auto bg-black px-2 py-1 sm:hidden"
+              className="flex shrink-0 gap-1 overflow-x-auto bg-background dark:bg-black px-2 py-1 sm:hidden"
               aria-label="Workspace panes"
             >
               {group.ids.map((id) => (
@@ -1500,7 +1502,7 @@ export default function Terminals({ owner, active }) {
             </div>
           )}
           <div
-            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden bg-background dark:bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
           >
           <div ref={area} className={`relative flex min-h-0 min-w-0 flex-1 ${layoutDragging ? "[&_iframe]:pointer-events-none" : ""}`}>
             {geometry?.dividers.map(divider => {
@@ -1590,7 +1592,7 @@ export default function Terminals({ owner, active }) {
                           moveGroup(old, source, target.id, target.type, target.paneId, target.side));
                         setDrop(null);
                       }}
-                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? `rounded-lg border ${ownerGroup.focus === id ? "border-zinc-600" : broadcasting && shown && streamPhases[currentShell] === "ready" ? "border-dotted border-zinc-500" : "border-zinc-800"} sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]` : ""}`}
+                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background dark:bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? `rounded-lg border ${ownerGroup.focus === id ? "border-zinc-600" : broadcasting && shown && streamPhases[currentShell] === "ready" ? "border-dotted border-zinc-500" : "border-zinc-800"} sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]` : ""}`}
                       style={rect ? { "--pane-left": inset(rect.left), "--pane-right": inset(100 - rect.right),
                         "--pane-top": inset(rect.top), "--pane-bottom": inset(100 - rect.bottom) } : undefined}
                     >
@@ -1706,10 +1708,12 @@ export default function Terminals({ owner, active }) {
                           files={byId.get(id)?.files}
                           onFilesChange={update => changeFiles(id, update)}
                           fontSize={terminalFontSize(byId.get(id)?.fontSize)}
+                          colorScheme={colorScheme}
                           colors={
                             terminalTheme(
                               hostThemes.get(byId.get(id)?.hostId) ??
                                 preferences?.terminal_theme,
+                              colorScheme,
                             ).colors
                           }
                           registerSlot={registerSlot} projectedSlot={projected.get(id)} showingGuest={panelGuests.has(id)}

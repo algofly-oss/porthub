@@ -26,7 +26,7 @@ function focusTerminal(term) {
   term?.focus();
 }
 
-export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, visible = true, paneVisible = visible, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, onBroadcastInput, onToggleBroadcast, shells, onNewShell, onSelectShell, registerSlot, projectedSlot, showingGuest, children }) {
+export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAULT_FONT_SIZE, colors = themes.default.colors, colorScheme, visible = true, paneVisible = visible, autoFocus, onEnd, onStreamState, onMissing, onRevoked, terminalActions, onBroadcastInput, onToggleBroadcast, shells, onNewShell, onSelectShell, registerSlot, projectedSlot, showingGuest, children }) {
   const element = useRef(null);
   const broadcast = useRef(null);
   broadcast.current = { send: onBroadcastInput, toggle: onToggleBroadcast };
@@ -429,7 +429,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
   }, [id, attempt, onRevoked, paused]);
   return (
     <div data-terminal-surface style={{background: colors.background}} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {(filesMounted || (showFiles && paneVisible)) && <TerminalFiles frame={editorFrame} key={id} id={id} visible={showFiles}
+      {(filesMounted || (showFiles && paneVisible)) && <TerminalFiles frame={editorFrame} key={id} id={id} visible={showFiles} colorScheme={colorScheme}
         shells={shells} onNewShell={onNewShell} onSelectShell={onSelectShell}
         settings={files} onChange={onFilesChange} onBounds={setTerminalBounds}
         onResizeEnd={() => claimViewport.current?.()} />}

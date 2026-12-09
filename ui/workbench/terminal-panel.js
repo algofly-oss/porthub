@@ -13,9 +13,32 @@ export async function openTerminalPanel(views, initialHeight) {
       : null}, location.origin);
   }
   let shells = [];
+  const tabs = document.createElement("div");
+  tabs.className = "porthub-shell-tabs";
+  tabs.hidden = true;
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Terminal sessions");
+  const selectShell = id => parent.postMessage({type: "porthub-select-terminal", id}, location.origin);
   window.addEventListener("message", event => {
-    if (event.source === parent && event.origin === location.origin && event.data?.type === "porthub-panel-shells")
-      shells = event.data.shells;
+    if (event.source !== parent || event.origin !== location.origin || event.data?.type !== "porthub-panel-shells") return;
+    const next = event.data.shells;
+    if (next.length === shells.length && next.every((shell, i) =>
+      shell.id === shells[i].id && shell.label === shells[i].label && shell.active === shells[i].active)) return;
+    shells = next;
+    tabs.hidden = shells.length < 2;
+    const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.shellId : null;
+    tabs.replaceChildren(...shells.map(shell => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.shellId = shell.id;
+      button.textContent = shell.label;
+      button.title = shell.label;
+      button.setAttribute("aria-pressed", String(shell.active));
+      button.onclick = () => selectShell(shell.id);
+      return button;
+    }));
+    [...tabs.children].find(button => button.dataset.shellId === focused)?.focus();
+    tabs.querySelector('[aria-pressed="true"]')?.scrollIntoView({block: "nearest", inline: "nearest"});
   });
   registerCustomView({
     id, name: "Terminal", location: ViewContainerLocation.Panel, canMoveView: false,
@@ -26,7 +49,7 @@ export async function openTerminalPanel(views, initialHeight) {
         async run() {
           const picker = await getService(IQuickInputService);
           const selected = await picker.pick(shells, {placeHolder: "Switch terminal", activeItem: shells.find(shell => shell.active)});
-          if (selected) parent.postMessage({type: "porthub-select-terminal", id: selected.id}, location.origin);
+          if (selected) selectShell(selected.id);
         }},
     ],
     renderBody(container) {
@@ -38,6 +61,7 @@ export async function openTerminalPanel(views, initialHeight) {
     },
   });
   await views.openView(id, false);
+  document.querySelector(".part.panel > .title")?.prepend(tabs);
   const part = Parts.PANEL_PART;
   layout.setPanelAlignment("center");
   if (initialHeight > 0 && initialHeight < 1) {

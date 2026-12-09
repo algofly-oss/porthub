@@ -12,6 +12,7 @@ const { launchBrowser } = require("./browser.cjs");
     const sessions = [session];
     const uploaded = [];
     let finishListing;
+    let failRoot = true;
     const firstListing = new Promise(resolve => { finishListing = resolve; });
     demo.uiState = {terminals:{revision:1,state:{titles:{},recent:{},layout:{
       active:"project", sessionRefs:[session], groups:[{id:"project",ids:["project"],focus:"project",split:false}]
@@ -60,6 +61,10 @@ const { launchBrowser } = require("./browser.cjs");
     await page.route("**/api/ssh-sessions/fixture/workspace", async route => {
       const body = route.request().postDataJSON();
       let result;
+      if (body.op === "root" && failRoot) {
+        failRoot = false;
+        return route.fulfill({status:503,json:{detail:"SSH connection is starting"}});
+      }
       if (body.op === "root") result = {path:"/project"};
       else if (body.path !== "/project" && !["/project/network.rs","/project/media"].includes(body.path)) {
         return route.fulfill({status:400,json:{detail:"No such file"}});
@@ -87,10 +92,25 @@ const { launchBrowser } = require("./browser.cjs");
     assert.equal(await page.locator("iframe[title='Terminal file explorer and editor']").count(),0);
     await open();
     const editor = page.frameLocator("iframe[title='Terminal file explorer and editor']");
+    await editor.getByRole("alert").filter({hasText:"SSH connection is starting"}).waitFor();
+    await editor.getByRole("button", {name:"Retry", exact:true}).click();
     await editor.getByRole("status").filter({hasText:"Loading files"}).waitFor();
+    assert.equal(await editor.locator("html").getAttribute("data-theme"),
+      await page.locator("html").evaluate(el => el.classList.contains("dark") ? "dark" : "light"));
     assert.equal(await editor.getByRole("treeitem").count(), 0, "the pending SSH directory does not look empty or broken");
     finishListing();
     const file = editor.getByRole("treeitem", {name:/network\.rs/});
+    await file.waitFor();
+    const dark = await page.locator("html").evaluate(el => el.classList.contains("dark"));
+    await editor.locator(dark ? ".monaco-workbench.vs-dark" : ".monaco-workbench.vs").waitFor();
+    const terminalSurface = page.locator('[data-terminal-surface]').first();
+    const originalBackground = await terminalSurface.evaluate(el => el.style.background);
+    const streamCount = connections;
+    await page.getByRole("button",{name:/terminal actions$/}).focus();
+    await page.keyboard.press("Control+j");
+    await editor.locator(dark ? ".monaco-workbench.vs" : ".monaco-workbench.vs-dark").waitFor();
+    assert.notEqual(await terminalSurface.evaluate(el => el.style.background), originalBackground);
+    assert.equal(connections, streamCount, "theme switching keeps the SSH stream connected");
     await file.waitFor();
     const filesArea = page.getByRole("region", {name:"Terminal files"});
     assert.equal((await filesArea.locator("iframe").boundingBox()).y, (await filesArea.boundingBox()).y, "the editor starts directly below the workspace tabs");
@@ -182,6 +202,15 @@ const { launchBrowser } = require("./browser.cjs");
     await original.locator('[data-terminal-session="second"]').waitFor();
     assert.equal(await page.locator('[data-tab-slot="second"]').count(), 0, "panel shells stay out of the terminal manager");
     assert.equal(await original.locator('[data-terminal-session="fixture"]').isVisible(), false);
+    const shellTabs = editor.getByRole("group", {name:"Terminal sessions"});
+    const firstShell = shellTabs.locator('[data-shell-id="fixture"]');
+    const secondShell = shellTabs.locator('[data-shell-id="second"]');
+    await secondShell.waitFor();
+    assert.equal(await secondShell.getAttribute("aria-pressed"), "true");
+    await firstShell.click();
+    await original.locator('[data-terminal-session="fixture"]').waitFor();
+    await secondShell.click();
+    await original.locator('[data-terminal-session="second"]').waitFor();
     await editor.locator(".view-line").filter({hasText:"saved from the editor"}).first().waitFor();
     await original.locator('[data-terminal-session="second"] textarea').focus();
     await page.keyboard.type("x");
@@ -214,6 +243,6 @@ const { launchBrowser } = require("./browser.cjs");
       await page.getByRole("separator",{name:/Resize/}).waitFor();
     }
     assert.deepEqual(errors, [], "the workbench runs without uncaught errors");
-    console.log("PASS explorer loading, icons, folder upload, shell creation and switching, file save and refresh");
+    console.log("PASS explorer loading and retry, live theme switching, icons, folder upload, shell creation and switching, file save and refresh");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
