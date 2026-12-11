@@ -179,6 +179,9 @@ class Store:
                 raise ValueError(
                     "Use a provider HTTP(S) base URL without credentials or query"
                 )
+            enabled = p.get("enabled", True)
+            if type(enabled) is not bool:
+                raise ValueError("Provider enabled must be a boolean")
             local = url in private_urls
             if not local and u.scheme != "https":
                 raise ValueError(
@@ -190,6 +193,7 @@ class Store:
                     "name": string(p.get("name"), "provider name", 80),
                     "url": url,
                     "local": local,
+                    "enabled": enabled,
                 }
             )
         result["providers"] = providers

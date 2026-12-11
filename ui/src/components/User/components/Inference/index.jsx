@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { StatusTabs } from "@/components/ui/status-tabs";
 import GatewayInventory from "./GatewayInventory";
 import { useWorkspaceState } from "@/shared/contexts/workspaceCache";
-import { ActionIcon, Menu, Modal } from "@mantine/core";
+import { ActionIcon, Menu, Modal, Switch } from "@mantine/core";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import ResultsPagination from "@/components/ui/results-pagination";
 import GatewayUsage from "./GatewayUsage";
@@ -246,7 +246,7 @@ function AliasRoutes({ routes, providers }) {
           <dd>{routes.filter(r => r.alias === alias).map(r => {
             const provider = providers.find(p => p.id === r.provider);
             return <span key={JSON.stringify([r.provider, r.model, routes.indexOf(r)])}>
-              {provider?.name || "Unnamed provider"} · {r.model || "Choose a model"}
+              {provider?.name || "Unnamed provider"} · {r.model || "Choose a model"}{provider?.enabled === false && " · Disabled"}
             </span>;
           })}</dd>
         </div>
@@ -309,10 +309,17 @@ function ModelBinding({ route, edit, remove }) {
   );
 }
 
+function ProviderSwitch({ provider, change }) {
+  const enabled = provider.enabled !== false;
+  return <Switch checked={enabled} label={enabled ? "Enabled" : "Disabled"}
+    aria-label={`Route requests to ${provider.name || "new provider"}`}
+    onChange={event => change(event.currentTarget.checked)} />;
+}
+
 function ProviderSection({provider, bindings, children}) {
   const [open, setOpen] = useState(!provider.name);
   return <details className={css.provider} open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><strong>{provider.name || "New provider"}</strong><small>{bindings.length ? [...new Set(bindings.map(r => r.alias || "New binding"))].join(", ") : "No model bindings"}</small></summary>
+    <summary><strong>{provider.name || "New provider"}{provider.enabled === false && " · Disabled"}</strong><small>{bindings.length ? [...new Set(bindings.map(r => r.alias || "New binding"))].join(", ") : "No model bindings"}</small></summary>
     <div className={css.providerFields}>{children}</div>
   </details>;
 }
@@ -360,6 +367,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
         </datalist>
         {draft.providers.map((p, i) => (
           <ProviderSection key={p.id} provider={p} bindings={draft.routes.filter(r => r.provider === p.id)}>
+            <ProviderSwitch provider={p} change={enabled => edit("providers", i, { enabled })} />
             <div className={css.grid}>
               <Field label="Provider name">
                 <input
@@ -765,6 +773,19 @@ export default function Inference() {
       setBusy(false);
     }
   }
+  async function setProviderEnabled(provider, enabled) {
+    await run(async () => {
+      const providers = gateway.providers.map(p => p.id === provider.id ? { ...p, enabled } : p);
+      const next = await request(api + "/" + gateway.id, "PUT", { ...gateway, providers });
+      setDraft(prev => prev?.revision === gateway.revision ? {
+        ...prev, revision: next.revision,
+        providers: prev.providers.map(p => p.id === provider.id ? { ...p, enabled } : p),
+      } : prev);
+      toast.success(`${provider.name} ${enabled ? "enabled" : "disabled"}`);
+    });
+  }
+  const enabledRoutes = gateway?.routes.filter(r =>
+    gateway.providers.some(p => p.id === r.provider && p.enabled !== false)) || [];
   function open(g) {
     setActive(g.id);
     setTab(tabs[0]);
@@ -887,9 +908,9 @@ export default function Inference() {
                           },
                           models: Object.fromEntries(
                             [
-                              ...new Set(gateway.routes.map((r) => r.alias)),
+                              ...new Set(enabledRoutes.map((r) => r.alias)),
                             ].map((a) => {
-                              const targets = gateway.routes.filter(
+                              const targets = enabledRoutes.filter(
                                 (r) => r.alias === a,
                               );
                               return [
@@ -922,23 +943,19 @@ export default function Inference() {
                 </pre>
                 </details>
                 <div className={css.skillsHeader}>
-                  <h3>Provider health</h3>
+                  <h3>Providers</h3>
                   <Button size="sm" variant="outline" onClick={probe}>
                     <IconRefresh size={16} /> Check providers
                   </Button>
                 </div>
-                {health?.map((p) => (
-                  <div className={css.item} key={p.id}>
-                    <b>{p.name}</b>
-                    <span>
-                      {p.status === 200
-                        ? "Reachable"
-                        : p.status === 401
-                          ? "Credential rejected"
-                          : "Unavailable (" + p.status + ")"}
-                    </span>
-                  </div>
-                ))}
+                {gateway.providers.map(p => {
+                  const status = health?.find(result => result.id === p.id)?.status;
+                  return <div className={css.item} key={p.id}>
+                    <div><b>{p.name}</b>{status != null && <small>{status === 200
+                      ? "Reachable" : status === 401 ? "Credential rejected" : `Unavailable (${status})`}</small>}</div>
+                    <ProviderSwitch provider={p} change={enabled => setProviderEnabled(p, enabled)} />
+                  </div>;
+                })}
               </>
             )}
             {draft && (!gateway || tab === "Models & routing") && (

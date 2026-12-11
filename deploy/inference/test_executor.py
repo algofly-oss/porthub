@@ -311,6 +311,35 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await started.get(), ("deep", "physical-deep"))
         self.assertFalse(self.service.scheduler.active)
 
+        # Pausing a worker retains both bindings and narrows the advertised model.
+        async def toggle(name, enabled):
+            provider = next(p for p in providers if p["id"] == name)
+            provider["enabled"] = enabled
+            config["revision"] += 1
+            response = await self.http.put(self.admin, headers=self.auth, json=config)
+            self.assertEqual(response.status, 200)
+
+        async def models():
+            response = await self.http.get(self.base + "/models", headers=self.headers)
+            return (await response.json())["data"]
+
+        async def chat():
+            return await self.http.post(self.base + "/chat/completions", headers=self.headers, json=body)
+
+        await toggle("deep", False)
+        model, = await models()
+        self.assertEqual(model["max_model_len"], 131072)
+        self.assertEqual(model["architecture"]["input_modalities"], ["text"])
+        self.assertEqual((await chat()).status, 200)
+        self.assertEqual(await asyncio.wait_for(started.get(), 2), ("clear", "physical-clear"))
+        await toggle("clear", False)
+        self.assertEqual(await models(), [])
+        self.assertEqual((await chat()).status, 503)
+        self.assertTrue(started.empty())
+        await toggle("deep", True)
+        self.assertEqual((await chat()).status, 200)
+        self.assertEqual(await asyncio.wait_for(started.get(), 2), ("deep", "physical-deep"))
+
     def test_scheduler_learns_solo_rate_and_scopes_prefixes(self):
         from scheduler import Scheduler, fingerprints
         sched = Scheduler()

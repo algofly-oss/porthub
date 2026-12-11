@@ -752,10 +752,11 @@ class Executor:
             if r["alias"] in scope["aliases"]
             and (not scope["local_only"] or providers[r["provider"]]["local"])
         ]
+        enabled_routes = [r for r in routes if providers[r["provider"]].get("enabled", True)]
         if req.match_info["operation"] == "models" and req.method == "GET":
             models = []
-            for alias in sorted({r["alias"] for r in routes}):
-                targets = [r for r in routes if r["alias"] == alias]
+            for alias in sorted({r["alias"] for r in enabled_routes}):
+                targets = [r for r in enabled_routes if r["alias"] == alias]
                 models.append(
                     {
                         "id": alias,
@@ -783,9 +784,12 @@ class Executor:
         ):
             return fail(400, "Chat messages are required")
         alias = body.get("model")
-        candidates = [r for r in routes if r["alias"] == alias]
-        if not candidates:
+        alias_routes = [r for r in routes if r["alias"] == alias]
+        if not alias_routes:
             return fail(403, "Model unavailable for this key")
+        candidates = [r for r in enabled_routes if r["alias"] == alias]
+        if not candidates:
+            return fail(503, "All providers for this model are disabled")
         prompt = effective_prompt(cfg)
         attach_prompt(body, prompt)
         image = any(
@@ -803,7 +807,7 @@ class Executor:
         text_bytes = len(
             json.dumps(body, ensure_ascii=False).encode()
         )
-        largest = max(r["context"] for r in candidates)
+        largest = max(r["context"] for r in alias_routes)
         candidates = [
             r
             for r in candidates
