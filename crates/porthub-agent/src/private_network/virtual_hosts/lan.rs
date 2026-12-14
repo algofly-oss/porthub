@@ -1,18 +1,16 @@
 //! Resolve an explicit LAN address to a currently connected provider interface.
 //! Pin the source and egress interface for every target socket.
 use anyhow::{Context, Result, bail, ensure};
-use porthub_mesh::udp::SendPermit;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use tokio::net::{TcpSocket, UdpSocket};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Lan {
     address: Ipv4Addr,
     name: String,
     index: u32,
     target: Ipv4Addr,
-    routed: Option<(u16, SendPermit)>,
 }
 
 fn attached(source: Ipv4Addr, mask: Ipv4Addr, target: Ipv4Addr) -> bool {
@@ -61,7 +59,6 @@ impl Lan {
                         name: i.name,
                         index,
                         target,
-                        routed: None,
                     },
                 ));
             }
@@ -77,37 +74,6 @@ impl Lan {
             "virtual host LAN address is ambiguous"
         );
         Ok(Some(lan.clone()))
-    }
-
-    pub(super) async fn assigned(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
-        if let Some(lan) = Self::direct(target, sources)? {
-            return Ok(lan);
-        }
-        #[cfg(target_os = "linux")]
-        if let Ok(value) = std::env::var("PORTHUB_VIRTUAL_ROUTED_TCP") {
-            let endpoint: SocketAddrV4 = value.parse().context("Invalid routed virtual host endpoint")?;
-            ensure!(*endpoint.ip() == target && endpoint.port() != 0, "No routed endpoint configured for this host");
-            let (mut lan, guard) = Self::explicit_private_route(target, sources).await?;
-            lan.routed = Some((endpoint.port(), guard));
-            return Ok(lan);
-        }
-        bail!("virtual host LAN is unavailable")
-    }
-
-    pub(super) fn current(&self, sources: &[SocketAddr]) -> bool {
-        if let Some((_, guard)) = &self.routed {
-            return guard.valid() && sources.iter().any(|s| s.ip() == self.address);
-        }
-        Self::direct(self.target, sources).ok().flatten().is_some_and(|lan|
-            lan.index == self.index && lan.address == self.address && lan.name == self.name)
-    }
-
-    pub(super) fn route_guard(&self) -> Option<SendPermit> {
-        self.routed.as_ref().map(|(_, guard)| guard.clone())
-    }
-
-    pub(super) fn routed_port(&self) -> Option<u16> {
-        self.routed.as_ref().map(|(port, _)| *port)
     }
 
     fn socket(&self, ty: Type, proto: Protocol, directly_attached: bool) -> Result<Socket> {
@@ -185,10 +151,6 @@ impl Lan {
         }
     }
     pub(super) async fn tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
-        if let Some((allowed, guard)) = &self.routed {
-            ensure!(port == *allowed && guard.valid(), "Routed virtual host port unavailable");
-            return guard.during(self.connect_tcp(port, false)).await?;
-        }
         self.connect_tcp(port, true).await
     }
     async fn connect_tcp(
@@ -210,7 +172,7 @@ impl Lan {
         .await??)
     }
     pub(super) async fn udp(&self, port: u16) -> Result<UdpSocket> {
-        ensure!(port != 0 && self.routed.is_none(), "invalid virtual UDP destination");
+        ensure!(port != 0, "invalid virtual port");
         let sock = UdpSocket::from_std(self.socket(Type::DGRAM, Protocol::UDP, true)?.into())?;
         sock.connect(SocketAddrV4::new(self.target, port)).await?;
         Ok(sock)
@@ -252,7 +214,6 @@ impl Lan {
             target: Ipv4Addr::LOCALHOST,
             name: "lo".into(),
             index: 1,
-            routed: None,
         }
     }
 }

@@ -167,7 +167,6 @@ struct Admission {
     pairs: sparse::Handle,
     peer: String,
     domain: authority_event::Domain,
-    route_guard: Option<SendPermit>,
 }
 impl Admission {
     fn current(&self) -> Option<SendPermit> {
@@ -177,10 +176,9 @@ impl Admission {
         let base = self.pairs.current_base()?;
         let child = authority_event::send_permit(Some(&base), &self.pairs, &self.peer).ok()??;
         let domain = self.domain.clone();
-        let route = self.route_guard.clone();
         Some(
             SendPermit::combine(vec![child, self.parent.permit()?])
-                .constrain(move || domain.valid() && route.as_ref().is_none_or(SendPermit::valid)),
+                .constrain(move || domain.valid()),
         )
     }
 }
@@ -226,8 +224,7 @@ async fn run(
     let (config_tx, config_rx) = watch::channel(None);
     let (relay, packets) = relay::channel();
     let mut owners = JoinSet::new();
-    let sources = interfaces.borrow().clone();
-    let lan = Lan::assigned(parent.spec.target_ip, &sources).await?;
+    let lan = Lan::find(parent.spec.target_ip, &interfaces.borrow())?;
     let (health_tx, health_rx) = watch::channel(None);
     owners.spawn(health::monitor(lan.clone(), parent.clone(), health_tx, stop.clone()));
     let authority_owner = authority_event::Owner::new();
@@ -275,7 +272,7 @@ async fn run(
             Some(_)=owners.join_next()=>break,
             _=audit.tick()=>{
                 ensure!(parent.authority().is_some(),"virtual host parent unavailable");
-                ensure!(lan.current(&interfaces.borrow()),"virtual host LAN changed");
+                ensure!(lan==Lan::find(parent.spec.target_ip,&interfaces.borrow())?,"virtual host LAN changed");
                 if own.is_some(){ensure!(pairs.authority_valid() && policy.valid_lease(),"virtual host lease expired");}
                 flows.prune();
                 refreshed.retain(|_, at| at.elapsed() < Duration::from_secs(2));
@@ -312,7 +309,7 @@ async fn run(
                     })) { continue; }
                     if !pairs.touch_peer(&peer)|| !policy.check(&bytes,&peer,true){continue;}
                     let Some(domain)=pairs.pair_authority(&peer).and_then(|a|a.retirement_domain()) else{continue;};
-                    let grant=Admission{parent:parent.clone(),pairs:pairs.clone(),peer,domain,route_guard:lan.route_guard()};
+                    let grant=Admission{parent:parent.clone(),pairs:pairs.clone(),peer,domain};
                     if let Some(permit)=grant.current(){paths.observe(pkt,direct);flows.receive(bytes,grant,permit,&lan,carrier_direct).await;}
                 }
                 _=>{}

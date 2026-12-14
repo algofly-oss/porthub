@@ -252,16 +252,6 @@ only their own uploads. A cryptographically random browser ID is retained in
 local storage; the server stores a room-specific hash and never includes it in
 public metadata. Clearing browser storage loses anonymous deletion access.
 
-## Virtual hosts behind a LAN router
-
-A Linux provider can serve one TCP endpoint on a routed private subnet. Set
-`PORTHUB_VIRTUAL_ROUTED_TCP` to the assigned virtual host's IPv4 address and
-service port in the provider service environment, then restart that service.
-For example, `192.168.20.15:8080` allows that endpoint over an explicit private
-route through a directly attached gateway. PortHub checks the virtual host's
-existing access rules for each connection. Clients use its usual private DNS
-name and port. The destination machine only runs the application.
-
 ## TCP forwarding and persistent port mappings
 
 Forward any TCP service reachable from this machine. The target needs neither
