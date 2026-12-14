@@ -29,7 +29,9 @@ history = importlib.util.module_from_spec(spec); spec.loader.exec_module(history
 
 
 def verify_catalog_successor(base, directory):
-    history.validate_successor(history.read(directory/'porthub-components.json'), history.fetch(base))
+    candidate = history.read(directory/'porthub-components.json')
+    for previous in history.complete_history(base):
+        history.validate_successor(candidate, previous)
     if (directory/media.ASSET).exists():
         candidate=media.parse((directory/media.ASSET).read_bytes(),history.read(directory/'porthub-components.json')['release'])
         media.validate_successor(candidate,media.fetch_catalog(base))
