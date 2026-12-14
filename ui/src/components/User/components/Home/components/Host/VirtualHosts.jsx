@@ -158,7 +158,7 @@ export default function VirtualHosts({ host, onChanged }) {
     <section className={sectionStyle} aria-label="Virtual hosts">
       <div>
         <h2 className="text-base font-semibold">Virtual hosts</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Give a device on {host.name}’s directly attached IPv4 LAN a private IP and DNS name. Select the virtual host in Access Rules to allow private TCP and UDP connections through {host.name}. Status shows whether the LAN device responds through this agent. Shells and device metrics require an agent on the LAN device.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Give a LAN device a private IP and DNS name. Linux providers can also reach devices on private subnets with an explicit route. Select the virtual host in Access Rules to allow private TCP and UDP connections through {host.name}. Status shows whether the LAN device responds through this agent. Shells and device metrics require an agent on the LAN device.</p>
       </div>
       {loading ? <p role="status" className="text-sm text-muted-foreground">Loading virtual hosts…</p> : loadError ? (
         <div className="flex items-center gap-3"><p className={errorStyle} role="alert">{loadError}</p><Button type="button" size="sm" variant="secondary" onClick={() => reload(v => v + 1)}>Retry</Button></div>

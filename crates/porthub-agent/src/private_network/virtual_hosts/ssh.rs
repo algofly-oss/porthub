@@ -73,15 +73,9 @@ pub(crate) async fn ssh_target(
     );
     let mut interfaces = dir.interfaces.clone();
     let sources = interfaces.borrow_and_update().clone();
-    let (stream, route_guard): (_, Option<SendPermit>) = match Lan::direct(target, &sources)? {
-        Some(lan) => (lan.tcp(port).await?, None),
-        #[cfg(target_os = "linux")]
-        None if !sources.is_empty() => {
-            let (stream, guard) = Lan::routed_ssh(target, &sources, port).await?;
-            (stream, Some(guard))
-        }
-        None => anyhow::bail!("virtual host LAN is unavailable"),
-    };
+    let lan = Lan::assigned(target, &sources).await?;
+    let stream = lan.tcp(port).await?;
+    let route_guard = lan.route_guard();
     // A change of interface generation invalidates this source-pinned connection.
     let guard = SendPermit::new(move || {
         parent.authority().is_some()

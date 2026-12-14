@@ -1,6 +1,5 @@
-//! Resolve a provider's explicit routed private subnet for one assigned SSH endpoint.
+//! Resolve a provider's explicit routed private subnet for an assigned virtual host.
 use super::*;
-use porthub_mesh::udp::SendPermit;
 use serde::Deserialize;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{path::Path, time::Duration};
@@ -42,28 +41,32 @@ fn private_prefix(prefix: &str, target: Ipv4Addr) -> bool {
         && (bits >= 31 || (address != net && address != net | host_mask))
 }
 
-async fn lookup(ip: &Path, target: Ipv4Addr, fib: bool) -> Result<Route> {
+async fn lookup(ip: &Path, target: Ipv4Addr, pinned: Option<(Ipv4Addr, &str)>) -> Result<Route> {
     let mut command = Command::new(ip);
     command
         .kill_on_drop(true)
         .args(["-j", "-4", "route", "get"]);
-    if fib {
+    if pinned.is_some() {
         command.arg("fibmatch");
+    }
+    command.arg(target.to_string());
+    if let Some((source, device)) = pinned {
+        command.arg("from").arg(source.to_string()).args(["oif", device]);
     }
     let output = tokio::time::timeout(
         Duration::from_secs(1),
-        command.arg(target.to_string()).output(),
+        command.output(),
     )
     .await??;
     ensure!(
         output.status.success() && output.stdout.len() <= 16_384,
-        "SSH route lookup failed"
+        "Private route lookup failed"
     );
     let [route]: [Route; 1] =
-        serde_json::from_slice(&output.stdout).context("Missing unique routed SSH path")?;
+        serde_json::from_slice(&output.stdout).context("Missing unique private route")?;
     ensure!(
         route.is_unicast(),
-        "SSH route is not an active unicast path"
+        "Private route is not an active unicast path"
     );
     Ok(route)
 }
@@ -84,7 +87,7 @@ fn watch_routes() -> Result<SendPermit> {
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let mut address: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     address.nl_family = libc::AF_NETLINK as _;
-    address.nl_groups = (libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV4_RULE) as _;
+    address.nl_groups = (libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV4_RULE | libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR) as _;
     let result = unsafe {
         libc::bind(
             fd.as_raw_fd(),
@@ -106,37 +109,31 @@ fn watch_routes() -> Result<SendPermit> {
 }
 
 impl Lan {
-    pub(in super::super) async fn routed_ssh(
-        target: Ipv4Addr,
-        sources: &[SocketAddr],
-        port: u16,
-    ) -> Result<(tokio::net::TcpStream, SendPermit)> {
-        ensure!(
-            target.is_private() && port != 0,
-            "Invalid routed SSH endpoint"
-        );
+    pub(super) async fn routed(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
+        ensure!(target.is_private(), "Invalid routed private endpoint");
         let ip = ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"]
             .into_iter()
             .map(Path::new)
             .find(|p| p.is_file())
             .context("Linux route lookup is unavailable")?;
         let permit = watch_routes()?;
-        let (resolved, route) =
-            tokio::try_join!(lookup(ip, target, false), lookup(ip, target, true))?;
+        let resolved = lookup(ip, target, None).await?;
         let source = resolved
             .prefsrc
-            .context("Missing selected SSH source address")?;
+            .context("Missing selected private source address")?;
+        // Match the source and interface binding used by the actual socket.
+        let route = lookup(ip, target, Some((source, &resolved.dev))).await?;
         ensure!(
             resolved.dst == target.to_string()
                 && private_prefix(&route.dst, target)
                 && resolved.dev == route.dev
                 && resolved.gateway == route.gateway
                 && resolved.gateway != target,
-            "No explicit private route for the assigned SSH target"
+            "No explicit private route for the assigned virtual host"
         );
         ensure!(
             sources.iter().any(|s| s.ip() == source),
-            "SSH route does not use a provider underlay source"
+            "Private route does not use a provider underlay source"
         );
         let interfaces: Vec<_> = getifaddrs::getifaddrs()?.collect();
         ensure!(
@@ -152,10 +149,9 @@ impl Lan {
             "Private route next hop uses an unexpected interface"
         );
         lan.target = target;
-        ensure!(permit.valid(), "SSH route changed during resolution");
-        let stream = lan.connect_tcp(port, false).await?;
-        ensure!(permit.valid(), "SSH route changed while dialing");
-        Ok((stream, permit))
+        ensure!(permit.valid(), "Private route changed during resolution");
+        lan.route = Some(permit);
+        Ok(lan)
     }
 }
 
@@ -166,20 +162,22 @@ mod tests {
     #[ignore = "requires the isolated routed virtual-host SSH test network"]
     async fn provider_reaches_only_the_explicit_private_path() -> Result<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let target = "10.66.185.22".parse()?;
-        let sources = ["10.65.8.82:0".parse()?];
+        let target = "192.168.72.2".parse()?;
+        let sources = ["192.168.71.2:0".parse()?];
         assert!(Lan::direct(target, &sources)?.is_none());
-        let stream = Lan::routed_ssh(target, &sources, 2222).await;
+        let path = Lan::assigned(target, &sources).await;
         if std::env::var("PORTHUB_TEST_PRIVATE_ROUTE").as_deref() == Ok("deny") {
-            assert!(stream.is_err());
+            assert!(path.is_err());
         } else {
-            let (mut socket, permit) = stream?;
+            let lan = path?;
+            let mut socket = lan.tcp(2222).await?;
+            let permit = lan.route_guard().context("missing route guard")?;
             assert!(permit.valid());
             let mut banner = [0u8; 17];
             socket.read_exact(&mut banner).await?;
             assert_eq!(&banner, b"SSH-2.0-fixture\r\n");
             assert!(
-                Lan::routed_ssh(target, &["192.168.88.25:0".parse()?], 2222)
+                Lan::assigned(target, &["192.168.88.25:0".parse()?])
                     .await
                     .is_err()
             );
@@ -194,25 +192,63 @@ mod tests {
         }
         Ok(())
     }
+    #[tokio::test]
+    #[ignore = "requires scripts/test_virtual_ssh_routed_linux.sh in an isolated network namespace"]
+    async fn assigned_virtual_host_uses_tcp_and_udp_until_route_withdrawal() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let target = "192.168.72.2".parse()?;
+        let sources = ["192.168.71.2:0".parse()?];
+        let resolved = Lan::assigned(target, &sources).await;
+        if std::env::var("PORTHUB_TEST_PRIVATE_ROUTE").as_deref() == Ok("deny") {
+            assert!(resolved.is_err(), "a default route alone must not admit a target");
+            return Ok(());
+        }
+
+        let lan = resolved?;
+        let route = lan.route_guard().context("missing routed path")?;
+        let mut web = lan.tcp(8080).await?;
+        web.write_all(b"GET / HTTP/1.0\r\n\r\n").await?;
+        let mut header = [0; 12];
+        web.read_exact(&mut header).await?;
+        assert_eq!(&header, b"HTTP/1.0 200");
+        let udp = lan.udp(8080).await?;
+        udp.send(b"ping").await?;
+        let mut pong = [0; 4];
+        let len = tokio::time::timeout(Duration::from_secs(2), udp.recv(&mut pong)).await??;
+        assert_eq!(&pong[..len], b"pong");
+        assert!(route.valid());
+        web.write_all(b"!").await?;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while route.valid() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await?;
+        assert!(!lan.current(&sources));
+        assert!(lan.tcp(8080).await.is_err());
+        assert!(lan.udp(8080).await.is_err());
+        Ok(())
+    }
+
     #[test]
     fn uses_only_explicit_private_unicast_subnets() {
-        let target = "10.66.185.22".parse().unwrap();
-        for valid in ["10.66.185.0/24", "10.0.0.0/8", "10.66.185.22"] {
+        let target = "192.168.72.2".parse().unwrap();
+        for valid in ["192.168.72.0/24", "192.168.0.0/16", "192.168.72.2"] {
             assert!(private_prefix(valid, target));
         }
         for deny in [
             "default",
             "0.0.0.0/0",
             "10.0.0.0/7",
-            "10.66.184.0/24",
-            "10.66.185.1/24",
+            "192.168.73.0/24",
+            "192.168.72.1/24",
             "bad",
         ] {
             assert!(!private_prefix(deny, target));
         }
         assert!(!private_prefix(
-            "10.66.185.0/24",
-            "10.66.185.255".parse().unwrap()
+            "192.168.72.0/24",
+            "192.168.72.255".parse().unwrap()
         ));
     }
 }
