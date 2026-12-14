@@ -1,16 +1,18 @@
 //! Resolve an explicit LAN address to a currently connected provider interface.
 //! Pin the source and egress interface for every target socket.
 use anyhow::{Context, Result, bail, ensure};
+use porthub_mesh::udp::SendPermit;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use tokio::net::{TcpSocket, UdpSocket};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct Lan {
     address: Ipv4Addr,
     name: String,
     index: u32,
     target: Ipv4Addr,
+    route: Option<SendPermit>,
 }
 
 fn attached(source: Ipv4Addr, mask: Ipv4Addr, target: Ipv4Addr) -> bool {
@@ -29,7 +31,8 @@ fn attached(source: Ipv4Addr, mask: Ipv4Addr, target: Ipv4Addr) -> bool {
 }
 
 impl Lan {
-    pub(super) fn find(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
+    #[cfg(target_os = "linux")]
+    fn find(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
         Self::direct(target, sources)?.context("virtual host LAN is unavailable")
     }
 
@@ -59,6 +62,7 @@ impl Lan {
                         name: i.name,
                         index,
                         target,
+                        route: None,
                     },
                 ));
             }
@@ -76,7 +80,37 @@ impl Lan {
         Ok(Some(lan.clone()))
     }
 
-    fn socket(&self, ty: Type, proto: Protocol, directly_attached: bool) -> Result<Socket> {
+    pub(super) async fn assigned(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
+        ensure!(!sources.is_empty(), "virtual host has no provider interfaces");
+        if let Some(lan) = Self::direct(target, sources)? {
+            return Ok(lan);
+        }
+        #[cfg(target_os = "linux")]
+        { Self::routed(target, sources).await }
+        #[cfg(not(target_os = "linux"))]
+        { bail!("virtual host LAN is unavailable") }
+    }
+
+    pub(super) fn current(&self, sources: &[SocketAddr]) -> bool {
+        if let Some(route) = &self.route {
+            return route.valid() && sources.iter().any(|s| s.ip() == self.address);
+        }
+        Self::direct(self.target, sources).ok().flatten().is_some_and(|lan|
+            lan.address == self.address && lan.index == self.index && lan.name == self.name)
+    }
+
+    pub(super) fn route_guard(&self) -> Option<SendPermit> {
+        self.route.clone()
+    }
+
+    async fn while_current<T>(&self, operation: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        match &self.route {
+            Some(route) => route.during(operation).await?,
+            None => operation.await,
+        }
+    }
+
+    fn socket(&self, ty: Type, proto: Protocol) -> Result<Socket> {
         let socket = Socket::new(Domain::IPV4, ty, Some(proto))?;
         #[cfg(target_os = "linux")]
         socket.bind_device(Some(self.name.as_bytes()))?;
@@ -85,10 +119,10 @@ impl Lan {
             std::num::NonZeroU32::new(self.index).context("missing LAN index")?,
         ))?;
         #[cfg(unix)]
-        if directly_attached {
+        if self.route.is_none() {
             use std::os::fd::AsRawFd;
             let enabled: libc::c_int = 1;
-            // Only connected routes can carry a virtual host socket.
+            // Direct targets must stay on link even if the kernel routing table changes.
             let rc = unsafe {
                 libc::setsockopt(
                     socket.as_raw_fd(),
@@ -127,8 +161,11 @@ impl Lan {
         Ok(socket)
     }
     pub(super) async fn echo(&self) -> Result<()> {
-        let socket = self.socket(Type::DGRAM, Protocol::ICMPV4, true)
-            .or_else(|_| self.socket(Type::RAW, Protocol::ICMPV4, true))?;
+        self.while_current(self.probe_echo()).await
+    }
+    async fn probe_echo(&self) -> Result<()> {
+        let socket = self.socket(Type::DGRAM, Protocol::ICMPV4)
+            .or_else(|_| self.socket(Type::RAW, Protocol::ICMPV4))?;
         let socket = UdpSocket::from_std(socket.into())?;
         let mut request = [0_u8; 24];
         request[0] = 8;
@@ -151,18 +188,17 @@ impl Lan {
         }
     }
     pub(super) async fn tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
-        self.connect_tcp(port, true).await
+        self.while_current(self.connect_tcp(port)).await
     }
     async fn connect_tcp(
         &self,
         port: u16,
-        directly_attached: bool,
     ) -> Result<tokio::net::TcpStream> {
         if port == 0 {
             bail!("invalid virtual port");
         }
         let sock = TcpSocket::from_std_stream(
-            self.socket(Type::STREAM, Protocol::TCP, directly_attached)?
+            self.socket(Type::STREAM, Protocol::TCP)?
                 .into(),
         );
         Ok(tokio::time::timeout(
@@ -172,8 +208,11 @@ impl Lan {
         .await??)
     }
     pub(super) async fn udp(&self, port: u16) -> Result<UdpSocket> {
+        self.while_current(self.connect_udp(port)).await
+    }
+    async fn connect_udp(&self, port: u16) -> Result<UdpSocket> {
         ensure!(port != 0, "invalid virtual port");
-        let sock = UdpSocket::from_std(self.socket(Type::DGRAM, Protocol::UDP, true)?.into())?;
+        let sock = UdpSocket::from_std(self.socket(Type::DGRAM, Protocol::UDP)?.into())?;
         sock.connect(SocketAddrV4::new(self.target, port)).await?;
         Ok(sock)
     }
@@ -214,9 +253,10 @@ impl Lan {
             target: Ipv4Addr::LOCALHOST,
             name: "lo".into(),
             index: 1,
+            route: None,
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-mod routed_ssh;
+mod routed_path;
