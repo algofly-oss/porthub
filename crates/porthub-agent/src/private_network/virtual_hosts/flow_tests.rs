@@ -179,3 +179,17 @@ async fn tcp_carries_both_directions_and_retires_the_live_socket_on_acl_revocati
     .await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn withdrawing_provider_route_retires_existing_flow_permits() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (mut grant, _assignments) = admission();
+    let available = Arc::new(AtomicBool::new(true));
+    let observed = available.clone();
+    grant.route_guard = Some(SendPermit::control(move || observed.load(Ordering::Acquire)));
+    let pending = grant.current().unwrap();
+    assert!(pending.valid());
+    available.store(false, Ordering::Release);
+    assert!(!pending.valid());
+    assert!(!grant.current().unwrap().valid());
+}

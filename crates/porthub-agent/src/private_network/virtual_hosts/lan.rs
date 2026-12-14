@@ -81,29 +81,37 @@ impl Lan {
     }
 
     pub(super) async fn assigned(target: Ipv4Addr, sources: &[SocketAddr]) -> Result<Self> {
-        ensure!(!sources.is_empty(), "virtual host has no provider interfaces");
+        ensure!(!sources.is_empty(), "virtual host LAN is unavailable");
         if let Some(lan) = Self::direct(target, sources)? {
             return Ok(lan);
         }
         #[cfg(target_os = "linux")]
-        { Self::routed(target, sources).await }
+        {
+            Self::routed(target, sources).await
+        }
         #[cfg(not(target_os = "linux"))]
-        { bail!("virtual host LAN is unavailable") }
+        {
+            bail!("virtual host LAN is unavailable")
+        }
     }
 
     pub(super) fn current(&self, sources: &[SocketAddr]) -> bool {
         if let Some(route) = &self.route {
             return route.valid() && sources.iter().any(|s| s.ip() == self.address);
         }
-        Self::direct(self.target, sources).ok().flatten().is_some_and(|lan|
-            lan.address == self.address && lan.index == self.index && lan.name == self.name)
+        Self::direct(self.target, sources).ok().flatten().is_some_and(|lan| {
+            lan.address == self.address && lan.index == self.index && lan.name == self.name
+        })
     }
 
     pub(super) fn route_guard(&self) -> Option<SendPermit> {
         self.route.clone()
     }
 
-    async fn while_current<T>(&self, operation: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    async fn while_current<T>(
+        &self,
+        operation: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
         match &self.route {
             Some(route) => route.during(operation).await?,
             None => operation.await,
@@ -190,10 +198,7 @@ impl Lan {
     pub(super) async fn tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
         self.while_current(self.connect_tcp(port)).await
     }
-    async fn connect_tcp(
-        &self,
-        port: u16,
-    ) -> Result<tokio::net::TcpStream> {
+    async fn connect_tcp(&self, port: u16) -> Result<tokio::net::TcpStream> {
         if port == 0 {
             bail!("invalid virtual port");
         }
