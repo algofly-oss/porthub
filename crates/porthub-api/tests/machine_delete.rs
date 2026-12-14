@@ -85,8 +85,9 @@ async fn deletion_preserves_owner_contract_tombstone_and_authenticated_ack() -> 
         case.status("POST","/api/machines/delete",&cookie,json!({"data_id":"bad"}),StatusCode::BAD_REQUEST).await?;
         let deleted=case.status("POST","/api/machines/delete",&cookie,body.clone(),StatusCode::OK).await?;
         ensure!(deleted["msg"]=="Machine deleted successfully");
-        // Legacy callers receive the pre-deletion view, not the new tombstone.
-        ensure!(deleted["data"]["enabled"]==true && deleted["data"]["token"]=="owned-secret");
+        // The owner receives the pre-deletion inventory view with its usual redaction.
+        ensure!(deleted["data"]["enabled"] == true && deleted["data"]["_id"] == machine.to_hex());
+        ensure!(deleted["data"].get("token").is_none());
         let stored=record(&case,machine).await?;
         ensure!(stored.get_bool("deletion_pending")? && !stored.get_bool("enabled")? && !stored.get_bool("auth_required")?);
         ensure!(stored.get("last_seen_at")==Some(&Bson::Null) && stored.contains_key("deleted_at"));
