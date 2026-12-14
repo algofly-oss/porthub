@@ -301,9 +301,12 @@ async fn machine_creation_enrolls_privately_and_checks_group_ownership() -> Resu
     ensure!(
         machine["hostname"] == "custom.local" && machine["group_ids"] == json!([group.to_hex()])
     );
-    let token = machine["token"].as_str().context("token")?;
-    ensure!(token.len() == 48 && token.bytes().all(|b| b.is_ascii_alphanumeric()));
+    ensure!(machine.get("token").is_none(), "inventory must omit the registration token");
     let id = ObjectId::parse_str(machine["_id"].as_str().context("id")?)?;
+    let stored = case.app.collection("machines")
+        .find_one(doc! {"_id": id, "user_id": owner}).await?.context("created machine")?;
+    let token = stored.get_str("token")?;
+    ensure!(token.len() == 48 && token.bytes().all(|b| b.is_ascii_alphanumeric()));
     let peer = case
         .app
         .collection("private_peers")
