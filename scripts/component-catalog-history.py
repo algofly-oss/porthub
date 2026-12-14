@@ -2,6 +2,9 @@
 """Fetch trusted gateway history and preserve immutable component identities."""
 import argparse
 import hashlib
+import importlib.util
+import subprocess
+import tempfile
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -54,8 +57,18 @@ def read_trusted(path):
     if (receipt.get('schema_version')!=1 or parsed.scheme!='https' or not parsed.hostname
             or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.port not in (None,443)):
         raise ValueError('Invalid trusted catalog acquisition identity')
-    value=read(path)
-    if receipt.get('sha256')!=hashlib.sha256(path.read_bytes()).hexdigest() or receipt.get('release')!=value['release']:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 2 * MAX_CATALOG + 4096:
+        raise ValueError('Unsafe component history file')
+    payload = path.read_bytes()
+    document = json.loads(payload)
+    if 'catalogs' in document:
+        catalogs = [catalog(item) for item in document['catalogs']]
+        if not 1 <= len(catalogs) <= 2:
+            raise ValueError('Unexpected number of release catalogs')
+        value = dict(catalogs[0], artifacts=[row for item in catalogs for row in item['artifacts']])
+    else:
+        value = catalog(document)
+    if receipt.get('sha256')!=hashlib.sha256(payload).hexdigest() or receipt.get('release')!=value['release']:
         raise ValueError('Trusted catalog acquisition checksum mismatch')
     return value
 
@@ -75,6 +88,44 @@ def fetch(base):
         raise ValueError('Component history exceeds size limit')
     return catalog(json.loads(payload))
 
+def release_catalog(tag=None):
+    repository = 'algofly-oss/porthub'
+    selector = 'latest' if tag is None else 'tags/' + tag
+    result = subprocess.run(['gh', 'api', '--hostname', 'github.com', f'repos/{repository}/releases/{selector}'],
+                            capture_output=True, check=True, timeout=30)
+    release = json.loads(result.stdout)
+    posted = release['tag_name']
+    if not posted.startswith('v') or release['draft'] or release['prerelease'] or (tag and posted != tag):
+        raise ValueError('Unexpected public agent release')
+    numeric(posted[1:])
+    assets = [item for item in release['assets'] if item['name'] == 'porthub-components.json']
+    if len(assets) != 1:
+        raise ValueError('Missing unique published component catalog')
+    asset = assets[0]
+    if not 0 < asset['size'] <= MAX_CATALOG or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset['digest']):
+        raise ValueError('Invalid published catalog size or digest')
+    # The release recovery helper restricts redirects and checks the GitHub asset digest.
+    spec = importlib.util.spec_from_file_location('release_fetch', Path(__file__).with_name('fetch-component-release.py'))
+    recovery = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(recovery)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)/'porthub-components.json'
+        url = f'https://github.com/{repository}/releases/download/{posted}/{path.name}'
+        recovery.download(url, path, asset['size'], asset['digest'][7:])
+        value = read(path)
+    if value['release'] != posted[1:]:
+        raise ValueError('Published component catalog differs from release tag')
+    return value
+
+def complete_history(base):
+    visible = fetch(base)
+    latest = release_catalog()
+    accepted = latest if latest['release'] == visible['release'] else release_catalog('v' + visible['release'])
+    public_rows = [row for row in accepted['artifacts'] if row['component'] != 'terminal']
+    if visible != accepted and visible != dict(accepted, artifacts=public_rows):
+        raise ValueError('Gateway component history differs from its published release')
+    return [accepted] if accepted is latest else [accepted, latest]
+
 def floor(history, tool):
     return max((numeric(row['version']) for row in history['artifacts'] if row['component'] == tool), default=None)
 
@@ -83,10 +134,11 @@ def reuse_safe(history, receipt):
     selected=[row for row in history['artifacts'] if (row['component'],row['version'],row['target'])==(receipt['tool'],receipt['version'],target)]
     if not selected:
         return True
-    old=selected[0];recipe=receipt['build']['recipe']
-    return (old['core']==recipe['core'] and old['protocols']==recipe['protocols']
-            and old['source_revision']==receipt['source_revision'] and old['build_inputs']==receipt['fingerprint']
-            and old['executable']=={key:receipt['binary'][key] for key in ('size','sha256')})
+    recipe = receipt['build']['recipe']
+    executable = {key: receipt['binary'][key] for key in ('size','sha256')}
+    return all(row['core'] == recipe['core'] and row['protocols'] == recipe['protocols']
+               and row['source_revision'] == receipt['source_revision'] and row['build_inputs'] == receipt['fingerprint']
+               and row['executable'] == executable for row in selected)
 
 def validate_successor(candidate, previous):
     candidate, previous = catalog(candidate), catalog(previous)
@@ -105,11 +157,11 @@ def main():
     parser.add_argument('--gateway',required=True)
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
-    value=fetch(args.gateway)
+    catalogs = complete_history(args.gateway)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     with args.output.open('x') as output:
-        json.dump(value,output,sort_keys=True);output.write('\n')
-    receipt={'schema_version':1,'gateway':args.gateway,'release':value['release'],
+        json.dump({'catalogs':catalogs},output,sort_keys=True);output.write('\n')
+    receipt={'schema_version':1,'gateway':args.gateway,'release':catalogs[0]['release'],
              'sha256':hashlib.sha256(args.output.read_bytes()).hexdigest(),
              'fetched_at':datetime.now(timezone.utc).isoformat()}
     with args.output.with_name(args.output.name+'.provenance.json').open('x') as output:

@@ -44,6 +44,45 @@ class History(unittest.TestCase):
         receipt['source_revision']='e'*40
         self.assertFalse(history.reuse_safe(old,receipt))
 
+    def test_filtered_gateway_and_newer_public_release_both_constrain_builds(self):
+        visible = catalog()
+        accepted = copy.deepcopy(visible)
+        terminal = dict(visible['artifacts'][0], component='terminal', version='0.1.0')
+        accepted['artifacts'].append(terminal)
+        latest = copy.deepcopy(accepted)
+        latest['release'] = '1.11.41'
+        latest['artifacts'][-1]['source_revision'] = 'f'*40
+        with patch.object(history, 'fetch', return_value=visible), patch.object(
+                history, 'release_catalog', side_effect=[latest, accepted]):
+            sources = history.complete_history('https://trusted.invalid')
+        self.assertEqual(sources, [accepted, latest])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'catalog.json'
+            path.write_text(json.dumps({'catalogs':sources}))
+            receipt = {'schema_version':1, 'gateway':'https://trusted.invalid', 'release':visible['release'],
+                       'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+            path.with_name(path.name+'.provenance.json').write_text(json.dumps(receipt))
+            combined = history.read_trusted(path)
+        self.assertEqual(history.floor(combined, 'terminal'), (0,1,0))
+        build = {'tool':'terminal', 'version':'0.1.0', 'target':terminal['target'],
+                 'fingerprint':terminal['build_inputs'], 'binary':terminal['executable'],
+                 'build':{'recipe':terminal}}
+        for revision in (terminal['source_revision'], 'f'*40):
+            self.assertFalse(history.reuse_safe(combined, dict(build, source_revision=revision)))
+        candidate = copy.deepcopy(latest)
+        candidate['release'] = '1.11.42'
+        with self.assertRaisesRegex(ValueError, 'terminal'):
+            history.validate_successor(candidate, accepted)
+        candidate['artifacts'][-1]['version'] = '0.1.1'
+        for prior in sources:
+            history.validate_successor(candidate, prior)
+
+    def test_gateway_drift_aborts_history_capture(self):
+        with patch.object(history, 'fetch', return_value=catalog()), patch.object(
+                history, 'release_catalog', return_value=catalog('0.1.5')):
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                history.complete_history('https://trusted.invalid')
+
     def test_no_history_credentials_http_or_redirects(self):
         with patch.object(history,'build_opener') as opener:
             for base in ['http://gateway.invalid','https://user:secret@gateway.invalid','https://gateway.invalid/?token=secret']:

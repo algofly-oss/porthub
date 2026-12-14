@@ -124,9 +124,10 @@ jobs:
         run: |
           python3 scripts/test_component_catalog_history.py
           python3 scripts/test_build_component_platform.py
-      - name: Capture trusted gateway component version history
+      - name: Capture complete accepted and published component history
         if: inputs.verify_only != true && inputs.core_only != true
         env:
+          GH_TOKEN: ${{ github.token }}
           PORTHUB_RELEASE_GATEWAY: ${{ vars.PORTHUB_RELEASE_GATEWAY || 'https://porthub.algofly.in' }}
         run: python3 scripts/component-catalog-history.py --gateway "$PORTHUB_RELEASE_GATEWAY" --output component-catalog-history/catalog.json
       - name: Retain trusted component history for every platform
