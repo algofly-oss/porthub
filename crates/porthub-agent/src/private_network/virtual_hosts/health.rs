@@ -61,6 +61,9 @@ pub(super) async fn monitor(
 }
 
 async fn probe(lan: &Lan) -> bool {
+    if let Some(port) = lan.routed_port() {
+        return lan.tcp(port).await.is_ok();
+    }
     let mut probes = JoinSet::new();
     let ping = lan.clone();
     probes.spawn(async move { ping.echo().await.is_ok() });

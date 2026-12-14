@@ -111,10 +111,18 @@ impl Lan {
         sources: &[SocketAddr],
         port: u16,
     ) -> Result<(tokio::net::TcpStream, SendPermit)> {
-        ensure!(
-            target.is_private() && port != 0,
-            "Invalid routed SSH endpoint"
-        );
+        ensure!(port != 0, "Invalid routed SSH port");
+        let (lan, permit) = Self::explicit_private_route(target, sources).await?;
+        let stream = lan.connect_tcp(port, false).await?;
+        ensure!(permit.valid(), "Private route changed while dialing");
+        Ok((stream, permit))
+    }
+
+    pub(super) async fn explicit_private_route(
+        target: Ipv4Addr,
+        sources: &[SocketAddr],
+    ) -> Result<(Self, SendPermit)> {
+        ensure!(target.is_private(), "Invalid routed private endpoint");
         let ip = ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"]
             .into_iter()
             .map(Path::new)
@@ -153,9 +161,7 @@ impl Lan {
         );
         lan.target = target;
         ensure!(permit.valid(), "SSH route changed during resolution");
-        let stream = lan.connect_tcp(port, false).await?;
-        ensure!(permit.valid(), "SSH route changed while dialing");
-        Ok((stream, permit))
+        Ok((lan, permit))
     }
 }
 
@@ -194,6 +200,29 @@ mod tests {
         }
         Ok(())
     }
+    #[tokio::test]
+    #[ignore = "requires the isolated routed virtual-host TCP test network"]
+    async fn configured_web_port_uses_the_explicit_private_route() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let target = "10.66.185.22".parse()?;
+        let sources = ["10.65.8.82:0".parse()?];
+        let lan = Lan::assigned(target, &sources).await;
+        if std::env::var("PORTHUB_TEST_PRIVATE_ROUTE").as_deref() == Ok("deny") {
+            assert!(lan.is_err());
+            return Ok(());
+        }
+        let lan = lan?;
+        assert!(lan.current(&sources));
+        assert!(lan.tcp(22).await.is_err());
+        assert!(lan.udp(5174).await.is_err());
+        let mut stream = lan.tcp(5174).await?;
+        stream.write_all(b"GET / HTTP/1.0\r\n\r\n").await?;
+        let mut header = [0; 12];
+        stream.read_exact(&mut header).await?;
+        assert!(matches!(&header, b"HTTP/1.0 200" | b"HTTP/1.1 200"));
+        Ok(())
+    }
+
     #[test]
     fn uses_only_explicit_private_unicast_subnets() {
         let target = "10.66.185.22".parse().unwrap();

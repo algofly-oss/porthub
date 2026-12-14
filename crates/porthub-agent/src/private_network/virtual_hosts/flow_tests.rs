@@ -54,6 +54,7 @@ fn admission() -> (
             pairs,
             parent,
             domain,
+            route_guard: None,
             peer: "b".into(),
         },
         list,
