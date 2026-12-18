@@ -256,7 +256,11 @@ pub fn parse_book(raw: Value) -> ApiResult<Book> {
     if model.field_valid("name") && strip(&name).is_empty() {
         model.add("name", "A rule-book name is required", "value_error");
     }
-    let group_id = string(&mut model, "group_id", 1, 64);
+    let group_id = if model.field(&["group_id"]).is_none_or(|v| v.is_null()) {
+        String::new()
+    } else {
+        string(&mut model, "group_id", 0, 64)
+    };
     let enabled = boolean(&mut model, "enabled", true);
     let mut rules = Vec::new();
     for mut child in model.objects("rules", false, 0, 100) {
@@ -292,6 +296,13 @@ pub fn parse_book(raw: Value) -> ApiResult<Book> {
 
 fn field(value: &Value, key: &str) -> String {
     text(&value[key])
+}
+// Only an explicit empty string in storage means ungrouped. Missing or
+// malformed legacy fields and references to deleted groups stay inactive.
+fn organising_group_active(book: &Value, groups: &HashMap<String, Value>) -> bool {
+    book["group_id"]
+        .as_str()
+        .is_some_and(|id| id.is_empty() || groups.contains_key(id))
 }
 fn enabled(value: &Value) -> bool {
     value.get("enabled").is_none_or(truthy)
@@ -402,7 +413,7 @@ pub fn evaluate(
     }
     for book in books.iter().filter(|b| {
         enabled(b)
-            && groups.contains_key(&field(b, "group_id"))
+            && organising_group_active(b, groups)
             && field(b, "user_id") == field(source, "user_id")
     }) {
         for rule in
@@ -471,7 +482,7 @@ fn compile_inner(
     let mut seen = HashSet::new();
     for book in books
         .iter()
-        .filter(|b| enabled(b) && groups.contains_key(&field(b, "group_id")))
+        .filter(|b| enabled(b) && organising_group_active(b, groups))
     {
         for rule in rules(book).filter(|r| r.enabled) {
             let select = |selectors: &[Selector]| {

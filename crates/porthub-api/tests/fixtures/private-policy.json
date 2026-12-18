@@ -1239,17 +1239,6 @@
             "ctx": {
               "limit_value": 1
             }
-          },
-          {
-            "loc": [
-              "body",
-              "group_id"
-            ],
-            "msg": "ensure this value has at least 1 characters",
-            "type": "value_error.any_str.min_length",
-            "ctx": {
-              "limit_value": 1
-            }
           }
         ]
       }

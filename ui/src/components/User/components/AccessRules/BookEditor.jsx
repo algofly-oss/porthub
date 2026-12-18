@@ -43,7 +43,6 @@ function LoadedBookEditor({
     }));
   async function save(event) {
     event.preventDefault();
-    if(!form.group_id){setError("Choose an organising group.");return;}
     const incomplete = form.rules.findIndex(
       (item) =>
         !item.name.trim() || !item.sources.length || !item.destinations.length,
@@ -105,8 +104,18 @@ function LoadedBookEditor({
                   />
                 </label>
                 <label className="text-sm font-medium">
-                  Organising group
-                  <InventorySelect kind="access-groups" className="mt-2" label="Policy group" value={form.group_id} selected={book.group_name ? {_id:book.group_id,name:book.group_name} : undefined} filters={params} onChange={value=>update("group_id",value)} disabled={!manage} placeholder="Create a group first"/>
+                  Organising group <span className="text-muted-foreground">(optional)</span>
+                  <InventorySelect
+                    kind="access-groups"
+                    className="mt-2"
+                    label="Policy group"
+                    value={form.group_id || "none"}
+                    extraOptions={[{ value: "none", label: "No group" }]}
+                    selected={book.group_name ? { _id: book.group_id, name: book.group_name } : undefined}
+                    filters={params}
+                    onChange={value => update("group_id", value === "none" ? "" : value)}
+                    disabled={!manage}
+                  />
                 </label>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-lg bg-control p-3">
@@ -316,7 +325,7 @@ function LoadedBookEditor({
                   {manage ? "Cancel" : "Close"}
                 </Button>
                 {manage && (
-                  <Button type="submit" disabled={busy || !form.group_id}>
+                  <Button type="submit" disabled={busy}>
                     {busy ? "Saving…" : "Save Policy"}
                   </Button>
                 )}

@@ -24,6 +24,7 @@ const {launchBrowser, navigateWorkspace, seedEmptyPolicies} = require("./browser
         await page.getByRole("option",{name:option,exact:true}).click();
         if(await page.getByRole("listbox").isVisible().catch(()=>false))await page.keyboard.press("Escape");
       }
+      assert.equal(await editor.getByLabel("Policy group").inputValue(),"No group");
       await pick("Policy group","Development");
       await pick("Source entities","Group · Development");
       await pick("Destination entities","Group · Production");
@@ -37,10 +38,12 @@ const {launchBrowser, navigateWorkspace, seedEmptyPolicies} = require("./browser
       // Click the policy name: the row centre can be the pause switch on phones.
       await page.locator('[aria-label="Edit policy Developer Access"]:visible').getByText("Developer Access",{exact:true}).click();
       editor=page.getByRole("dialog",{name:"Edit Policy",exact:true});
+      await pick("Policy group","No group");
       await editor.getByLabel("Allow both directions",{exact:true}).check({force:true});
       await editor.getByRole("button",{name:"Save Policy",exact:true}).click();
       await editor.waitFor({state:"hidden"});
       await page.locator('[aria-label="Edit policy Developer Access"]:visible').getByLabel("both directions").waitFor();
+      assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem("porthub-demo-v1")).access.books[0].group_id),"");
       const toggle=page.getByRole("switch",{name:"Pause policy Developer Access",exact:true}).locator("visible=true");
       await toggle.click();
       await page.getByRole("switch",{name:"Resume policy Developer Access",exact:true}).locator("visible=true").waitFor();

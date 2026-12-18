@@ -32,7 +32,10 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/access/test", post(test_connection))
 }
 async fn validate(app: &App, book: &Book, owner: ObjectId) -> ApiResult<()> {
-    let mut groups = HashSet::from([book.group_id.clone()]);
+    let mut groups = HashSet::new();
+    if !book.group_id.is_empty() {
+        groups.insert(book.group_id.clone());
+    }
     let mut machines = HashSet::new();
     let mut users = HashSet::new();
     for rule in &book.rules {

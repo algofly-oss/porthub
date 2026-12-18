@@ -38,8 +38,10 @@ impl Index {
             groups: BTreeSet::new(),
         };
         for book in books.iter().filter(|b| b.get("enabled").is_none_or(truthy)) {
-            let group = field(book, "group_id");
-            if index.groups.insert(group.clone()) {
+            let Some(group) = book["group_id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            if !group.is_empty() && index.groups.insert(group.clone()) {
                 index.bytes += 64 + group.len();
             }
             for raw in book["rules"].as_array().into_iter().flatten() {
@@ -170,7 +172,7 @@ impl Index {
         for id in forward.union(&reverse) {
             let entry = &self.entries[*id];
             if entry.workspace != field(source, "user_id")
-                || !groups.contains_key(&entry.book_group)
+                || (!entry.book_group.is_empty() && !groups.contains_key(&entry.book_group))
             {
                 continue;
             }

@@ -63,7 +63,7 @@ function StatusSwitch({ book, manage, busy, onToggle }) {
 }
 
 export default function PolicyTable({ books, groups, names, manage, busy, onOpen, onToggle, onDelete }) {
-  const groupName = (book) => book.group_name || groups.find((g) => g._id === book.group_id)?.name || "Deleted group · inactive";
+  const groupName = (book) => book.group_id === "" ? "No group" : book.group_name || groups.find((g) => g._id === book.group_id)?.name || "Deleted group · inactive";
   const interaction = (book) => ({
     tabIndex: 0,
     "aria-label": `${manage ? "Edit" : "View"} policy ${book.name}`,
