@@ -5758,6 +5758,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "porthub-mobile"
+version = "0.1.0"
+dependencies = [
+ "porthub-mesh",
+ "porthub-network",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "porthub-network"
 version = "0.1.0"
 dependencies = [
