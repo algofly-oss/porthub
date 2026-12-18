@@ -5,7 +5,9 @@ const { launchBrowser } = require("./browser.cjs");
   const browser = await launchBrowser();
   try {
     const mobile = process.env.PORTHUB_TEST_PHONE === "1";
-    const page = await browser.newPage({viewport:mobile ? {width:402,height:800} : {width:1000,height:760}, hasTouch:mobile});
+    const page = await browser.newPage({serviceWorkers:"block",viewport:mobile ? {width:402,height:800} : {width:1000,height:760}, hasTouch:mobile});
+    // Keep the exported PWA from taking over Playwright’s mocked API routes.
+    await page.addInitScript(() => { delete Object.getPrototypeOf(navigator).serviceWorker; });
     const { makeDemoData, handleDemoRequest } = await import("../src/shared/demo/data.mjs");
     const demo = makeDemoData();
     const session = {id:"fixture",hostId:"machine",workspaceId:"project",name:"SSH project"};
@@ -197,6 +199,23 @@ const { launchBrowser } = require("./browser.cjs");
     assert(Math.abs((await terminal.boundingBox()).height - previousHeight) < 12, "restored terminal uses its saved size");
     for (let i = 0; i < 40 && claimedSizes.length === previousClaims; i++) await page.waitForTimeout(50);
     assert(claimedSizes.length > previousClaims, "the restored live terminal claims its actual viewport");
+    if (!mobile) {
+      const maximize = editor.locator(".part.panel .codicon-panel-maximize");
+      await maximize.click({timeout:4000});
+      const row = await file.boundingBox();
+      await file.click({button:"right",position:{x:row.width - 12,y:row.height / 2}});
+      const menu = editor.locator(".context-view .monaco-menu").first();
+      await menu.waitFor({timeout:4000});
+      const box = await menu.boundingBox();
+      const pane = await terminal.boundingBox();
+      const x = Math.max(box.x, pane.x) + 8, y = Math.max(box.y, pane.y) + 8;
+      assert(x < box.x + box.width && y < box.y + box.height, JSON.stringify({box,pane}));
+      await page.waitForFunction(({x,y}) => document.elementFromPoint(x,y)?.tagName === "IFRAME", {x,y}, {timeout:3000});
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      await page.waitForFunction(({x,y}) => document.elementFromPoint(x,y)?.closest("[data-live-terminal]"), {x,y});
+      await maximize.click();
+    }
     const original = page.locator('[data-ssh-pane="fixture"]');
     await editor.getByRole("button",{name:"New terminal on this machine",exact:false}).click();
     await original.locator('[data-terminal-session="second"]').waitFor();
