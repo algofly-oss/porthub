@@ -199,8 +199,8 @@ export function demoAccess(state, method, path, body, id) {
       access.books = access.books.filter((b) => b !== existing);
       return { msg: "Removed" };
     }
-    if (!body.name?.trim() || !body.group_id)
-      throw Error("Name and organising group are required");
+    if (!body.name?.trim())
+      throw Error("Policy name is required");
     if (
       body.rules.some(
         (r) => !r.name.trim() || !r.sources.length || !r.destinations.length,
@@ -209,6 +209,7 @@ export function demoAccess(state, method, path, body, id) {
       throw Error("Every rule needs a name, source and destination");
     const book = {
       ...body,
+      group_id: body.group_id ?? "",
       _id: existing?._id || id(state.nextId++),
       user_id: owner,
       revision: (existing?.revision || 0) + 1,
@@ -261,7 +262,7 @@ export function demoAccess(state, method, path, body, id) {
               state.groups.find((g) => g._id === selector.id)?.user_ids || []
             ).includes(machine?.private_owner_id);
     for (const book of access.books) {
-      if (!book.enabled || !state.groups.some((g) => g._id === book.group_id))
+      if (!book.enabled || (book.group_id !== "" && !state.groups.some((g) => g._id === book.group_id)))
         continue;
       for (const rule of book.rules) {
         if (!rule.enabled || !["any", body.protocol].includes(rule.protocol))

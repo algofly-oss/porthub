@@ -27,6 +27,12 @@ async fn rule_book_changes_are_revision_checked_and_drive_native_policy_preview(
                 doc! {"_id":destination,"user_id":owner,"name":"Condor"},
             ])
             .await?;
+        let mut ungrouped = book(group, source, destination);
+        ungrouped.as_object_mut().unwrap().remove("group_id");
+        let result = case.status("POST", "/api/access/books", &cookie, ungrouped, StatusCode::OK).await?;
+        ensure!(result["data"]["group_id"] == "");
+        let url = format!("/api/access/books/{}", result["data"]["_id"].as_str().unwrap());
+        case.status("DELETE", &url, &cookie, json!({"revision":1}), StatusCode::OK).await?;
         case.app
             .collection("machine_groups")
             .insert_one(doc! {"_id":group,"user_id":owner,"name":"Devices"})
@@ -101,6 +107,7 @@ async fn rule_book_changes_are_revision_checked_and_drive_native_policy_preview(
         );
         let mut updated = input.clone();
         updated["revision"] = json!(1);
+        updated["group_id"] = json!("");
         updated["rules"][0]["bidirectional"] = json!(true);
         let (a, b) = tokio::join!(
             case.call("PUT", &path, &cookie, updated.clone(), &[]),
@@ -113,7 +120,7 @@ async fn rule_book_changes_are_revision_checked_and_drive_native_policy_preview(
                 || (b.0 == StatusCode::OK && a.0 == StatusCode::CONFLICT)
         );
         let saved = if a.0 == StatusCode::OK { a.2 } else { b.2 };
-        ensure!(saved["data"]["revision"] == 2);
+        ensure!(saved["data"]["revision"] == 2 && saved["data"]["group_id"] == "");
         ensure!(
             case.status("POST", "/api/access/test", &cookie, reverse, StatusCode::OK)
                 .await?["data"]["allowed"]

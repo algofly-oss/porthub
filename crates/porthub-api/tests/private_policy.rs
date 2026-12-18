@@ -187,3 +187,25 @@ fn a_wildcard_bidirectional_rule_only_opens_tcp_and_udp_toward_a_virtual_host() 
     assert!(!policy::evaluate(&source, &target, "icmp", 0, &books, &groups).allowed);
     assert!(policy::evaluate(&source, &target, "udp", 53, &books, &groups).allowed);
 }
+
+#[test]
+fn ungrouped_policy_requires_no_group_but_deleted_groups_stay_inactive() {
+    use porthub_api::domain::private_rule_index::Index;
+    let machines = [
+        json!({"_id":"s","user_id":"o"}),
+        json!({"_id":"d","user_id":"o"}),
+    ];
+    let input = json!({"name":"SSH","rules":[{"id":"ssh","name":"SSH","sources":[{"kind":"machine","id":"s"}],"destinations":[{"kind":"machine","id":"d"}],"protocol":"tcp","ports":"22"}]});
+    let mut book = serde_json::to_value(policy::parse_book(input).unwrap_or_else(|e| panic!("{}", e.detail))).unwrap();
+    assert_eq!(book["group_id"], "");
+    book["user_id"] = json!("o");
+    let groups = HashMap::new();
+    for (id, count) in [(json!(""), 1), (json!("deleted"), 0), (Value::Null, 0)] {
+        book["group_id"] = id;
+        let books = std::slice::from_ref(&book);
+        let index = Index::compile(books).unwrap_or_else(|e| panic!("{}", e.detail));
+        assert_eq!(index.pair(&machines[0], &machines[1], &groups).len(), count);
+        assert_eq!(policy::compile(&machines, books, &groups).len(), count);
+        assert!(!index.referenced_groups().any(str::is_empty));
+    }
+}
