@@ -696,6 +696,25 @@ export default function HostConfigPopup({
     ) : null;
   };
 
+  const privateLink = (rule) => {
+    const domain = privateDomain.trim();
+    const port = Number(rule.internalPort);
+    if (!rule.dataId || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(domain)
+        || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    // Public proxy TLS terminates at the gateway. Connect to the service itself.
+    const scheme = port === 443 || port === 8443 ? "https" : "http";
+    const address = `${domain}:${port}`;
+    return (
+      <a href={`${scheme}://${address}`} target="_blank" rel="noreferrer"
+        onClick={event => event.stopPropagation()}
+        className="flex min-w-0 items-center gap-1.5 text-xs text-blue-700 hover:underline dark:text-blue-300"
+        title={`Open ${address} via the PortHub private network`}>
+        <span className="truncate">{address}</span>
+        <span className="shrink-0 text-[11px] text-muted-foreground">Private</span>
+      </a>
+    );
+  };
+
   const openTrafficMonitorWindow = (rule) => {
     if (!rule?.dataId || typeof window === "undefined") {
       return;
@@ -3026,10 +3045,10 @@ export default function HostConfigPopup({
                       const addresses = (portInventory.rows.find(row => row._id === rule.dataId)?.linked_proxies || []);
                       const openAddresses = event => { event.stopPropagation(); if (rule.temporary) return; openRuleEditor(rule,"web"); };
                       return <TableRow key={rule.localId} className={rule.temporary ? "" : "cursor-pointer"} onClick={rule.temporary ? undefined : ()=>openRuleEditor(rule)}>
-                        <TableCell className="!py-2"><div className="flex max-w-full flex-wrap items-center gap-2"><button type="button" aria-label={`Edit forwarding rule ${rule.serviceName.trim() || "untitled rule"}`} disabled={rule.temporary} className="block max-w-full text-left disabled:cursor-default"><span className="block truncate text-sm font-medium">{rule.serviceName || "Untitled service"}</span></button>{rule.temporary && <span title="Removed when the PortHub CLI exposure stops or its lease expires" className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">Temporary · PortHub agent</span>}</div><span className="mt-1 hidden truncate text-xs text-muted-foreground md:block">{rule.serviceDescription || `Port ${rule.externalPort}`}</span><p className="mt-1 text-xs text-muted-foreground md:hidden">{externalEndpoint(rule)} → {internalEndpoint(rule)}</p>{rule.temporary && <p className="mt-1 text-xs text-muted-foreground md:hidden">Removed when the CLI exposure stops.</p>}<div className="md:hidden">{gatewayLink(rule)}</div><button type="button" onClick={openAddresses} disabled={rule.temporary} className="mt-1 max-w-full truncate text-left text-xs text-blue-700 disabled:opacity-60 dark:text-blue-300 md:hidden">{addresses[0]?.hosts?.[0] || (rule.temporary ? "Managed by temporary exposure" : "Add web address")}</button></TableCell>
+                        <TableCell className="!py-2"><div className="flex max-w-full flex-wrap items-center gap-2"><button type="button" aria-label={`Edit forwarding rule ${rule.serviceName.trim() || "untitled rule"}`} disabled={rule.temporary} className="block max-w-full text-left disabled:cursor-default"><span className="block truncate text-sm font-medium">{rule.serviceName || "Untitled service"}</span></button>{rule.temporary && <span title="Removed when the PortHub CLI exposure stops or its lease expires" className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">Temporary · PortHub agent</span>}</div><span className="mt-1 hidden truncate text-xs text-muted-foreground md:block">{rule.serviceDescription || `Port ${rule.externalPort}`}</span><p className="mt-1 text-xs text-muted-foreground md:hidden">{externalEndpoint(rule)} → {internalEndpoint(rule)}</p>{rule.temporary && <p className="mt-1 text-xs text-muted-foreground md:hidden">Removed when the CLI exposure stops.</p>}<div className="md:hidden">{gatewayLink(rule)}{privateLink(rule)}</div><button type="button" onClick={openAddresses} disabled={rule.temporary} className="mt-1 max-w-full truncate text-left text-xs text-blue-700 disabled:opacity-60 dark:text-blue-300 md:hidden">{addresses[0]?.hosts?.[0] || (rule.temporary ? "Managed by temporary exposure" : "Add web address")}</button></TableCell>
                         <TableCell className="hidden md:table-cell !py-2"><p className="font-mono text-xs">{externalEndpoint(rule)} → {internalEndpoint(rule)}</p></TableCell>
                         <TableCell className="!py-2"><TrafficSparkline dense samples={samplesByConnection.get(rule.dataId) || []} label={`${rule.serviceName} port traffic`} /></TableCell>
-                        <TableCell className="hidden md:table-cell"><div className="space-y-1">{addresses.slice(0,2).map(proxy=><a key={proxy._id} href={`${proxy.entry_points?.includes("websecure") ? "https" : "http"}://${proxy.hosts?.[0]}`} target="_blank" rel="noreferrer" onClick={event=>event.stopPropagation()} className="block truncate text-xs text-blue-700 hover:underline dark:text-blue-300" title={proxy.hosts?.join(", ")}>{proxy.hosts?.[0] || proxy.name}</a>)}{gatewayLink(rule)}{rule.temporary ? <span className="text-xs text-muted-foreground">Managed by the temporary CLI exposure</span> : <button type="button" onClick={openAddresses} className="text-xs text-muted-foreground hover:text-foreground">{addresses.length ? addresses.length > 2 ? `Manage ${addresses.length} addresses` : "Manage addresses" : "+ Add web address"}</button>}</div></TableCell>
+                        <TableCell className="hidden md:table-cell"><div className="space-y-1">{addresses.slice(0,2).map(proxy=><a key={proxy._id} href={`${proxy.entry_points?.includes("websecure") ? "https" : "http"}://${proxy.hosts?.[0]}`} target="_blank" rel="noreferrer" onClick={event=>event.stopPropagation()} className="block truncate text-xs text-blue-700 hover:underline dark:text-blue-300" title={proxy.hosts?.join(", ")}>{proxy.hosts?.[0] || proxy.name}</a>)}{gatewayLink(rule)}{privateLink(rule)}{rule.temporary ? <span className="text-xs text-muted-foreground">Managed by the temporary CLI exposure</span> : <button type="button" onClick={openAddresses} className="text-xs text-muted-foreground hover:text-foreground">{addresses.length ? addresses.length > 2 ? `Manage ${addresses.length} addresses` : "Manage addresses" : "+ Add web address"}</button>}</div></TableCell>
                         <TableCell><div onClick={event=>event.stopPropagation()}><Switch size="sm" checked={rule.enabled} disabled={rule.temporary} onChange={event=>updateRule(rule.localId,"enabled",event.currentTarget.checked)} aria-label={rule.temporary ? "Temporary forwarding rule managed by PortHub agent" : rule.enabled ? "Disable forwarding rule" : "Enable forwarding rule"} /></div></TableCell>
                       </TableRow>;
                     })}
