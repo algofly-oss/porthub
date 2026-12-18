@@ -8,7 +8,7 @@ nlink = { path = "vendor/nlink" }
 notify = { path = "vendor/notify" }
 
 [workspace.package]
-version = "1.11.135"
+version = "1.11.136"
 edition = "2021"
 publish = false
 
