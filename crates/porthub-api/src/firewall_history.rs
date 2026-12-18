@@ -78,6 +78,17 @@ pub async fn read(
     owner: &Bson,
     connections: &[ObjectId],
 ) -> Result<HashMap<String, Vec<Value>>> {
+    read_samples(app, owner, connections, Some).await
+}
+
+// A cursor can return an entire hour of traffic without ever yielding. Keep
+// the database batch bounded and let interactive sockets run between chunks.
+pub(crate) async fn read_samples<T>(
+    app: &App,
+    owner: &Bson,
+    connections: &[ObjectId],
+    project: fn(Value) -> Option<T>,
+) -> Result<HashMap<String, Vec<T>>> {
     if connections.is_empty() {
         return Ok(HashMap::new());
     }
@@ -89,15 +100,20 @@ pub async fn read(
         )
         .projection(doc! {"connection_id":1,"sample":1})
         .sort(doc! {"timestamp":1})
+        .batch_size(512)
         .await?;
-    let mut result = HashMap::<String, Vec<Value>>::new();
-    while let Some(row) = cursor.try_next().await? {
+    let mut result = HashMap::<String, Vec<T>>::new();
+    let mut rows = 0;
+    while let Some(mut row) = cursor.try_next().await? {
         let id = row.get_object_id("connection_id")?.to_hex();
-        if let Some(sample) = row.get("sample") {
-            result
-                .entry(id)
-                .or_default()
-                .push(bson::from_bson(sample.clone())?);
+        if let Some(sample) = row.remove("sample") {
+            if let Some(value) = project(bson::from_bson(sample)?) {
+                result.entry(id).or_default().push(value);
+            }
+        }
+        rows += 1;
+        if rows % 128 == 0 {
+            tokio::task::yield_now().await;
         }
     }
     Ok(result)
