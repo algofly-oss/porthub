@@ -16,14 +16,20 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Set up Flutter
         run: |
           git clone --depth=1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v5
+        id: core
+        with:
+          path: mobile/app/ios/Native/iphoneos/libporthub_mobile.a
+          key: ios-core-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/porthub-mobile/**', 'crates/porthub-network/**', 'crates/porthub-mesh/**', 'crates/porthub-identity/**', 'crates/porthub-io/**', 'mobile/ios-core.sh') }}
       - name: Compile native library
+        if: steps.core.outputs.cache-hit != 'true'
         run: mobile/ios-core.sh
       - name: Check app and embedded tunnel
         working-directory: mobile/app
