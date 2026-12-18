@@ -383,11 +383,12 @@ async fn load(
         .try_collect::<Vec<_>>()
         .await?;
     let ids = records.iter().filter_map(|record| record.get_object_id("_id").ok()).collect::<Vec<_>>();
-    let mut histories = crate::firewall_history::read(app, owner, &ids).await.map_err(|_| ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "Traffic history is temporarily unavailable"))?;
+    let mut histories = crate::firewall_history::read_samples(app, owner, &ids, |row| Sample::parse(&row)).await.map_err(|_| ApiError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, "Traffic history is temporarily unavailable"))?;
     let mut snapshot = Snapshot::default();
     for record in records {
         let id = store::id(record.get("_id"));
-        let samples = histories.remove(&id).map(|rows| numeric(&rows)).unwrap_or_default();
+        let samples = histories.remove(&id).map(aggregate).unwrap_or_default();
+        tokio::task::yield_now().await;
         snapshot
             .machine_ports
             .entry(store::id(record.get("machine_id")))
