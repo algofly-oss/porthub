@@ -1,20 +1,30 @@
-// Parse each frame completely before the next frame can change reply policy.
-// Historical device queries must render without replying to the live PTY.
+// xterm already parses writes and runs their callbacks in order, including
+// resize callbacks. Feeding it one live frame per timer stalls busy sessions.
+// Only historical writes need a barrier, to suppress replies to old queries.
 export function terminalOutput(term, disposed = () => false) {
-  let pending = Promise.resolve();
+  let last = Promise.resolve();
+  let barrier;
   return (bytes, replay, complete = () => {}) => {
-    pending = pending.then(() => new Promise(resolve => {
+    const write = () => new Promise(resolve => {
       if (disposed()) { resolve(); return; }
       const disabled = term.options.disableStdin;
       if (replay) term.options.disableStdin = true;
       term.write(bytes, () => {
         if (!disposed()) {
-          term.options.disableStdin = disabled;
+          if (replay) term.options.disableStdin = disabled;
           complete();
         }
         resolve();
       });
-    }));
-    return pending;
+    });
+    if (replay) {
+      const pending = last.then(write);
+      barrier = pending;
+      pending.then(() => { if (barrier === pending) barrier = undefined; });
+      last = pending;
+    } else {
+      last = barrier ? barrier.then(write) : write();
+    }
+    return last;
   };
 }
