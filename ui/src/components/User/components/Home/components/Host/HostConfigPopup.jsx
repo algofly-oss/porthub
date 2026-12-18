@@ -1,3 +1,4 @@
+import PhoneSetup from "./PhoneSetup";
 import SecretAccess, { secretHeaders, verificationRequired } from "@/components/ui/secret-access";
 import SearchDropdown from '@/components/ui/search-dropdown';
 import { useRouter } from "next/router";
@@ -2726,7 +2727,7 @@ export default function HostConfigPopup({
                             <div className="mb-3 space-y-3">
                               <div>
                                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">Operating system</p>
-                                <StatusTabs label="Install operating system" value={setupOs} onChange={setSetupOs} options={[{value:"linux",label:"Linux"},{value:"macos",label:"macOS"},{value:"windows",label:"Windows"}]} />
+                                <StatusTabs className="max-w-full overflow-x-auto" label="Install operating system" value={setupOs} onChange={setSetupOs} options={[{value:"linux",label:"Linux"},{value:"macos",label:"macOS"},{value:"windows",label:"Windows"},{value:"android",label:"Android"},{value:"ios",label:"iOS"}]} />
                               </div>
                               {setupOs === "windows" && <div className="space-y-2">
                                 <label className="block text-xs font-medium">Windows shell
@@ -2739,6 +2740,8 @@ export default function HostConfigPopup({
                                 <p className="text-xs text-muted-foreground">Or download and run the .bat file. To use the .ps1 file, run it from PowerShell under your administrator’s script policy.</p>
                               </div>}
                             </div>
+                            {["android","ios"].includes(setupOs) ?
+                              <PhoneSetup key={host.id + setupOs} host={host} os={setupOs} grant={machineGrant} /> : <>
                             <div
                               className={`relative rounded-lg ${
                                 isDark ? "bg-control" : "bg-control"
@@ -2880,6 +2883,7 @@ export default function HostConfigPopup({
                                 </div>
                               </div>
                             </div>
+                            </>}
                             <div className="mt-1.5 flex items-center gap-1.5">
                               <p
                                 className={`text-xs ${

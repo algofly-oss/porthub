@@ -65,6 +65,7 @@ async fn native_private_enrollment_preserves_address_claims_once_and_syncs_issue
         let enrolled=case.status("POST","/api/access/private/peers",&cookie,json!({"machine_id":id,"hostname":"Studio"}),StatusCode::OK).await?;
         ensure!(enrolled["peer_id"]==peer && enrolled["ip"]==before.get_str("ip")? && enrolled["hostname"]=="studio.phub");
         let link=short_path(&enrolled);
+        ensure!(url::Url::parse(enrolled["install_url"].as_str().unwrap())?.path()==link);
         let (status,headers,metadata)=case.call("GET",&link,"",json!(null),&[("accept","application/json")]).await?;
         ensure!(status==StatusCode::OK && headers["cache-control"]=="no-store" && metadata["kind"]=="private");
         ensure!(metadata["ticket"]==enrolled["ticket"] && metadata["peer_id"]==peer && metadata.get("profile").is_none());

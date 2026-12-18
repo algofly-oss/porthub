@@ -9,12 +9,17 @@ pub mod underlay;
 pub mod dns_policy;
 pub mod exit_policy;
 pub mod lan_routes;
+#[cfg(feature = "direct")]
 pub mod protocol;
+#[cfg(feature = "direct")]
 pub mod relay;
 #[cfg(feature = "streams")]
 pub mod streams;
+#[cfg(feature = "direct")]
 pub mod stun;
+#[cfg(feature = "direct")]
 pub mod udp;
+#[cfg(feature = "direct")]
 pub use protocol::{Description, Identity, Kind, Peer, State};
 pub use porthub_io::configure_tcp;
 
