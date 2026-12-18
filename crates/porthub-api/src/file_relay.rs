@@ -111,6 +111,26 @@ impl Hub {
         }
         Ok(slot)
     }
+    // Polls and chunks scale with the file size. Only recognize an authenticated
+    // sender on its own protocol routes. Do not renew a slot during admission.
+    pub(crate) fn is_sender(&self, req: &axum::extract::Request) -> bool {
+        if !req.headers().contains_key("x-transfer-key") {
+            return false;
+        }
+        let Some(path) = req.uri().path().strip_prefix("/api/transfers/") else {
+            return false;
+        };
+        let mut parts = path.split('/');
+        let id = parts.next().unwrap_or_default();
+        let sender_route = match (req.method().as_str(), parts.next(), parts.next()) {
+            ("GET", Some("next"), None) | ("DELETE", None, None) => true,
+            ("PUT" | "POST", Some("chunks"), Some(chunk)) => {
+                !chunk.is_empty() && parts.next().is_none()
+            }
+            _ => false,
+        };
+        sender_route && self.get(id).is_ok_and(|slot| slot.authenticated(req.headers()))
+    }
     fn publisher(&self, id: &str, headers: &HeaderMap) -> ApiResult<Arc<Slot>> {
         let slot = self.get(id)?;
         if !slot.authenticated(headers) {

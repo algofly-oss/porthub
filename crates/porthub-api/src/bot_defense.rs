@@ -57,8 +57,23 @@ fn cost(h: &HeaderMap) -> u32 {
     }
 }
 
+// Loading two cold PairDrop clients behind one NAT fetches more than 120
+// assets. Meter static GETs at a lower cost while retaining the shared ban,
+// miss tracking and full charge for API requests and signaling.
+fn charge(req: &Request) -> Duration {
+    let path = req.uri().path();
+    let asset = req.method() == axum::http::Method::GET
+        && (path.starts_with("/_next/static/")
+            || path.starts_with("/pairdrop/scripts/")
+            || path.starts_with("/pairdrop/styles/")
+            || path.starts_with("/pairdrop/images/")
+            || path.starts_with("/pairdrop/lang/"));
+    let amount = STEP * cost(req.headers());
+    if asset { amount / 16 } else { amount }
+}
+
 impl Defense {
-    fn admit(&self, ip: IpAddr, cost: u32, now: Instant) -> ApiResult<()> {
+    fn admit(&self, ip: IpAddr, cost: Duration, now: Instant) -> ApiResult<()> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.sweep.is_none_or(|t| t <= now) {
             s.rows.retain(|_, v| {
@@ -79,7 +94,7 @@ impl Defense {
         if let Some(t) = v.ban.filter(|&t| t > now) {
             return Err(retry(t - now));
         }
-        let next = v.until.max(now) + STEP * cost;
+        let next = v.until.max(now) + cost;
         if next > now + STEP * 120 {
             return Err(retry(next - (now + STEP * 120)));
         }
@@ -114,6 +129,9 @@ struct Credentials {
 }
 
 async fn known(app: &App, req: &mut Request) -> ApiResult<bool> {
+    if app.file_relay.is_sender(req) {
+        return Ok(true);
+    }
     let cookie = auth::token(req.headers(), app);
     if auth::user_id(app, &cookie).await?.is_some() {
         return Ok(true);
@@ -240,7 +258,7 @@ pub(crate) async fn protect(State(app): State<Arc<App>>, mut req: Request, next:
     let ip = client(req.headers());
     if let Err(e) = app
         .bot_defense
-        .admit(ip, cost(req.headers()), Instant::now())
+        .admit(ip, charge(&req), Instant::now())
     {
         return e.into_response();
     }
@@ -259,25 +277,39 @@ pub(crate) async fn protect(State(app): State<Arc<App>>, mut req: Request, next:
 mod tests {
     use super::*;
     #[test]
+    fn only_static_gets_receive_the_asset_rate() {
+        for (method, path, expected) in [
+            ("GET", "/_next/static/chunks/page.js", STEP / 16),
+            ("GET", "/pairdrop/scripts/ui.js", STEP / 16),
+            ("GET", "/pairdrop/server", STEP),
+            ("POST", "/pairdrop/scripts/ui.js", STEP),
+            ("GET", "/api/transfers/next", STEP),
+        ] {
+            let req = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+            assert_eq!(charge(&req), expected);
+        }
+    }
+
+    #[test]
     fn anonymous_limits_and_scanner_ban_expire() {
         let ip = "192.0.2.1".parse().unwrap();
         let now = Instant::now();
         let guard = Defense::default();
         for _ in 0..40 {
-            assert!(guard.admit(ip, 3, now).is_ok());
+            assert!(guard.admit(ip, STEP * 3, now).is_ok());
         }
-        assert!(guard.admit(ip, 1, now).is_err());
-        assert!(guard.admit(ip, 1, now + STEP).is_ok());
+        assert!(guard.admit(ip, STEP, now).is_err());
+        assert!(guard.admit(ip, STEP, now + STEP).is_ok());
         for _ in 0..24 {
             guard.miss(ip, 0, now);
         }
         for p in 1..20 {
             guard.miss(ip, p, now);
         }
-        assert!(guard.admit(ip, 1, now + Duration::from_secs(2)).is_ok());
+        assert!(guard.admit(ip, STEP, now + Duration::from_secs(2)).is_ok());
         guard.miss(ip, 20, now + Duration::from_secs(2));
-        assert!(guard.admit(ip, 1, now + WINDOW).is_err());
-        assert!(guard.admit(ip, 1, now + BAN + WINDOW).is_ok());
+        assert!(guard.admit(ip, STEP, now + WINDOW).is_err());
+        assert!(guard.admit(ip, STEP, now + BAN + WINDOW).is_ok());
     }
 }
 
@@ -297,7 +329,7 @@ mod integration_tests {
         let result = async {
             let now = Instant::now();
             let ip = "192.0.2.17".parse()?;
-            assert!(app.bot_defense.admit(ip, 1, now).is_ok());
+            assert!(app.bot_defense.admit(ip, STEP, now).is_ok());
             for path in 0..21 { app.bot_defense.miss(ip, path, now); }
             let id = ObjectId::new();
             db.collection("users").insert_one(doc!{"_id":id}).await?;
@@ -318,6 +350,24 @@ mod integration_tests {
                     .header("x-porthub-machine-token", token)
                     .body(Body::empty())?;
                 assert_eq!(router.clone().oneshot(req).await?.status(),status);
+            }
+            let transfers = crate::file_relay::router().with_state(app.clone());
+            let response = transfers.oneshot(Request::post("/api/transfers")
+                .header("x-transfer-size", "100").body(Body::empty())?).await?;
+            let body = to_bytes(response.into_body(), 256).await?;
+            let (slot, key) = std::str::from_utf8(&body)?.trim().split_once(' ').unwrap();
+            for (method, path, secret, expected) in [
+                ("GET", format!("/api/transfers/{slot}/next"), key, true),
+                ("PUT", format!("/api/transfers/{slot}/chunks/part"), key, true),
+                ("GET", format!("/api/transfers/{slot}/next"), "wrong", false),
+                ("GET", "/api/transfers/another/next".into(), key, false),
+                ("GET", format!("/api/transfers/{slot}/file"), key, false),
+                ("POST", "/api/transfers".into(), key, false),
+                ("GET", "/".into(), key, false),
+            ] {
+                let mut req = Request::builder().method(method).uri(path)
+                    .header("x-transfer-key", secret).body(Body::empty())?;
+                assert_eq!(known(&app, &mut req).await.map_err(|e| anyhow::anyhow!(e.detail))?, expected);
             }
             Ok(())
         }.await;

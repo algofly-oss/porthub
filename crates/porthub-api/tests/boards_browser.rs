@@ -6,6 +6,28 @@ use support::Case;
 #[tokio::test]
 #[ignore = "requires built static UI, isolated MongoDB and Playwright"]
 async fn browser_boards_and_transfers() -> Result<()> {
+    if let Ok(script) = std::env::var("PORTHUB_TEST_UI_SCRIPT") {
+        return run_browser(&script).await;
+    }
+    // Each browser suite gets its own portal, session and anonymous visitor
+    // budget. Separate headless browsers otherwise look like one busy client.
+    for script in [
+        "boards-live.cjs",
+        "hosted-images.cjs",
+        "image-rooms.cjs",
+        "image-bulk-delete.cjs",
+        "transfers.cjs",
+        "browser-share.cjs",
+    ] {
+        run_browser(script).await?;
+    }
+    if std::env::var("PORTHUB_TEST_PAIRDROP_UPSTREAM").is_ok_and(|url| !url.is_empty()) {
+        run_browser("pairdrop-browser.cjs").await?;
+    }
+    Ok(())
+}
+
+async fn run_browser(script: &str) -> Result<()> {
     let root = std::env::var("PORTHUB_TEST_BOARD_UI_ROOT")?;
     let case = Case::new(porthub_api::config::Config {
         ui_root: root,
@@ -27,12 +49,7 @@ async fn browser_boards_and_transfers() -> Result<()> {
         let output = tokio::time::timeout(
             Duration::from_secs(240),
             tokio::process::Command::new("node")
-                .arg(
-                    project.join("ui/tests").join(
-                        std::env::var("PORTHUB_TEST_UI_SCRIPT")
-                            .unwrap_or_else(|_| "boards-live.cjs".into()),
-                    ),
-                )
+                .arg(project.join("ui/tests").join(script))
                 .env("PORTHUB_TEST_UI_URL", base)
                 .env("PORTHUB_TEST_BOARD_COOKIE", cookie)
                 .kill_on_drop(true)
@@ -46,7 +63,7 @@ async fn browser_boards_and_transfers() -> Result<()> {
         print!("{}", String::from_utf8_lossy(&output.stdout));
         ensure!(
             output.status.success(),
-            "Browser verification failed: {}",
+            "Browser verification failed in {script}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(())

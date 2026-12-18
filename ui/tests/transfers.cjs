@@ -13,6 +13,7 @@ assert(base, 'An isolated local UI URL is required');
     for (const [width,height] of screens) {
       const phone=width<=430||height<=430;
       const context = await browser.newContext({ viewport: { width, height },isMobile:phone,hasTouch:phone,deviceScaleFactor:phone?3:1 });
+      if (process.env.PORTHUB_TEST_BOARD_COOKIE && new URL(base).hostname === '127.0.0.1') await context.addCookies([{name:'porthub_session',value:process.env.PORTHUB_TEST_BOARD_COOKIE.split('=')[1],url:base}]);
       await context.addInitScript(() => {
         delete Object.getPrototypeOf(navigator).serviceWorker;
         window.copiedCommands = [];

@@ -1,6 +1,10 @@
 // Local browser-only transport/audio fixture. No native input or microphone APIs.
-exports.createKeyboardFixture=async(browser,viewport,{reducedMotion='no-preference',targetKind='agent'}={})=>{
+exports.createKeyboardFixture=async(browser,viewport,{reducedMotion='no-preference',targetKind='agent',microphoneLayout}={})=>{
  const{makeDemoData,handleDemoRequest}=await import('../src/shared/demo/data.mjs');const state=makeDemoData(),id=state.machines[1]._id;
+ if(microphoneLayout) state.uiState={keyboard:{revision:1,state:{
+  layout:microphoneLayout,padView:false,
+  preferences:{touchpad:false,mouseButtons:true,functionKeys:false,reverseScroll:false}
+ }}};
  const context=await browser.newContext({viewport,isMobile:viewport.width<=874,hasTouch:true,serviceWorkers:'block',reducedMotion});
  // A blocked registration still exposes navigator.serviceWorker; Workbox expects
  // a real registration. Explicitly model unavailable SW for mocked API tests.
@@ -19,7 +23,7 @@ exports.createKeyboardFixture=async(browser,viewport,{reducedMotion='no-preferen
   if(path==='/api/keyboard/targets')data={targets:[{id,name:targetKind==='esp32'?'Fixture ESP32':'Fixture desktop',kind:targetKind,platform:targetKind==='esp32'?'esp32':'macos',online:true}]};
   else if(path==='/api/keyboard/speech')data={settings:{enabled:true,model:'fixture'},models:[{id:'fixture',name:'Local fixture model',installed:true,languages:['en'],translate:false,auto_language:false}]};
   else if(path==='/api/keyboard/speech/transcribe'){const n=++transcription;if(n===1)await firstResponse;if(n===2)await secondResponse;data={text:n===1?firstText:n===2?'FINAL WORDS AFTER STOP':'SECOND RECORDING LATEST WORDS'};}
-  else{try{data=handleDemoRequest(state,req.method(),req.url(),req.postData()||{});}catch{data={};}}
+  else{try{data=handleDemoRequest(state,req.method().toLowerCase(),req.url(),req.postData()||{});}catch{data={};}}
   await route.fulfill({json:data}).catch(()=>{});
  });
  await context.routeWebSocket('**/api/keyboard/control/**',socket=>{boardSocket=socket;socket.send(JSON.stringify({type:'ready',session:'local-keyboard-review-session',clipboard:true,direct:false}));if(targetKind==='esp32')socket.send(JSON.stringify({type:'device_status',bluetooth:'off'}));socket.onMessage(raw=>{const event=JSON.parse(raw);if(event.type==='device'){deviceRecords.push(event.command);if(event.command.type==='bluetooth')socket.send(JSON.stringify({type:'device_status',bluetooth:event.command.on?'waiting':'off'}));return;}if(event.type!=='input')return;const command=event.input.command;if(command.type==='release_all')held=false;if(command.type==='pointer'&&command.action==='press'&&command.button==='left')held=true;if(command.type==='pointer'&&command.action==='release'&&command.button==='left')held=false;records.push({command,held,id:event.input.id,at:Date.now()});socket.send(JSON.stringify({type:'ack',ack:{id:event.input.id,ok:true}}));});});
