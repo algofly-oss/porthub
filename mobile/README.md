@@ -1,21 +1,66 @@
 # PortHub for Android and iOS
 
-The mobile client will let apps on an enrolled phone reach private PortHub services. A user should be able to connect once and open a permitted service by its private name in their usual browser.
+The Flutter app registers a phone as a private network client. Apps on the phone can use authorized IPv4 addresses and private names such as `desk.phub`. Phone port publishing is out of scope.
 
 ## First connection
 
-1. Open a single-use enrollment link or scan its QR code. Confirm the server and workspace before joining.
-2. Tap **Connect** and accept the system VPN prompt. Request camera access only when scanning.
-3. Show **Connected** once the phone has a current policy, private routes and a working resolver. Keep the workspace name and **Disconnect** on the same screen.
+1. In **Machines**, create a new machine for this phone. Choose its group as usual. In **Client Setup**, select **Android** or **iOS**.
+2. Install the app from the administrator’s link. A portal build can supply HTTPS download or invitation links through `NEXT_PUBLIC_PORTHUB_ANDROID_URL` and `NEXT_PUBLIC_PORTHUB_IOS_URL`. These are public build settings. Keep enrollment tickets out of them.
+3. Click **Create QR code**. In the app, tap **Scan QR code**. On the same phone, use **Copy device link** and paste it into **Device link** instead. The code is single use and expires after ten minutes. Generating another cancels the previous code.
+4. Check the server address, tap **Add phone**, then **Connect**. Accept the system VPN prompt. Camera permission is only needed for scanning.
+5. Grant the phone access in **Access Rules** as a machine or through its group. Open an authorized private URL in the phone browser. Include the service port when necessary.
 
-Returning users should see one large connection control and the current state. Keep network details, device removal and diagnostics in settings. During a network change show **Reconnecting** and recover automatically. If enrollment has been revoked, stop reconnecting and offer to enroll again.
+Tap **Disconnect** to stop private access. Removal clears the local credential. Revoke the old peer in PortHub before replacing a phone. Use a new machine for a different device. Never reuse a desktop installer link or share a QR screenshot.
 
-## Implementation boundaries
+## Connection and storage
 
-- Share the Rust policy and transport logic from `crates/porthub-network` and `crates/porthub-mesh`. Keep platform VPN lifecycle, secure storage and user consent in the native clients.
-- On Android, use VpnService. On iOS, use a Network Extension packet tunnel provider. Scope routes to the workspace and use the configured private DNS suffix.
-- Enroll each phone independently. Keep device credentials out of logs, backups, shared URLs and source control. Enforce the same access rules as desktop clients.
+The app uses the existing private installer and bootstrap exchange over HTTPS. The server must advertise the same HTTPS origin as the installer. The mobile UI receives only public status fields and the peer identifier. Android stores the profile encrypted with an Android Keystore key in no-backup storage. The iOS app and packet tunnel share a device-only Keychain item.
 
-## Acceptance checks
+The Rust core requests full snapshots, refreshes the lease and connects over the authenticated WebSocket relay. It applies the shared IPv4 policy engine, limits new flows to outbound grants and permits tracked replies. The VPN configures individual peer routes and a local DNS address, 192.0.2.53. It does not negotiate exit routes, advertise phone services or install a default route. VPN connectivity and permission to use a particular port are separate.
 
-Test with a permitted service, a denied service and a virtual host. Verify private names resolve only through the workspace resolver. Check that ordinary internet traffic keeps its normal route. Switch between Wi-Fi and cellular, lock and unlock the phone, revoke access, and disconnect. Verify stale routes and DNS settings are removed and revoked sessions cannot reconnect.
+Android forwards ordinary UDP DNS to the underlying network resolver. iOS scopes DNS to the assigned suffixes. Managed private DNS, custom encrypted DNS in an app and other VPNs can interfere with name resolution. Try the private IP to distinguish DNS issues from access rules. Large workspaces requiring sparse-only negotiation, IPv6 private traffic, TCP DNS and exit-node selection are unsupported in this version.
+
+## Build from the repository root
+
+Use Flutter 3.50.3 with Dart 3.14.3 and the repository Rust toolchain. Build the native library again after changing Rust. Generated libraries stay out of Git.
+
+```sh
+cargo test --locked -p porthub-mobile
+(cd mobile/app && flutter pub get --enforce-lockfile && flutter analyze && flutter test)
+```
+
+### Android
+
+Use a Linux or macOS host, JDK 21, Android SDK with platform 36 and NDK 28.2.13676358. Set ANDROID_HOME and JAVA_HOME. Devices need Android 8 or newer and ARM64 or x86-64.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+mobile/android-core.sh
+cd mobile/app
+flutter build apk --debug --target-platform android-arm64,android-x64
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+flutter build apk --release --target-platform android-arm64,android-x64 --split-per-abi
+```
+
+Debug builds are for local tests. Sign and verify the release APKs with the organization’s Android release key outside the checkout before distribution. Retain the same signing identity for updates. Distribute only the signed artifact and publish its SHA-256 digest.
+
+### iPhone
+
+Use a Mac with full Xcode, iOS SDK, CocoaPods and Flutter. The minimum deployment target is iOS 15.
+
+```sh
+mobile/ios-core.sh
+cd mobile/app
+flutter build ios --release --no-codesign
+open ios/Runner.xcworkspace
+```
+
+For simulators, run `mobile/ios-core.sh iphonesimulator` from the repository root. Validate VPN behavior on a physical iPhone. Configure the same Apple development team for Runner and Tunnel. Provision `dev.porthub.mobile` and `dev.porthub.mobile.Tunnel` with Packet Tunnel Network Extension and shared Keychain access. If changing IDs, update the shared access group in both plists and Phone.entitlements too. Match the extension marketing version and build number to Flutter before archiving. Upload the signed archive to App Store Connect for TestFlight.
+
+## Verification
+
+- Rust tests exercise origin and peer validation, credential storage format, virtual aliases, private misses, allowed ports, denied flows and revocation.
+- The server's private enrollment test uses isolated MongoDB and checks that the returned phone URL and native installer point to the same ticket. Concurrent redemption permits only one success.
+- Flutter tests cover link validation, confirmation and the connecting state. The Machines browser test exercises Android and iOS code issuance for fresh and verification-protected credentials.
+- Android 15 x86-64 emulator testing used a temporary isolated build trusting a local test CA. With a disposable PortHub API and MongoDB, a phone used a private link, completed VPN consent, resolved a peer and received three ping replies via the real relay. A denied TCP connection sent no traffic to the test peer. A separate simulated gateway exercised virtual aliases, negative DNS, public connectivity, Wi-Fi changes, reconnect, disconnect and revocation. No lab trust roots are bundled.
+- Before distribution, test production TLS, a real virtual host, physical camera scanning, background operation, sleep, Wi-Fi to cellular and back, revocation and removal on both platforms. Verify the private route table disappears on disconnect and that ordinary internet traffic keeps its original route.

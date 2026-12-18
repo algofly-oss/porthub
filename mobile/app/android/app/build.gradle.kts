@@ -16,7 +16,9 @@ android {
 
     defaultConfig {
         applicationId = "dev.porthub.mobile"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        if (project.findProperty("split-per-abi") != "true") {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26

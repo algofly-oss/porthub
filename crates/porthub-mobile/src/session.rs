@@ -5,10 +5,11 @@ use crate::{
 };
 use anyhow::{ensure, Result};
 use futures_util::{SinkExt, StreamExt};
-use porthub_mesh::{relay_origin, Identity};
+use porthub_mesh::relay_origin;
 use porthub_network::policy::{Engine, Packet, PeerInfo, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
@@ -238,7 +239,16 @@ pub async fn run(profile: Profile, mut io: Io) -> Result<()> {
         profile,
         http: client().map_err(|_| anyhow::anyhow!("http"))?,
         instance: format!("{:032x}", u128::from_be_bytes(random)),
-        fingerprint: Identity::new()?.fingerprint().to_owned(),
+        // A fresh certificate fingerprint identifies this relay session. No ICE candidates are offered.
+        fingerprint: Sha256::digest(
+            rcgen::generate_simple_self_signed(vec!["private.porthub.invalid".into()])?
+                .cert
+                .der(),
+        )
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":"),
     };
     loop {
         let err = control
