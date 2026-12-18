@@ -26,7 +26,9 @@ pub(super) struct Upload {
 #[derive(Default)]
 pub(super) struct Staging(Mutex<Option<Storage>>);
 struct Storage {
-    sftp: SftpSession,
+    sftp: std::sync::Arc<SftpSession>,
+    sweep: tokio::task::JoinSet<()>,
+    pending_sweep: Option<(String, String)>,
     directory: String,
     files: VecDeque<(String, Instant)>,
 }
@@ -60,6 +62,45 @@ fn owned_name(name: &str) -> bool {
     };
     Uuid::parse_str(id).is_ok() && matches!(ext, "png" | "jpg" | "webp" | "gif")
 }
+async fn sweep_stale(sftp: &SftpSession, home: &str, temp: &str, current: &str) -> Result<()> {
+    let home_attrs = sftp.metadata(home).await?;
+    let now = chrono::Utc::now().timestamp().max(0) as u64;
+    // Only our private, UUID-named folders owned by this SSH account.
+    for entry in sftp.read_dir(temp).await? {
+        let name = entry.file_name();
+        let attrs = entry.metadata();
+        if !name
+            .strip_prefix(PREFIX)
+            .is_some_and(|id| Uuid::parse_str(id).is_ok())
+            || format!("{temp}/{name}") == current
+            || !attrs.is_dir()
+            || attrs.uid != home_attrs.uid
+            || !attrs
+                .mtime
+                .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
+        {
+            continue;
+        }
+        let dir = format!("{temp}/{name}");
+        if let Ok(entries) = sftp.read_dir(&dir).await {
+            for file in entries {
+                let meta = file.metadata();
+                if owned_name(&file.file_name())
+                    && meta.is_regular()
+                    && meta.uid == home_attrs.uid
+                    && meta
+                        .mtime
+                        .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
+                {
+                    let _ = sftp.remove_file(file.path()).await;
+                }
+            }
+            let _ = sftp.remove_dir(dir).await; // Fails safely if anything else remains.
+        }
+    }
+    Ok(())
+}
+
 impl Staging {
     pub async fn upload(
         &self,
@@ -79,7 +120,6 @@ impl Staging {
                 !home.contains(['\r', '\n', '\x1b', '\0']),
                 "Unsupported remote home path"
             );
-            let home_attrs = sftp.metadata(&home).await?;
             let windows = home.trim_start_matches('/').as_bytes().get(1) == Some(&b':');
             let temp = sftp
                 .canonicalize(if windows {
@@ -89,39 +129,6 @@ impl Staging {
                 })
                 .await
                 .context("The remote temporary directory is unavailable.")?;
-            let now = chrono::Utc::now().timestamp().max(0) as u64;
-            // Only our private, UUID-named folders owned by this SSH account.
-            for entry in sftp.read_dir(&temp).await? {
-                let name = entry.file_name();
-                let attrs = entry.metadata();
-                if !name
-                    .strip_prefix(PREFIX)
-                    .is_some_and(|id| Uuid::parse_str(id).is_ok())
-                    || !attrs.is_dir()
-                    || attrs.uid != home_attrs.uid
-                    || !attrs
-                        .mtime
-                        .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
-                {
-                    continue;
-                }
-                let dir = format!("{temp}/{name}");
-                if let Ok(entries) = sftp.read_dir(&dir).await {
-                    for file in entries {
-                        let meta = file.metadata();
-                        if owned_name(&file.file_name())
-                            && meta.is_regular()
-                            && meta.uid == home_attrs.uid
-                            && meta
-                                .mtime
-                                .is_some_and(|at| now.saturating_sub(at.into()) > 3600)
-                        {
-                            let _ = sftp.remove_file(file.path()).await;
-                        }
-                    }
-                    let _ = sftp.remove_dir(dir).await; // Fails safely if anything else remains.
-                }
-            }
             let directory = format!("{temp}/{PREFIX}{}", Uuid::new_v4());
             sftp.create_dir(&directory).await?;
             if let Err(error) = sftp
@@ -138,7 +145,9 @@ impl Staging {
                 return Err(error.into());
             }
             *state = Some(Storage {
-                sftp,
+                sftp: std::sync::Arc::new(sftp),
+                sweep: tokio::task::JoinSet::new(),
+                pending_sweep: Some((home, temp)),
                 directory,
                 files: VecDeque::new(),
             });
@@ -175,6 +184,20 @@ impl Staging {
             let _ = storage.sftp.remove_file(&path).await;
             storage.files.retain(|(p, _)| p != &path);
             return Err(error);
+        }
+        // Walking a large remote temporary directory can cost dozens of
+        // round trips. Start maintenance only after the first successful write.
+        // The task owns no staging lock and is cancelled when storage drops.
+        if let Some((home, temp)) = storage.pending_sweep.take() {
+            let sftp = storage.sftp.clone();
+            let current = storage.directory.clone();
+            storage.sweep.spawn(async move {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(60),
+                    sweep_stale(&sftp, &home, &temp, &current),
+                )
+                .await;
+            });
         }
         // Windows OpenSSH uses /C:/... in SFTP but Windows apps expect C:/...
         Ok(
