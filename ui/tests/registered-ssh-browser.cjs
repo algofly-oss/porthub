@@ -312,8 +312,9 @@ const { launchBrowser } = require("./browser.cjs");
             input.terminalTheme;
           body = { terminalTheme: input.terminalTheme };
         } else if (path.endsWith("/group") && method === "PATCH") {
-          hosts.find((h) => h.id === path.split("/").at(-2)).groupId =
-            req.postDataJSON().groupId;
+          const target = decodeURIComponent(path.split("/").at(-2));
+          const card = target === "registered:condor" ? standalone : hosts.find(h => h.id === target);
+          card.groupId = req.postDataJSON().groupId;
           status = 204;
         } else if (
           path.startsWith("/api/ssh-hosts") &&
@@ -492,9 +493,22 @@ const { launchBrowser } = require("./browser.cjs");
           .click();
       }
       await lab.getByText("1 host").waitFor();
-      await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      const condor = surface.getByRole("button", { name: "Set up SSH for Condor" });
+      if (width === 1440) {
+        await condor.dragTo(lab);
+      } else {
+        await surface.getByRole("button", { name: "Move Condor to group" }).click();
+        await page.getByRole("dialog", { name: "Move Condor" }).getByRole("button", { name: "Lab", exact: true }).click();
+      }
+      await lab.getByText("2 hosts").waitFor();
+      await page.reload();
+      await lab.getByText("2 hosts").waitFor();
       await lab.click();
+      await condor.waitFor();
       await surface.getByRole("button", { name: "Connect to Miro" }).waitFor();
+      await surface.getByRole("button", { name: "Move Condor to group" }).click();
+      await page.getByRole("dialog", { name: "Move Condor" }).getByRole("button", { name: "All Hosts", exact: true }).click();
+      await condor.waitFor({ state: "hidden" });
       await capture("folder-breadcrumb");
       await surface
         .getByRole("button", { name: "All Hosts", exact: true })
@@ -989,6 +1003,7 @@ const { launchBrowser } = require("./browser.cjs");
         await dev.detach();
       }
       const tmuxTrigger = page.getByRole("menuitem", {name:"tmux",exact:true});
+      await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')].some(b => b.textContent.trim() === "tmux" && !b.disabled));
       if (width === 1440) await tmuxTrigger.hover();
       else await tmuxTrigger.click();
       for (const name of ["Detach", "Previous window", "Next window", "New window"])
@@ -1026,7 +1041,7 @@ const { launchBrowser } = require("./browser.cjs");
       else await surface.getByRole("button",{name:/terminal actions$/}).click();
       await detachedCheck;
       assert(tmuxChecks > checksBeforeDetach, "Opening the menu must check fresh tmux attachment state");
-      assert.equal(await page.getByRole("menuitem",{name:"tmux",exact:true}).count(), 0, "Detached terminals must not offer tmux commands");
+      assert(await tmuxTrigger.isDisabled(), "Detached terminals keep the tmux menu disabled");
       await capture("tab-actions");
       await page.getByRole("menuitem", { name: "Rename" }).click();
       await rename.getByLabel("Title").fill("Build watch");
@@ -1035,12 +1050,18 @@ const { launchBrowser } = require("./browser.cjs");
         name: "Build watch",
         exact: true,
       });
-      await page.evaluate(() => {
-        const key = Object.keys(localStorage).find(k => k.startsWith("porthub:ssh-layout:"));
-        const stale = JSON.parse(localStorage.getItem(key));
-        for (const group of stale.groups) { delete group.title; delete group.sessionTitles; }
-        localStorage.setItem(key, JSON.stringify(stale));
-      });
+      async function waitForAccountLayout(matches) {
+        for (let i = 0; i < 100; i++) {
+          const layout = state.uiState?.terminals?.state?.layout;
+          if (layout && matches(layout)) return;
+          await page.waitForTimeout(50);
+        }
+        assert.fail("The expected layout was not saved to the account");
+      }
+      await waitForAccountLayout(layout => layout.groups.some(g => g.title === "Build watch"));
+      const savedGroups = state.uiState.terminals.state.layout.groups;
+      assert(savedGroups.some(g => g.title === "Build watch"));
+      for (const group of savedGroups) { delete group.title; delete group.sessionTitles; }
       await page.reload();
       await renamedTab.waitFor();
       assert.equal(seq, 2, "Restoring a custom title must reuse the live terminals");
@@ -1186,7 +1207,7 @@ const { launchBrowser } = require("./browser.cjs");
           .click();
         assert.equal(await surface.locator(".xterm:visible").count(), 1);
         await switcher
-          .getByRole("button", { name: "Miro", exact: true })
+          .getByRole("button", { name: "Build watch", exact: true })
           .click();
       }
       assert.equal(
@@ -1199,6 +1220,7 @@ const { launchBrowser } = require("./browser.cjs");
           await input.evaluate((el) => el.isConnected),
           "xterm was remounted",
         );
+      await waitForAccountLayout(layout => layout.groups.some(g => g.title === "Production logs" && g.split === (width !== 1440)));
       let finishLoad;
       slowSessions = new Promise((resolve) => {
         finishLoad = resolve;
@@ -1228,13 +1250,8 @@ const { launchBrowser } = require("./browser.cjs");
         beforeSwitch + 2,
         "Reload should attach one stream per session",
       );
-      const readSnapshot = () =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find((k) =>
-            k.startsWith("porthub:ssh-layout:"),
-          );
-          return JSON.parse(localStorage.getItem(key));
-        });
+      const readSnapshot = () => structuredClone(state.uiState.terminals.state.layout);
+      if (width === 1440) await waitForAccountLayout(layout => layout.groups[0]?.split);
       const beforeRestart = await readSnapshot();
       assert.equal(beforeRestart.sessionRefs.length, 2);
       beforeRestart.sessionRefs.forEach((ref) =>
@@ -1302,7 +1319,7 @@ const { launchBrowser } = require("./browser.cjs");
         0,
       );
       if (width === 1440) {
-        const handle = surface.getByLabel("Drag Miro pane");
+        const handle = surface.getByLabel("Drag Build watch pane");
         const workspace = surface.getByRole("tab", {
           name: "Production logs",
           exact: true,
@@ -1317,11 +1334,11 @@ const { launchBrowser } = require("./browser.cjs");
         const destinationPane = surface.locator("[data-ssh-pane]:visible").first();
         await renamedTab.dragTo(destinationPane, { targetPosition: { x: 10, y: 40 } });
         await surface.getByRole("separator").waitFor();
-        await surface.getByLabel("Drag Miro pane").dragTo(header, {
+        await surface.getByLabel("Drag Build watch pane").dragTo(header, {
           targetPosition: { x: headerBox.width - 3, y: headerBox.height / 2 },
         });
       } else {
-        const handle = await surface.getByLabel("Drag Miro pane").boundingBox();
+        const handle = await surface.getByLabel("Drag Build watch pane").boundingBox();
         const target = {
           x: headerBox.x + headerBox.width - 3,
           y: headerBox.y + 2,
@@ -1392,6 +1409,7 @@ const { launchBrowser } = require("./browser.cjs");
         ),
       );
       await show();
+      await waitForAccountLayout(layout => layout.active === "catalog" && layout.sessionRefs.length === 1);
       await page.reload();
       await surface
         .getByRole("button", { name: "Connect to Luna", exact: true })
@@ -1516,13 +1534,13 @@ const { launchBrowser } = require("./browser.cjs");
       const ending = sessions.pop().id;
       await streams
         .get(ending)
-        .close({ code: 1000, reason: "SSH session ended" });
+        .close({ code: 1000, reason: "SSH session closed" });
       await surface.getByRole("separator").waitFor({ state: "hidden" });
       assert.equal(await surface.getByRole("tab").count(), 2);
       sessions.pop();
       await streams
         .get(live)
-        .close({ code: 1000, reason: "SSH session ended" });
+        .close({ code: 1000, reason: "SSH session closed" });
       await surface
         .getByRole("button", { name: "Connect to Miro", exact: true })
         .waitFor();
@@ -1624,15 +1642,16 @@ const { launchBrowser } = require("./browser.cjs");
       }));
       assert.deepEqual(overflow, { scroll: true, bar: "none", height: 0 });
       assert(
-        await surface.getByRole("button", { name: "New terminal" }).isVisible(),
+        await surface.getByRole("button", { name: "New terminal", exact: true }).isVisible(),
       );
       await capture("ten-tabs");
       const failedPane = sessions.pop();
       const profile = hosts.find((h) => h.id === failedPane.hostId);
       profile.hasCredentials = false;
+      await waitForAccountLayout(layout => layout.active === failedPane.workspaceId);
       const postsBeforeForgotten = requests.length;
       await page.reload();
-      const stalePane = surface.locator(`[data-ssh-pane="${failedPane.id}"]`);
+      const stalePane = surface.locator(`[data-ssh-pane="${failedPane.workspaceId}"]`);
       await stalePane
         .getByText("Set up SSH credentials to reconnect.")
         .waitFor();

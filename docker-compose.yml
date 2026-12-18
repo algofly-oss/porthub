@@ -80,6 +80,7 @@ services:
     volumes:
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/data:/data"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/api-socket:/run/porthub-api"
+      - "${PORTHUB_INFERENCE_SOCKET_DIR:-./volumes/porthub/inference-socket}:/run/porthub-inference:ro"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/edge-socket:/run/porthub-edge:ro"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/firewall-socket:/run/porthub-firewall"
       - "${PORTHUB_VOLUME_ROOT:-./volumes/porthub}/routing-config:/run/porthub-config"
@@ -125,7 +126,7 @@ services:
       PORTHUB_WEB_ROUTES_CONFIG_PATH: /run/porthub-config/web-routes.json
       PORTHUB_WEB_ACTIVITY_LOG_PATH: /run/porthub-activity/web-activity.log
       PORTHUB_EDGE_HTTP_LISTEN: ${PORTHUB_EDGE_HTTP_LISTEN:-0.0.0.0:80,0.0.0.0:8345}
-      PORTHUB_EDGE_TLS_LISTEN: ${PORTHUB_EDGE_TLS_LISTEN-0.0.0.0:443,0.0.0.0:8346}
+      PORTHUB_EDGE_TLS_LISTEN: ${PORTHUB_EDGE_TLS_LISTEN:-0.0.0.0:443,0.0.0.0:8346}
       PORTHUB_TLS_CERT: /data/certificates/origin.crt
       PORTHUB_TLS_KEY: /data/certificates/origin.key
       PORTHUB_ALLOW_SELF_SIGNED: ${PORTHUB_ALLOW_SELF_SIGNED:-true}

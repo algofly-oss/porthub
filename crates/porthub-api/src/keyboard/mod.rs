@@ -147,6 +147,7 @@ async fn targets(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<J
 }
 async fn host(
     State(app): State<Arc<App>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -156,7 +157,10 @@ async fn host(
         .unwrap_or_default()
         .to_owned();
     let token = bearer(&headers).to_owned();
-    machine_client::authenticate(&app, &machine, &token).await?;
+    let agent = machine_client::authenticate(&app, &machine, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &agent)
+        .await?;
     Ok(ws
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)

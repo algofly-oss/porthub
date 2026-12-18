@@ -21,6 +21,8 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/downloads/components/capabilities", get(component_capabilities))
         .route("/api/downloads/components/catalog", get(component_catalog))
         .route("/api/downloads/components/{component}/{version}/{target}/{digest}", get(component_download))
+        .route("/api/machines/client/downloads/releases", get(header_manifest))
+        .route("/api/machines/client/downloads/agent/{target}", get(header_native))
         .route("/api/downloads/porthub", get(public_list))
         .route("/api/downloads/porthub/{target}", get(public_download))
         .route(
@@ -188,6 +190,21 @@ async fn native(
 ) -> ApiResult<Response> {
     serve(&app, &id, &token, &target, request, false).await
 }
+fn header_credentials(headers: &HeaderMap) -> ApiResult<(String, String)> {
+    let mut values = machine_client::credential_query(HashMap::new(), headers, false)?;
+    values.remove("machine_id").zip(values.remove("token"))
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Invalid client credentials"))
+}
+
+async fn header_native(State(app): State<Arc<App>>, Path(target): Path<String>, request: Request) -> ApiResult<Response> {
+    let (id, token) = header_credentials(request.headers())?;
+    serve(&app, &id, &token, &target, request, false).await
+}
+
+async fn header_manifest(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Response> {
+    let (id, token) = header_credentials(&headers)?;
+    release_manifest(&app, id, token, headers, true).await
+}
 async fn serve(
     app: &App,
     id: &str,
@@ -208,13 +225,17 @@ async fn manifest(
     Path((id, token)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let machine = machine_client::authenticate(&app, &id, &token).await?;
+    release_manifest(&app, id, token, headers, false).await
+}
+
+async fn release_manifest(app: &App, id: String, token: String, headers: HeaderMap, header_auth: bool) -> ApiResult<Response> {
+    let machine = machine_client::authenticate(app, &id, &token).await?;
     let query = HashMap::new();
     let view = View {
         headers: &headers,
         query: &query,
     };
-    let base = view.public_base(&app, &machine);
+    let base = view.public_base(app, &machine);
     let base = url::Url::parse(&base)
         .map_err(|_| ApiError::bad_request("Invalid PortHub public base URL"))?;
     if !matches!(base.scheme(), "http" | "https")
@@ -234,10 +255,12 @@ async fn manifest(
                 let mut release =
                     serde_json::to_value(&metadata).expect("fixed release schema");
                 let mut url = base.clone();
-                url.path_segments_mut()
-                    .map_err(|_| ApiError::bad_request("Invalid PortHub public base URL"))?
-                    .pop_if_empty()
-                    .extend(["api", "machines", &id, &token, "downloads", "agent", target]);
+                let mut segments = url.path_segments_mut()
+                    .map_err(|_| ApiError::bad_request("Invalid PortHub public base URL"))?;
+                segments.pop_if_empty().extend(["api", "machines"]);
+                if header_auth { segments.push("client"); } else { segments.extend([&id, &token]); }
+                segments.extend(["downloads", "agent", target]);
+                drop(segments);
                 release["url"] = json!(url.as_str());
                 releases.push(release);
             }

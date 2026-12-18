@@ -81,14 +81,21 @@ async fn installer_response(
     query: &std::collections::HashMap<String, String>,
     request_headers: &HeaderMap,
 ) -> ApiResult<Response> {
-    let (_, link) = enrollment_ticket::public_link(app, request_headers, machine, query).await?;
+    if machine.contains_key("device_key") {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Use an owner installer link",
+        ));
+    }
+    let (_, link) =
+        enrollment_ticket::public_link(app, request_headers, machine, query, false).await?;
     let code = url::Url::parse(&link)
         .expect("validated installer URL")
         .path_segments()
         .and_then(|mut segments| segments.next_back())
         .expect("installer capability")
         .to_owned();
-    let enrollment = enrollment_ticket::resolve(app, &code).await?;
+    let enrollment = enrollment_ticket::resolve(app, &code, wants_json(request_headers)).await?;
     app.artifacts.refresh_latest().await?;
     let mut response_headers = headers();
     response_headers.insert(
@@ -232,8 +239,16 @@ async fn enroll(
     Path(ticket): Path<String>,
     request: Request,
 ) -> ApiResult<Response> {
-    let enrollment = enrollment_ticket::resolve(&app, &ticket).await?;
+    // Reject invalid capabilities before taking the global configuration lock.
+    let mut enrollment = enrollment_ticket::resolve(&app, &ticket, false).await?;
     app.artifacts.refresh_latest().await?;
+    let _guard = if wants_json(request.headers()) {
+        let guard = app.connection_lock.lock().await;
+        enrollment = enrollment_ticket::resolve(&app, &ticket, true).await?;
+        Some(guard)
+    } else {
+        None
+    };
     let mut headers = headers();
     headers.insert(
         "x-porthub-machine-id",
@@ -241,6 +256,16 @@ async fn enroll(
     );
     let json = wants_json(request.headers());
     if json {
+        if enrollment.private.is_none() {
+            crate::device::Proof::get(request.uri(), request.headers())
+                .enroll(
+                    &app,
+                    &mut enrollment.machine,
+                    enrollment.owner_ticket,
+                    request.headers(),
+                )
+                .await?;
+        }
         Ok((headers, Json(enrollment.values(&app, request.headers())?)).into_response())
     } else {
         headers.insert(
@@ -257,7 +282,7 @@ async fn enroll(
 async fn windows_installer(
     State(app): State<Arc<App>>, Path(ticket): Path<String>, request: Request,
 ) -> ApiResult<Response> {
-    let enrollment = enrollment_ticket::resolve(&app, &ticket).await?;
+    let enrollment = enrollment_ticket::resolve(&app, &ticket, false).await?;
     app.artifacts.refresh_latest().await?;
     let values = enrollment.values(&app, request.headers())?;
     let base = values["server"].as_str().or_else(|| values["profile"]["server"].as_str())
@@ -276,7 +301,7 @@ async fn windows_batch_installer(
     State(app): State<Arc<App>>, Path(ticket): Path<String>, request: Request,
 ) -> ApiResult<Response> {
     use base64::Engine;
-    let enrollment = enrollment_ticket::resolve(&app, &ticket).await?;
+    let enrollment = enrollment_ticket::resolve(&app, &ticket, false).await?;
     app.artifacts.refresh_latest().await?;
     let values = enrollment.values(&app, request.headers())?;
     let base = values["server"].as_str().or_else(|| values["profile"]["server"].as_str())
@@ -298,7 +323,7 @@ async fn asset(
     Path((ticket, target)): Path<(String, String)>,
     request: Request,
 ) -> ApiResult<Response> {
-    enrollment_ticket::resolve(&app, &ticket).await?;
+    enrollment_ticket::resolve(&app, &ticket, false).await?;
     app.artifacts
         .get(artifacts::normalize(&target, false)?)
         .await?

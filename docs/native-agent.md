@@ -55,7 +55,7 @@ The tunnel runner also accepts PortHub's existing URL-based TOML files, includin
 configured fallback endpoints and authenticated direct-origin key pins. Initial
 transport checks run concurrently before choosing a session endpoint; data
 channels use that same endpoint. A pinned origin retains canonical SNI/Host and
-verifies its SPKI SHA256 plus TLS handshake signatures. Unpinned HTTPS uses normal
+verifies its SPKI SHA256, certificate validity dates, and TLS handshake signatures. After all enrolled direct addresses appear in the certificate SANs, set `PORTHUB_PIN_VERIFY_SAN=1` on agents to require hostname or IP matching. Signed clock recovery can bootstrap with a key pin before a valid local clock is available. Unpinned HTTPS uses normal
 public-CA/name verification. No reachability probe authenticates or displaces a
 forwarding service. A service-free profile creates no probe connections.
 

@@ -13,6 +13,7 @@ const Terminals = dynamic(() => import("./components/Terminals"), {
   ssr: false,
   loading: TerminalWorkspaceLoading,
 });
+const Inference = dynamic(() => import("./components/Inference"), {ssr:false});
 const VKeyboard = dynamic(() => import("./components/VKeyboard"), { ssr: false });
 import Proxy from "./components/Proxy";
 import Settings from "./components/Settings";
@@ -80,7 +81,7 @@ export default function UserHome() {
     }
   };
   const isAdmin = user?.role === "admin";
-  const views = { terminals: "Terminals", keyboard: "VKeyboard", transfers: "Transfers", boards: "Boards", images: "Images", dashboard: "Dashboard", machines: "Home", access: "Access", proxies: "Proxy", traffic: "Traffic", settings: "Settings", platform: "Platform" };
+  const views = { inference:"Inference", terminals: "Terminals", keyboard: "VKeyboard", transfers: "Transfers", boards: "Boards", images: "Images", dashboard: "Dashboard", machines: "Home", access: "Access", proxies: "Proxy", traffic: "Traffic", settings: "Settings", platform: "Platform" };
   const tab = views[router.query.view] || "Dashboard";
   const terminalOwner = user?.id || user?._id || user?.email || user?.username;
   const [visitedTerminalOwner, setVisitedTerminalOwner] = useState(null);
@@ -149,6 +150,7 @@ export default function UserHome() {
         <div hidden={tab !== "VKeyboard"} aria-hidden={tab !== "VKeyboard"} className="h-full min-h-0">{!demo&&(tab === "VKeyboard"||keyboardVisited)&&<VKeyboard active={tab === "VKeyboard"}/>}</div>
         <div hidden={tab !== "Images"} aria-hidden={tab !== "Images"} className="h-full min-h-0"><HostedImages active={tab === "Images"} /></div>
         <div hidden={tab !== "Settings"} aria-hidden={tab !== "Settings"} className="h-full min-h-0"><Settings active={tab === "Settings"} /></div>
+        {isAdmin && !demo && tab === "Inference" && <Inference />}
         {isAdmin && <div hidden={tab !== "Platform"} aria-hidden={tab !== "Platform"} className="h-full min-h-0"><PlatformOverview active={tab === "Platform"} /></div>}
         </motion.div>
         </main>

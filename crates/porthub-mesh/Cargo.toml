@@ -9,6 +9,8 @@ publish.workspace = true
 streams = ["dep:quinn", "dep:rustls"]
 
 [dependencies]
+ring = "0.17"
+base64 = "0.22"
 porthub-identity = { path = "../porthub-identity" }
 porthub-io = { path = "../porthub-io" }
 anyhow.workspace = true

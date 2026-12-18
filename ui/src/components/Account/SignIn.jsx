@@ -27,8 +27,8 @@ export default function SignIn() {
       const result = await auth.signIn(values.email.trim(), values.password);
       if(result?.requiresTwoFactor){setValues(v=>({...v,password:""}));setChallenge(result.challenge);}
       else if (result === "success") await auth.autoRoute();
-      else if (result === "incorrect username") setErrors({ email: "Check your email address." });
-      else if (result === "incorrect password") setErrors({ password: "That password did not match. Try again." });
+      else if (["incorrect username", "incorrect password", "Invalid username or password."].includes(result)) setErrors({ form: "Invalid username or password." });
+      else if (typeof result === "string" && result.startsWith("Too many attempts.")) setErrors({ form: result });
       else setErrors({ form: "Could not sign in. Check your connection and try again." });
     } finally { setBusy(false); }
   }

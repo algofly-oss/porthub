@@ -271,3 +271,9 @@ not accumulate. Verify the reused binary hashes before promotion.
 
 The default artifact source is `rust-build`, so normal builds still compile
 the backend from source. Development builds retain their container toolchain.
+
+## Rolling out authentication limits
+
+Upgrade the edge first so it derives client addresses from incoming connections and sends a single normalized address over the protected API socket. Upgrade the API next and agents last. An independently exposed API TCP listener uses its own connection peer. Routing that listener behind another proxy can cause clients to share the proxy’s anonymous budget. The Compose deployment uses the Unix socket.
+
+Sign-in and enrollment can return HTTP 429 with a `Retry-After` interval in seconds. Existing sessions continue working during a temporary account lock. Changing the password from a signed-in device clears the lock and revokes that account’s other sessions. The API logs one event when a source address enters a temporary block after repeated missing routes. Anonymous network budgets are per API process. Multiple replicas need a coordinated limiter to enforce the same aggregate thresholds.

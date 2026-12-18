@@ -236,7 +236,11 @@ async fn websocket_authentication_and_event_scopes_separate_users_and_machines()
         let connection=doc! {"_id":ObjectId::new(),"machine_id":own,"internal_port":8080,"external_port":39119,"enabled":true};
         case.app.collection("connections").insert_one(connection).await?;
         let (anonymous,accepted)=Wire::open(address,"",json!({}),None).await?;ensure!(!accepted);anonymous.close().await;
-        let (evil,accepted)=Wire::open(address,&cookie,json!({}),Some("https://evil.invalid")).await?;ensure!(!accepted);evil.close().await;
+        // Origin middleware rejects the upgrade before Socket.IO authentication.
+        let blocked = Wire::open(address, &cookie, json!({}), Some("https://evil.invalid"))
+            .await.err().context("unexpected cross-origin upgrade")?;
+        ensure!(matches!(blocked.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+            Some(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == StatusCode::FORBIDDEN));
         let (wrong,accepted)=Wire::open(address,"",json!({"role":"machine","machine_id":own.to_hex(),"token":"wrong"}),None).await?;ensure!(!accepted);wrong.close().await;
         let origin=format!("http://{address}");
         let (mut browser,accepted)=Wire::open(address,&cookie,json!({}),Some(&origin)).await?;ensure!(accepted);

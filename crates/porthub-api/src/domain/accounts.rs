@@ -16,29 +16,39 @@ pub fn password_hash(user: &Document) -> String {
 }
 
 pub async fn verify_password(user: &Document, password: String) -> ApiResult<bool> {
-    let hash = password_hash(user);
-    tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-            )
-        })
+    verify_hash(password_hash(user), password).await
+}
+
+// Use the production cost for missing accounts. The result can never authorize a user.
+pub(crate) async fn verify_login(user: Option<&Document>, password: String) -> ApiResult<bool> {
+    const DUMMY: &str = "$2b$12$/r6k.kidUPafIeY4bqv7b.AkRu60k02bogm.z2XV4ow80bqXh/nve";
+    let hash = user.map(password_hash).filter(|hash| !hash.is_empty());
+    let has_password = hash.is_some();
+    let matches = verify_hash(hash.unwrap_or_else(|| DUMMY.to_owned()), password).await?;
+    Ok(has_password && matches)
+}
+
+// Move the permit into the blocking job so a disconnected request cannot
+// release capacity while its bcrypt calculation is still using a CPU.
+static PASSWORD_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
+async fn password_work<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
+    let permit = PASSWORD_WORK.try_acquire().map_err(|_| crate::auth_limits::retry(std::time::Duration::from_secs(1)))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        job()
+    }).await.map_err(|_| ApiError::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
+}
+
+async fn verify_hash(hash: String, password: String) -> ApiResult<bool> {
+    password_work(move || bcrypt::verify(password, &hash).unwrap_or(false)).await
 }
 
 pub async fn hash_password(password: String) -> ApiResult<Document> {
     if password.len() > 72 {
         return Err(ApiError::bad_request("Password must be at most 72 bytes"));
     }
-    let hash = tokio::task::spawn_blocking(move || bcrypt::hash(password, 12))
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-            )
-        })?
+    let hash = password_work(move || bcrypt::hash(password, 12)).await?
         .map_err(|_| ApiError::bad_request("Password must be at most 72 bytes"))?;
     let salt = hash.as_bytes()[..29].to_vec();
     Ok(doc! {
@@ -122,4 +132,17 @@ pub async fn ensure_unique_usernames(app: &App) -> ApiResult<()> {
             }
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod password_capacity_tests {
+    use super::*;
+    #[tokio::test]
+    async fn saturated_pool_never_runs_the_job() {
+        let permits = PASSWORD_WORK.acquire_many(8).await.unwrap();
+        let result = password_work(|| panic!("saturated pool ran new job")).await;
+        assert_eq!(result.err().unwrap().status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+        drop(permits);
+        assert!(password_work(|| true).await.is_ok());
+    }
 }

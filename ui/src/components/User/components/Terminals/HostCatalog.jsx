@@ -160,6 +160,7 @@ export default function HostCatalog({
   recent,
   setHosts,
   machines,
+  setMachines,
   machineGroups,
   setupMachine,
   folders,
@@ -209,6 +210,7 @@ export default function HostCatalog({
         machine.publicAddresses?.[0] ||
         machine.id,
       machineId: machine.id,
+      groupId: machine.groupId,
       machine,
       host:
         machine.privateAddresses?.[0] ||
@@ -258,7 +260,7 @@ export default function HostCatalog({
   function countLabel(group) {
     const count = group.members
       ? [...group.members].filter((id) => machines.has(id)).length
-      : hosts.filter((h) => h.groupId === group.id).length;
+      : [...hosts, ...unconfigured].filter((h) => h.groupId === group.id).length;
     return (
       count +
       " " +
@@ -284,7 +286,12 @@ export default function HostCatalog({
     await axios.patch("/api/ssh-hosts/" + encodeURIComponent(id) + "/group", {
       groupId,
     });
-    setHosts((old) => old.map((h) => (h.id === id ? { ...h, groupId } : h)));
+    if (id.startsWith("registered:")) {
+      const machineId = id.slice("registered:".length);
+      setMachines(old => old.map(m => m.id === machineId ? { ...m, groupId } : m));
+    } else {
+      setHosts(old => old.map(h => h.id === id ? { ...h, groupId } : h));
+    }
     setMoving(null);
   }
   function close() {
@@ -314,6 +321,7 @@ export default function HostCatalog({
     setHosts((old) =>
       old.map((h) => (h.groupId === editor.id ? { ...h, groupId: null } : h)),
     );
+    setMachines(old => old.map(m => m.groupId === editor.id ? { ...m, groupId: null } : m));
     setFolders((old) => old.filter((f) => f.id !== editor.id));
     editFolder(null);
     setDeleting(false);
@@ -488,7 +496,7 @@ export default function HostCatalog({
                 <li
                   key={host.id}
                   className={tile}
-                  draggable={!host.machine}
+                  draggable={connectingHost !== host.id}
                   onDragStart={(e) => {
                     e.dataTransfer.setData(dragType, host.id);
                     e.dataTransfer.effectAllowed = "move";
@@ -562,8 +570,7 @@ export default function HostCatalog({
                       <IconSettings size={16} />
                     </button>
                   )}
-                  {!host.machine &&
-                    connectingHost !== host.id &&
+                  {connectingHost !== host.id &&
                     folders.length > 0 && (
                       <button
                         type="button"

@@ -251,6 +251,7 @@ pub fn router() -> Router<Arc<App>> {
 async fn claim(
     State(app): State<Arc<App>>,
     Path(ticket): Path<Uuid>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -264,6 +265,9 @@ async fn claim(
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or_else(ApiError::unauthenticated)?;
     let machine = machine_client::authenticate(&app, id, token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &machine)
+        .await?;
     let missing = || ApiError::new(StatusCode::NOT_FOUND, "SSH connection request expired");
     let pending = {
         let mut entries = app.ssh_transport.0.lock().unwrap();

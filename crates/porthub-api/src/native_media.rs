@@ -390,7 +390,10 @@ struct Report {
     #[serde(default)]
     states: Vec<porthub_components::usb::State>,
 }
-async fn report(State(app): State<Arc<App>>, Json(body): Json<Report>) -> ApiResult<Json<Value>> {
+async fn report(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Report>,
+) -> ApiResult<Json<Value>> {
     if body.receiver_identity.as_ref().is_some_and(|i| !i.valid())
         || (body.receiver_available || body.camera_receiver_available)
             && body.receiver_identity.is_none()
@@ -435,6 +438,7 @@ async fn report(State(app): State<Arc<App>>, Json(body): Json<Report>) -> ApiRes
         return Err(ApiError::bad_request("Invalid native media report"));
     }
     let machine = machine_client::authenticate(&app, &body.machine_id, &body.token).await?;
+    proof.check(&app, &machine).await?;
     initialize(&app).await?;
     let owner = machine
         .get_object_id("user_id")
@@ -581,8 +585,12 @@ struct Action {
     #[serde(default)]
     plan: Option<Create>,
 }
-async fn action(State(app): State<Arc<App>>, Json(body): Json<Action>) -> ApiResult<Json<Value>> {
+async fn action(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Action>,
+) -> ApiResult<Json<Value>> {
     let m = machine_client::authenticate(&app, &body.machine_id, &body.token).await?;
+    proof.check(&app, &m).await?;
     let owner = m.get_object_id("user_id").map_err(|_| unavailable())?;
     machine(&app, owner, &body.machine_id).await?;
     match body.action.as_str() {
@@ -642,6 +650,7 @@ async fn authorized_stream(
 async fn stream(
     State(app): State<Arc<App>>,
     Path((id, side)): Path<(String, String)>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -656,6 +665,10 @@ async fn stream(
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default()
         .to_owned();
+    let agent = machine_client::authenticate(&app, &machine_id, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &agent)
+        .await?;
     let (owner, plan) = tokio::time::timeout(
         Duration::from_secs(2),
         authorized_stream(&app, &id, &machine_id, &token, &side),

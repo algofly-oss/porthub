@@ -1,7 +1,7 @@
 const LIMIT = 50 * 1024 * 1024;
 
 // File drops are independent of clipboard paste, and never execute shell commands.
-export function attachFileDrop(element, { url, headers = {}, paste, ready, canWrite = true, signal }) {
+export function attachFileDrop(element, { url, headers = {}, paste, ready, canWrite = true, signal, listen = true, onUploaded }) {
   let busy = false, active, job, dismissTimer, chooser;
   const panel = document.createElement("div");
   panel.dataset.terminalUpload = "";
@@ -46,7 +46,9 @@ export function attachFileDrop(element, { url, headers = {}, paste, ready, canWr
       input.oninput = () => input.setCustomValidity("");
     });
   }
-  async function upload(files) {
+  async function upload(files, directory, hasDirectory) {
+    if (hasDirectory) { show("Folder upload unavailable", "Drop individual files, or upload the folder as a ZIP file."); return; }
+    if (!files.length) return;
     if (!canWrite) { show("View-only terminal", "Write access is required to upload files."); return; }
     if (busy) return;
     if (!ready()) { show("Terminal not connected", "Wait for the terminal to connect before uploading."); return; }
@@ -60,7 +62,7 @@ export function attachFileDrop(element, { url, headers = {}, paste, ready, canWr
         const caption = files.length > 1 ? `${file.name} (${index + 1}/${files.length})` : file.name;
         show(caption, "Preparing upload…", 0);
         let info;
-        try { info = await call("begin", JSON.stringify({ name: file.name, size: file.size })); }
+        try { info = await call("begin", JSON.stringify({ name: file.name, size: file.size, ...(directory && {directory, explorer: true}) })); }
         catch (error) {
           if (!error.message.startsWith("DIRECTORY_REQUIRED:")) throw error;
           const directory = await folder();
@@ -93,6 +95,7 @@ export function attachFileDrop(element, { url, headers = {}, paste, ready, canWr
         show(caption, "Finishing upload…", 95);
         const result = await call("finish");
         job = null; lastPath = result.path;
+        onUploaded?.();
         if (result.attach) {
           if (!ready()) throw Error("Image uploaded, but the terminal disconnected before it could be attached.");
           if (typeof result.path !== "string" || /[\r\n\x00\x1b]/.test(result.path)) throw Error("Invalid attachment response.");
@@ -116,10 +119,10 @@ export function attachFileDrop(element, { url, headers = {}, paste, ready, canWr
       busy = false;
     }
   }
-  element.addEventListener("dragover", event => {
+  if (listen) element.addEventListener("dragover", event => {
     if (Array.from(event.dataTransfer?.types || []).includes("Files")) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = canWrite ? "copy" : "none"; }
   }, { signal, capture: true });
-  element.addEventListener("drop", event => {
+  if (listen) element.addEventListener("drop", event => {
     if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (Array.from(event.dataTransfer.items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) { show("Folder upload unavailable", "Drop individual files, or upload the folder as a ZIP file."); return; }
@@ -127,4 +130,5 @@ export function attachFileDrop(element, { url, headers = {}, paste, ready, canWr
     if (files.length) void upload(files);
   }, { signal, capture: true });
   signal.addEventListener("abort", () => { active?.abort(); chooser?.(); clearTimeout(dismissTimer); panel.remove(); }, { once: true });
+  return upload;
 }

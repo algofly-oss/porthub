@@ -39,8 +39,12 @@ struct Args {
     control_socket: Option<PathBuf>,
 }
 
-#[tokio::main(worker_threads = 4)]
+// Use the container's available parallelism unless TOKIO_WORKER_THREADS is set.
+#[tokio::main]
 async fn main() -> Result<()> {
+    if porthub_runtime::report_worker_count() {
+        return Ok(());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();

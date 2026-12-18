@@ -510,6 +510,7 @@ export default function HostConfigPopup({
     createEmptyClientSetupValues
   );
   const [isSavingClientSetup, setIsSavingClientSetup] = useState(false);
+  const [replaceDevice, setReplaceDevice] = useState(false);
   const [isRefreshingMachineToken, setIsRefreshingMachineToken] = useState(false);
   const [isRequestingClientUpdate, setIsRequestingClientUpdate] = useState(false);
   const [refreshingRuleId, setRefreshingRuleId] = useState(null);
@@ -1843,7 +1844,8 @@ export default function HostConfigPopup({
     }
   };
 
-  const handleOpenRefreshMachineTokenConfirm = () => {
+  const handleOpenRefreshMachineTokenConfirm = (replace = false) => {
+    setReplaceDevice(replace);
     setIsRefreshMachineTokenConfirmOpen(true);
   };
 
@@ -1863,7 +1865,7 @@ export default function HostConfigPopup({
     const view = secretViewKey;
 
     try {
-      const refreshedHost = await onRefreshMachineToken(host.id, secretHeaders(machineGrant));
+      const refreshedHost = await onRefreshMachineToken(host.id, secretHeaders(machineGrant), replaceDevice);
       if (!refreshedHost || secretView.current !== view) {
         return;
       }
@@ -2635,6 +2637,32 @@ export default function HostConfigPopup({
                   <div hidden={machineSection !== "credentials"}>
                     <h2 className="px-4 py-3 text-base font-semibold">Client Setup</h2>
 
+                    {host && host.kind !== "virtual_host" && (
+                      <div className="mx-4 mb-4 border-b border-border pb-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium">
+                            {host.deviceBinding === "bound" ? "Device key verified" :
+                              host.deviceBinding === "pending" ? "Waiting for a new device" : "No device key registered"}
+                          </span>
+                          {!secretsLocked && host.deviceBinding === "bound" && (
+                            <WorkspaceButton type="button" size="sm" variant="secondary"
+                              onClick={() => handleOpenRefreshMachineTokenConfirm(true)}>
+                              Replace device
+                            </WorkspaceButton>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {host.deviceBinding === "bound" ? "Only this installation can sign agent sync requests." :
+                            host.deviceBinding === "pending" ? "Run the new setup command on the replacement machine with a device-aware agent." :
+                            "Run the setup command with an updated agent on the intended machine to bind it."}
+                        </p>
+                        {host.deviceRejectedAt && (
+                          <p role="alert" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                            Device verification failed on {new Date(host.deviceRejectedAt).toLocaleString()}. Check for a copied installation, hardware changes or clock drift.
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {secretsLocked ? <div className="space-y-3 px-4 pb-4">
                       <p className="text-sm text-muted-foreground">This machine has registered before. Verify your identity to reveal its installation credentials.</p>
                       {askSecretProof ? <SecretAccess scope={`machine:${host.id}`} onCancel={() => setAskSecretProof(false)} onVerified={grant => { setCredentialLocked(true); setSecretGrant({...grant,scope:`machine:${host.id}`}); setAskSecretProof(false); }}/> : <WorkspaceButton type="button" size="sm" onClick={() => setAskSecretProof(true)}>Reveal bootstrap command</WorkspaceButton>}
@@ -2663,7 +2691,7 @@ export default function HostConfigPopup({
                               <ActionIcon
                                 type="button"
                                 variant="subtle"
-                                onClick={handleOpenRefreshMachineTokenConfirm}
+                                onClick={() => handleOpenRefreshMachineTokenConfirm()}
                                 aria-label="Refresh machine token"
                                 className={
                                   isDark
@@ -2977,7 +3005,8 @@ export default function HostConfigPopup({
                       <div className="grid gap-4 sm:grid-cols-3"><PortField id={`internal-ip-${rule.localId}`} label="Internal host / IP" value={rule.internalIp} onChange={value=>updateRule(rule.localId,"internalIp",value)} error={ruleErrors.internalIp} placeholder="127.0.0.1" /><PortField id={`internal-port-${rule.localId}`} label="Internal port" value={rule.internalPort} onChange={value=>updateRule(rule.localId,"internalPort",value)} error={ruleErrors.internalPort} inputMode="numeric" /><div><PortField id={`external-port-${rule.localId}`} label="External port" value={rule.externalPort} onChange={value=>updateRule(rule.localId,"externalPort",value)} error={ruleErrors.externalPort || (availability?.available === false ? availability.message : "")} inputMode="numeric" /><WorkspaceButton type="button" variant="ghost" size="sm" disabled={randomizingRuleId === rule.localId} aria-label="Generate random external port" onClick={()=>handleGeneratePort(rule.localId)}><IconRefresh size={14} />Choose available port</WorkspaceButton></div></div>
                       <div className="rounded-lg bg-surface p-4"><div className="flex items-center justify-between gap-4"><div><h3 className="text-sm font-medium">Scheduled Refresh</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Reconnect this service periodically.</p></div><Switch size="sm" checked={rule.autoRefreshEnabled || false} onChange={event=>updateRule(rule.localId,"autoRefreshEnabled",event.currentTarget.checked)} aria-label={rule.autoRefreshEnabled ? "Disable service auto refresh" : "Enable service auto refresh"} /></div><div className="mt-4 flex flex-wrap items-end gap-3">{rule.autoRefreshEnabled && <PortField id={`auto-refresh-interval-${rule.localId}`} label="Refresh interval (minutes)" value={rule.autoRefreshIntervalMinutes} onChange={value=>updateRule(rule.localId,"autoRefreshIntervalMinutes",value)} error={ruleErrors.autoRefreshIntervalMinutes} inputMode="numeric" />}<WorkspaceButton type="button" variant="secondary" disabled={!rule.dataId || rule.enabled === false || ruleHasUnsavedChanges || !!refreshingRuleId} onClick={()=>handleRefreshRuleNow(rule)}><IconRefresh size={15} />{refreshingRuleId === rule.localId ? "Refreshing…" : "Refresh Now"}</WorkspaceButton></div></div>
                     </div>}
-                    {portSection === "access" && <div className="space-y-4"><PublicAccessLock key={rule.localId} id={rule.dataId} initialMode={rule.publicAccess?.mode || "off"} temporary={rule.temporary} onSaved={mode => updateRule(rule.localId, "publicAccess", { mode })} /><div><h3 className="text-base font-semibold">Source IP Access</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">Leave the list empty for public access. Add IP addresses to restrict who can reach this port.</p></div><div className="flex flex-wrap gap-2">{allowedIps.map(ip=><span key={ip} className="inline-flex items-center gap-2 rounded-md bg-surface px-3 py-2 text-sm">{ip}<button type="button" aria-label={`Remove ${ip}`} onClick={()=>removeAllowedIpFromRule(rule.localId,ip)} className="rounded text-muted-foreground hover:text-foreground"><IconX size={14} /></button></span>)}</div><div className="flex gap-2"><WorkspaceInput aria-label="Allowed source IP" className="bg-control" value={allowIpDraft} onChange={event=>setAllowIpDraft(event.target.value)} placeholder="e.g. 192.0.2.10" onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();addAllowedIpToRule(rule.localId,allowIpDraft);}}} /><WorkspaceButton type="button" disabled={!allowIpDraft.trim()} onClick={()=>addAllowedIpToRule(rule.localId,allowIpDraft)}>Add IP</WorkspaceButton></div><div><h4 className="mb-2 text-xs font-medium text-muted-foreground">Recent source addresses</h4><div className="flex flex-wrap gap-2">{filteredRecentIpHits.slice(0,10).map(item=><WorkspaceButton type="button" key={item.ip} size="sm" variant="secondary" onClick={()=>addAllowedIpToRule(rule.localId,item.ip)}>{item.ip}<IconPlus size={13} /></WorkspaceButton>)}{!filteredRecentIpHits.length && <p className="text-xs text-muted-foreground">No additional addresses observed.</p>}</div></div></div>}
+                    {portSection === "access" && <div className="space-y-4"><PublicAccessLock key={rule.localId} id={rule.dataId} initialMode={rule.publicAccess?.mode || "off"} temporary={rule.temporary} onSaved={mode => updateRule(rule.localId, "publicAccess", { mode })} /><div><h3 className="text-base font-semibold">Source IP Access</h3>
+                    {rule.firewall?.isPublic === false && !allowedIps.length && <p role="status" className="mt-2 inline-flex rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">Unrestricted · No allowed IPs configured</p>}<p className="mt-2 text-sm leading-6 text-muted-foreground">Leave the list empty for public access. Add IP addresses to restrict who can reach this port.</p></div><div className="flex flex-wrap gap-2">{allowedIps.map(ip=><span key={ip} className="inline-flex items-center gap-2 rounded-md bg-surface px-3 py-2 text-sm">{ip}<button type="button" aria-label={`Remove ${ip}`} onClick={()=>removeAllowedIpFromRule(rule.localId,ip)} className="rounded text-muted-foreground hover:text-foreground"><IconX size={14} /></button></span>)}</div><div className="flex gap-2"><WorkspaceInput aria-label="Allowed source IP" className="bg-control" value={allowIpDraft} onChange={event=>setAllowIpDraft(event.target.value)} placeholder="e.g. 192.0.2.10" onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();addAllowedIpToRule(rule.localId,allowIpDraft);}}} /><WorkspaceButton type="button" disabled={!allowIpDraft.trim()} onClick={()=>addAllowedIpToRule(rule.localId,allowIpDraft)}>Add IP</WorkspaceButton></div><div><h4 className="mb-2 text-xs font-medium text-muted-foreground">Recent source addresses</h4><div className="flex flex-wrap gap-2">{filteredRecentIpHits.slice(0,10).map(item=><WorkspaceButton type="button" key={item.ip} size="sm" variant="secondary" onClick={()=>addAllowedIpToRule(rule.localId,item.ip)}>{item.ip}<IconPlus size={13} /></WorkspaceButton>)}{!filteredRecentIpHits.length && <p className="text-xs text-muted-foreground">No additional addresses observed.</p>}</div></div></div>}
                     {portSection === "traffic" && <div className="space-y-3"><TrafficMonitorPanel isDark={isDark} samples={samplesByConnection.get(rule.dataId) || []} isLoading={allPortTraffic.loading} onOpenExternal={()=>openTrafficMonitorWindow(rule)} title={`${rule.serviceName || "Port"} Traffic`} /><RecentSourceIPs hits={recentIpHits} status={recentIpStatus[rule.localId]} isDark={isDark} onRetry={() => loadRecentHitsRef.current?.()} /></div>}
                     {portSection === "web" && <div><p className="mb-4 text-sm text-muted-foreground">Web addresses that route to this port. Changes here also appear on the Proxies page.</p>{rule.dataId ? <Proxy key={`${host.id}-${rule.dataId}`} machineId={host.id} connectionId={rule.dataId} onEditorOpenChange={setProxyEditorOpen} compact /> : <p className="rounded-lg bg-surface p-4 text-sm">Save this port first, then connect a web address to it.</p>}</div>}
                   </div>
@@ -3072,7 +3101,7 @@ export default function HostConfigPopup({
       <Modal
         opened={isRefreshMachineTokenConfirmOpen}
         onClose={handleCloseRefreshMachineTokenConfirm}
-        title="Refresh machine token"
+        title={replaceDevice ? "Replace device" : "Refresh machine token"}
         centered
         radius="md"
         size="sm"
@@ -3084,14 +3113,15 @@ export default function HostConfigPopup({
             size="sm"
             className={isDark ? "!text-zinc-300" : "!text-zinc-700"}
           >
-            Refreshing the machine token will remove authentication for the
-            already configured client.
+            {replaceDevice ? "This disconnects the current agent and revokes its machine token and private credentials." :
+              "Refreshing the machine token removes authentication for the current client."}
           </Text>
           <Text
             size="sm"
             className={isDark ? "!mt-2 !text-zinc-400" : "!mt-2 !text-zinc-600"}
           >
-            The client will need the new token before it can sync again.
+            {replaceDevice ? "Run the new command only on the replacement device. Its first signed enrollment will bind this registration." :
+              "Reinstall on the same device to resume sync. The device key stays unchanged."}
           </Text>
 
           <div className="mt-5 flex justify-end gap-3">
@@ -3109,7 +3139,7 @@ export default function HostConfigPopup({
               onClick={handleRefreshMachineToken}
               disabled={isRefreshingMachineToken}
             >
-              Refresh machine token
+              {replaceDevice ? "Replace device" : "Refresh machine token"}
             </WorkspaceButton>
           </div>
         </div>

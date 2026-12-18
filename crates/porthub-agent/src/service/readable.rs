@@ -556,6 +556,7 @@ mod tests {
             token: "never-publish-this-token".into(),
             account_email: Some("person@example.com".into()),
             fallback_servers: vec!["https://origin-secret.invalid".into()],
+            tunnel_pin: None,
             setup_overrides: Default::default(),
             allow_insecure_http_for_tests: false,
         };

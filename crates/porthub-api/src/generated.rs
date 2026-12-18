@@ -51,6 +51,14 @@ pub fn service_key(connection: &Document) -> String {
     )
 }
 
+pub(crate) fn tunnel_secret(machine: &Document) -> &str {
+    if machine.contains_key("device_key") {
+        store::string(machine, "tunnel_secret")
+    } else {
+        store::string(machine, "token")
+    }
+}
+
 pub fn render(machines: &[Document], connections: &[Document]) -> anyhow::Result<String> {
     let machines: HashMap<String, &Document> = machines
         .iter()
@@ -70,9 +78,10 @@ pub fn render(machines: &[Document], connections: &[Document]) -> anyhow::Result
         let Some(machine) = machines.get(&store::id(connection.get("machine_id"))) else {
             continue;
         };
+        anyhow::ensure!(!tunnel_secret(machine).is_empty(), "missing tunnel secret");
         if let Ok(key) = connection.get_str("forward_import_service") {
             anyhow::ensure!(key.starts_with("porthub_import_"),"invalid import service");
-            anyhow::ensure!(services.insert(key.into(),Service {token:store::string(machine,"token").into(), bind_addr:"127.0.0.1:0".into(),access:None}).is_none(),"duplicate import service");
+            anyhow::ensure!(services.insert(key.into(),Service {token:tunnel_secret(machine).into(), bind_addr:"127.0.0.1:0".into(),access:None}).is_none(),"duplicate import service");
             continue;
         }
         let port = match connection.get("external_port") {
@@ -99,7 +108,7 @@ pub fn render(machines: &[Document], connections: &[Document]) -> anyhow::Result
                     None => None,
                     Some(value) => Some(mongodb::bson::from_bson(value.clone())?),
                 },
-                token: store::string(machine, "token").into(),
+                token: tunnel_secret(machine).into(),
                 bind_addr: address.to_string(),
             },
         );

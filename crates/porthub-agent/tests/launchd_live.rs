@@ -84,6 +84,7 @@ async fn native_launchd_user_agent_forwards_restarts_stops_and_is_removed() -> R
         token: "launchd-fixture-secret".into(),
         account_email: None,
         fallback_servers: Vec::new(),
+        tunnel_pin: None,
         setup_overrides: Default::default(),
         allow_insecure_http_for_tests: true,
     };

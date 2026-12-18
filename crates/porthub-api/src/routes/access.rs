@@ -213,6 +213,9 @@ async fn accept_invite(
     headers: HeaderMap,
     ApiBody(raw): ApiBody,
 ) -> ApiResult<Json<Value>> {
+    if auth::user_id(&app, &auth::token(&headers, &app)).await?.is_none() {
+        app.auth_limits.creation(&headers)?;
+    }
     let token = invitation_token(raw)?;
     check_origin(&headers, &Method::POST)?;
     let user = auth::current_user(&app, &headers).await?;

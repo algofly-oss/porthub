@@ -148,6 +148,7 @@ fn profile(path: &Path, id: &str) -> Result<std::path::PathBuf> {
         machine_id: id.into(),
         token: "service-fixture-secret".into(),
         account_email: None,
+        tunnel_pin: None,
         setup_overrides: Default::default(),
         fallback_servers: vec![],
         allow_insecure_http_for_tests: false,

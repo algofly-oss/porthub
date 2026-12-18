@@ -1,7 +1,7 @@
 use crate::{
     domain::machine_logs,
     error::ApiResult,
-    input::{ApiBody, Model},
+    input::Model,
     store, App,
 };
 use axum::{
@@ -44,15 +44,20 @@ async fn private_peer(app: &App, peer_id: &str, token: &str) -> ApiResult<Docume
 
 async fn private_status(
     State(app): State<Arc<App>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let mut model = Model::query(query);
+    let mut model = Model::query(crate::domain::machine_client::credential_query(query, &headers, true)?);
     let peer_id = model.required_string("peer_id");
     model.string_length("peer_id", &peer_id, 1, Some(60));
     let token = model.required_string("token");
     model.string_length("token", &token, 32, Some(200));
     model.finish()?;
     let peer = private_peer(&app, &peer_id, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .private(&app, &peer)
+        .await?;
     let machine_id = peer.get_object_id("machine_id").map_err(|_| {
         crate::error::ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
@@ -75,7 +80,7 @@ async fn private_status(
 
 async fn private_upload(
     State(app): State<Arc<App>>,
-    ApiBody(raw): ApiBody,
+    crate::device::DeviceBody(raw, proof): crate::device::DeviceBody,
 ) -> ApiResult<Json<Value>> {
     let mut model = Model::new(raw)?;
     let peer_id = model.required_string("peer_id");
@@ -88,6 +93,7 @@ async fn private_upload(
     let lines = model.optional_strings("lines").unwrap_or_default();
     model.finish()?;
     let peer = private_peer(&app, &peer_id, &token).await?;
+    proof.private(&app, &peer).await?;
     let machine_id = peer.get_object_id("machine_id").map_err(|_| {
         crate::error::ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
@@ -113,14 +119,17 @@ async fn private_upload(
 }
 async fn status(
     State(app): State<Arc<App>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let mut model = Model::query(query);
+    let mut model = Model::query(crate::domain::machine_client::credential_query(query, &headers, false)?);
     let id = model.required_string("machine_id");
     let token = model.required_string("token");
     model.string_length("token", &token, 1, None);
     model.finish()?;
-    let (machine, required) = machine_logs::touch(&app, &id, &token).await?;
+    let proof = crate::device::Proof::get(&uri, &headers);
+    let (machine, required) = machine_logs::touch(&app, &id, &token, &proof).await?;
     app.notify_status(&machine).await;
     let id = store::id(machine.get("_id"));
     let active = app.realtime.log_requested(&app, &id).await?;
@@ -140,7 +149,10 @@ async fn status(
     );
     Ok((headers, Json(json!({"active":active}))).into_response())
 }
-async fn upload(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult<Json<Value>> {
+async fn upload(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceBody(raw, proof): crate::device::DeviceBody,
+) -> ApiResult<Json<Value>> {
     let mut model = Model::new(raw)?;
     let id = model.required_string("machine_id");
     let token = model.required_string("token");
@@ -151,7 +163,7 @@ async fn upload(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult
         .unwrap_or_else(|| "client".into());
     let lines = model.optional_strings("lines").unwrap_or_default();
     model.finish()?;
-    let (machine, _) = machine_logs::touch(&app, &id, &token).await?;
+    let (machine, _) = machine_logs::touch(&app, &id, &token, &proof).await?;
     app.notify_status(&machine).await;
     let lines = machine_logs::clean(lines);
     let source: String = source.chars().take(32).collect();

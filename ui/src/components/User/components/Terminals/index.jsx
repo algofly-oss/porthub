@@ -1,17 +1,25 @@
-import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useMantineColorScheme } from "@mantine/core";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSelector } from "react-redux";
 import { SocketContext } from "@/shared/contexts/socket";
 import { authSelector } from "@/redux/features/authSlice";
 import ThemeSettings from "./ThemeSettings";
+import { paneLayout, paneGeometry } from "./pane-layout.mjs";
 import { tabDragPreview } from "./tab-drag.mjs";
 import { terminalTheme } from "./themes.mjs";
 import {
   IconAlertCircle,
   IconArrowBarToRight,
   IconGripVertical,
+  IconHierarchy2,
+  IconDeviceFloppy,
+  IconCheck,
   IconLoader2,
   IconPlus,
+  IconPencil,
+  IconMinus,
+  IconRotateClockwise,
   IconSearch,
   IconServer,
   IconSettings,
@@ -30,6 +38,7 @@ import { retryDelay, shouldRetryConnection } from "./retry.mjs";
 import { WorkspaceSync, accountWorkspace, emptyWorkspace, clearTerminalBrowserState } from "./workspace-sync.mjs";
 import HostCatalog from "./HostCatalog";
 import {
+  DEFAULT_FONT_SIZE, MIN_FONT_SIZE, MAX_FONT_SIZE, terminalFontSize,
   recoverSessions,
   restoreLayout,
   rememberTitle,
@@ -77,6 +86,9 @@ function HostSearch({ name, value, onChange, autoFocus = false, ...props }) {
     </label>
   );
 }
+function ConnectionSpinner() {
+  return <IconLoader2 size={14} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />;
+}
 function IconButton({ label, children, ...props }) {
   return (
     <Button
@@ -91,13 +103,47 @@ function IconButton({ label, children, ...props }) {
     </Button>
   );
 }
+const revealHeaderActions = "pointer-events-none opacity-0 group-hover/font:pointer-events-auto group-hover/font:opacity-100 group-focus-within/font:pointer-events-auto group-focus-within/font:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
+function FontControls({ size, change, save, saved, saving, inMenu }) {
+  const button = inMenu ? "h-11 w-11" : "h-7 w-7 rounded-md md:h-7 md:w-7";
+  return (
+    <div role="group" aria-label="Terminal font size"
+      className={inMenu ? "mt-1 grid grid-cols-4 justify-items-center border-t border-border pt-1" :
+        "absolute right-3 top-2 z-10 hidden rounded-lg border border-border bg-dialog p-0.5 text-foreground opacity-0 hover:opacity-100 focus-within:opacity-100 [@media(min-width:640px)_and_(hover:hover)]:flex"}
+      onMouseDown={event => event.preventDefault()}>
+      {inMenu && (
+        <div className="col-span-4 flex w-full justify-between px-3 pt-1 text-sm">
+          Font size <span className="tabular-nums text-muted-foreground">{size} px</span>
+        </div>
+      )}
+      <IconButton label="Decrease font size" role={inMenu ? "menuitem" : undefined} className={button} disabled={size <= MIN_FONT_SIZE} onClick={() => change(-1)}>
+        <IconMinus size={15} />
+      </IconButton>
+      <IconButton label="Increase font size" role={inMenu ? "menuitem" : undefined} className={button} disabled={size >= MAX_FONT_SIZE} onClick={() => change(1)}>
+        <IconPlus size={15} />
+      </IconButton>
+      <IconButton label="Reset font size" title={`Reset font size to ${DEFAULT_FONT_SIZE} px (currently ${size} px)`}
+        role={inMenu ? "menuitem" : undefined} className={button} disabled={size === DEFAULT_FONT_SIZE} onClick={() => change(0)}>
+        <IconRotateClockwise size={15} />
+      </IconButton>
+      <IconButton label="Save font size for new terminals"
+        title={saved ? `New terminals open at ${size} px` : `Save ${size} px for new terminals`}
+        role={inMenu ? "menuitem" : undefined} className={button} disabled={saved || saving} onClick={save}>
+        {saving ? <ConnectionSpinner /> : saved ? <IconCheck size={15} /> : <IconDeviceFloppy size={15} />}
+      </IconButton>
+    </div>
+  );
+}
 export default function Terminals({ owner, active }) {
+  const { colorScheme } = useMantineColorScheme();
   const preferences = useSelector(authSelector)?.preferences;
   const socket = useContext(SocketContext);
 
   const [themeSettings, setThemeSettings] = useState(false);
   const workspaceSync = useRef(null);
   const titles = useRef({});
+  const [newTerminalFontSize, setNewTerminalFontSize] = useState(DEFAULT_FONT_SIZE);
+  const [confirmedFontSize, setConfirmedFontSize] = useState(DEFAULT_FONT_SIZE);
   const [syncError, setSyncError] = useState("");
   const latestWorkspace = useRef({});
   const [machineGroups, setMachineGroups] = useState([]);
@@ -262,13 +308,13 @@ export default function Terminals({ owner, active }) {
       port: 22,
     };
   }
-  const [liveStreams, setLiveStreams] = useState({});
+  const [streamPhases, setStreamPhases] = useState({});
   const streamState = useCallback(
-    (id, ready) =>
-      setLiveStreams((previous) => {
-        if (Boolean(previous[id]) === ready) return previous;
+    (id, phase) =>
+      setStreamPhases((previous) => {
+        if (previous[id] === phase) return previous;
         const next = { ...previous };
-        if (ready) next[id] = true;
+        if (phase) next[id] = phase;
         else delete next[id];
         return next;
       }),
@@ -353,7 +399,12 @@ export default function Terminals({ owner, active }) {
     [closeError, setCloseError] = useState("");
   const [rename, setRename] = useState(null);
   const [menu, setMenu] = useState(null);
-  const inputHandlers = useRef(new Map());
+  const terminalActions = useRef(new Map());
+  const [broadcastGroup, setBroadcastGroup] = useState(null);
+  useEffect(() => {
+    if (broadcastGroup && !layout.groups.some(g => g.id === broadcastGroup && g.split && g.ids.length > 1))
+      setBroadcastGroup(null);
+  }, [layout.groups, broadcastGroup]);
   const [sharingId, setSharingId] = useState(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
   const hold = useRef(null);
@@ -370,9 +421,19 @@ export default function Terminals({ owner, active }) {
     hosts.find(
       (h) => h.id === sessions.find((s) => s.id === menuGroup.focus)?.hostId,
     );
+  const [shellSlots, setShellSlots] = useState({});
+  const registerSlot = useCallback((id, node) => setShellSlots(old => {
+    if (old[id] === node || (!node && !old[id])) return old;
+    const next = {...old};
+    if (node) next[id] = node;
+    else delete next[id];
+    return next;
+  }), []);
+  const [layoutDragging, setLayoutDragging] = useState(false);
   const [drop, setDrop] = useState(null),
     tabstrip = useRef(null),
     draggedGroup = useRef(null),
+    draggedPane = useRef(null),
     dragPreview = useRef(null),
     resize = useRef(null),
     area = useRef(null);
@@ -382,12 +443,26 @@ export default function Terminals({ owner, active }) {
     if (!owner) return;
     let alive = true;
     const controller = new AbortController();
+    // WebKit can wake a pending sync after beforeunload, while XHR is already
+    // forbidden. A new frame resumes it if navigation is cancelled.
+    let leaving;
+    const beforeUnload = () => {
+      leaving = new Promise(resolve => requestAnimationFrame(resolve)).then(() => { leaving = null; });
+    };
+    window.addEventListener("beforeunload", beforeUnload);
     const endpoint = "/api/auth/ui-state/terminals";
     const config = { signal: controller.signal };
     const sync = new WorkspaceSync({
-      read: async () => (await axios.get(endpoint, config)).data,
+      read: async () => {
+        if (leaving) await leaving;
+        const { data } = await axios.get(endpoint, config);
+        if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
+        return data;
+      },
       write: async value => {
+        if (leaving) await leaving;
         const { data } = await axios.put(endpoint, value, config);
+        if (alive) setConfirmedFontSize(terminalFontSize(data.state?.layout?.newTerminalFontSize));
         clearTerminalBrowserState(owner);
         return data;
       },
@@ -397,6 +472,7 @@ export default function Terminals({ owner, active }) {
         const wanted = new Set(state.layout.sessionRefs.map(ref => ref.workspaceId || ref.id));
         const retained = current.sessions.filter(session => wanted.has(session.workspaceId || session.id));
         const all = recoverSessions(state.layout, retained, current.hosts);
+        setNewTerminalFontSize(terminalFontSize(state.layout.newTerminalFontSize));
         titles.current = state.titles;
         recentRef.current = state.recent;
         setRecent(state.recent);
@@ -415,6 +491,8 @@ export default function Terminals({ owner, active }) {
         const saved = record.state || emptyWorkspace();
         const all = recoverSessions(saved.layout, data.sessions, catalog.hosts);
         const restored = restoreTitles(restoreLayout(saved.layout, all), all, saved.titles);
+        const initialFontSize = terminalFontSize(saved.layout.newTerminalFontSize);
+        setNewTerminalFontSize(initialFontSize);
         titles.current = saved.titles;
         recentRef.current = saved.recent;
         setRecent(saved.recent);
@@ -424,7 +502,7 @@ export default function Terminals({ owner, active }) {
         setSessions(all);
         setLayout(restored);
         setMissing(all.filter(session => session.recovering).map(session => session.id));
-        const state = accountWorkspace(restored, all, saved.titles, saved.recent);
+        const state = accountWorkspace(restored, all, saved.titles, saved.recent, initialFontSize);
         sync.initialize(record, state);
         clearTerminalBrowserState(owner);
         setReady(true);
@@ -441,6 +519,7 @@ export default function Terminals({ owner, active }) {
       sync.close();
       controller.abort();
       clearInterval(timer);
+      window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("online", refresh);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
@@ -448,8 +527,8 @@ export default function Terminals({ owner, active }) {
     };
   }, [owner, retry]);
   useEffect(() => {
-    if (ready) workspaceSync.current?.edit(accountWorkspace(layout, sessions, titles.current, recent));
-  }, [ready, layout, sessions, recent]);
+    if (ready) workspaceSync.current?.edit(accountWorkspace(layout, sessions, titles.current, recent, newTerminalFontSize));
+  }, [ready, layout, sessions, recent, newTerminalFontSize]);
   // Catalog changes must not recreate live terminal sessions or reset their layout.
   useEffect(() => {
     if (!active || !ready) return;
@@ -487,7 +566,11 @@ export default function Terminals({ owner, active }) {
       socket?.off("/stc/machines/config-changed", refreshCatalog);
     };
   }, [active, ready, owner, layout.active, socket]);
-  const group = layout.groups.find((g) => g.id === layout.active);
+  const ownerSessions = new Map(sessions.map(s => [s.workspaceId || s.id, s]));
+  const tabs = layout.groups.filter(g => !ownerSessions.has(g.panelOwner));
+  const selectedGroup = layout.groups.find(g => g.id === layout.active);
+  const selectedOwner = ownerSessions.get(selectedGroup?.panelOwner);
+  const group = selectedOwner ? tabs.find(g => g.ids.includes(selectedOwner.id)) : selectedGroup;
   useEffect(() => {
     if (!active) return;
     const selected = tabstrip.current?.querySelector('[aria-selected="true"]');
@@ -530,7 +613,24 @@ export default function Terminals({ owner, active }) {
   function title(id) {
     return labels.get(id) || "SSH terminal";
   }
+  function isConnecting(id) {
+    const session = byId.get(id);
+    if (session?.recovering)
+      return challenge?.missingId !== id && (!session.recoveryError || session.retryScheduled);
+    return ["connecting", "waiting", "replacing"].includes(streamPhases[id]);
+  }
+  function requestClose(id) {
+    if (byId.get(id)?.recovering) {
+      if (activeConnection.current?.missingId === id) cancelConnection();
+      if (challenge?.missingId === id) setChallenge(null);
+      sessionEnded(id);
+      return;
+    }
+    setCloseError("");
+    setEnding(id);
+  }
   function groupTitle(g) {
+    if (g.ids.length === 1 && g.sessionTitles?.[g.ids[0]]) return g.sessionTitles[g.ids[0]];
     if (g.title) return g.title;
     return g.ids.length === 1
       ? title(g.ids[0])
@@ -547,11 +647,15 @@ export default function Terminals({ owner, active }) {
     if (!renamed) return;
     // Names are keyed by stable workspace identity and merged independently
     // from tab order and transient SSH connection IDs.
-    titles.current = rememberTitle(titles.current, renamed, sessions, name);
+    const paneId = rename.paneId;
+    if (paneId && !renamed.ids.includes(paneId)) return;
+    const target = paneId ? {id: paneId, ids: [paneId]} : renamed;
+    titles.current = rememberTitle(titles.current, target, sessions, name);
     setLayout((old) => ({
       ...old,
       groups: old.groups.map((g) => {
         if (g.id !== rename.id) return g;
+        if (paneId) return { ...g, sessionTitles: { ...g.sessionTitles, [paneId]: name } };
         return {
           ...g,
           title: name,
@@ -563,6 +667,28 @@ export default function Terminals({ owner, active }) {
       }),
     }));
     setRename(null);
+  }
+  function changeFiles(id, update) {
+    setSessions(all => all.map(session => session.id === id
+      ? { ...session, files: { ...session.files, ...update } } : session));
+  }
+  function fontControls(id, inMenu = false) {
+    const size = terminalFontSize(byId.get(id)?.fontSize);
+    const change = delta => setSessions(all => all.map(session => {
+      if (session.id !== id) return session;
+      const next = delta ? terminalFontSize(session.fontSize) + delta : DEFAULT_FONT_SIZE;
+      return { ...session, fontSize: Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, next)) };
+    }));
+    const save = () => {
+      const sync = workspaceSync.current;
+      if (!sync) return;
+      setNewTerminalFontSize(size);
+      sync.edit(accountWorkspace(layout, sessions, titles.current, recent, size));
+      void sync.sync();
+    };
+    return <FontControls inMenu={inMenu} size={size} change={change} save={save}
+      saved={size === newTerminalFontSize && size === confirmedFontSize}
+      saving={size === newTerminalFontSize && size !== confirmedFontSize && !syncError} />;
   }
   function patchGroup(fn) {
     setLayout((old) => ({
@@ -604,6 +730,7 @@ export default function Terminals({ owner, active }) {
     requestId = newRequestId(),
     trust,
     missingId = null,
+    panelId = null,
   ) {
     if (activeConnection.current || !ready) return;
     if (target.hasCredentials === false) {
@@ -650,8 +777,11 @@ export default function Terminals({ owner, active }) {
           if (!missingId) touchHost(target);
           else clearRecoveryTimer(missingId);
           setSessions((old) => [
-            ...old.filter((s) => s.id !== missingId && s.id !== data.id),
-            { ...data, workspaceId: data.workspaceId || payload.workspaceId },
+            ...old.filter((s) => s.id !== missingId && s.id !== data.id).map(s => s.id === panelId
+              ? {...s, files: {...s.files, shell: data.workspaceId || payload.workspaceId}} : s),
+            { ...data, workspaceId: data.workspaceId || payload.workspaceId,
+              files: missingId ? old.find(s => s.id === missingId)?.files : undefined,
+              fontSize: missingId ? old.find(s => s.id === missingId)?.fontSize : newTerminalFontSize },
           ]);
           setLayout((old) =>
             missingId
@@ -666,9 +796,10 @@ export default function Terminals({ owner, active }) {
                           ids: [data.id],
                           focus: data.id,
                           split: false,
+                          ...(panelId && {panelOwner: byId.get(panelId)?.workspaceId || panelId}),
                         },
                       ],
-                  active:
+                  active: panelId ? old.active :
                     old.groups.find((g) => g.ids.includes(data.id))?.id ||
                     data.id,
                 },
@@ -700,7 +831,7 @@ export default function Terminals({ owner, active }) {
               });
               continue;
             }
-            setChallenge({ ...detail, target, requestId, missingId });
+            setChallenge({ ...detail, target, requestId, missingId, panelId });
             return;
           }
           if (
@@ -865,16 +996,16 @@ export default function Terminals({ owner, active }) {
     const target = headerTarget(element, x);
     if (!target) return null;
     if (target.type !== "detach") return target;
-    const last = layout.groups[layout.groups.length - 1];
+    const last = tabs[tabs.length - 1];
     return last ? { id: last.id, type: "after" } : null;
   }
   function touchDrag(id, pane = false) {
     function hit(event) {
       const element = document.elementFromPoint(event.clientX, event.clientY);
-      if (pane) return headerTarget(element, event.clientX);
       const section = element?.closest("[data-ssh-pane]");
-      if (section && group && group.id !== id)
+      if (section && group && (pane ? section.dataset.sshPane !== id : group.id !== id))
         return paneTarget(section, event.clientX, event.clientY);
+      if (pane) return headerTarget(element, event.clientX);
       if (element?.closest("[data-ssh-header]"))
         return tabHeaderTarget(element, event.clientX);
       const tab = element?.closest("[data-ssh-group]");
@@ -928,34 +1059,44 @@ export default function Terminals({ owner, active }) {
       },
     };
   }
-  function changeWidths(first, second, a, b, diff) {
-    const delta = Math.max(0.25 - a, Math.min(b - 0.25, diff));
-    patchGroup((g) => ({
-      ...g,
-      weights: { ...g.weights, [first]: a + delta, [second]: b - delta },
-    }));
+  const panelOwners = new Map(layout.groups.filter(g => ownerSessions.has(g.panelOwner)).map(g => [g.id, g.panelOwner]));
+  const panelGuests = new Map();
+  const projected = new Map();
+  const shownIds = new Set(group?.split ? group.ids : [group?.focus]);
+  for (const id of shownIds) {
+    const owner = byId.get(id);
+    if (!active || !owner?.files?.open || !owner.files.shell || !shellSlots[id]) continue;
+    const guest = sessions.find(s => (s.workspaceId || s.id) === owner.files.shell && s.hostId === owner.hostId);
+    if (!guest || (panelOwners.has(guest.id) && panelOwners.get(guest.id) !== (owner.workspaceId || id)) || guest.recovering || guest.revoked || shownIds.has(guest.id) || projected.has(guest.id)) continue;
+    panelGuests.set(id, guest.id);
+    projected.set(guest.id, shellSlots[id]);
   }
-  function startResize(e, first, second) {
-    const total = group.ids.reduce(
-      (v, id) => v + (group.weights?.[id] || 1),
-      0,
-    );
-    resize.current = {
-      first,
-      second,
-      a: group.weights?.[first] || 1,
-      b: group.weights?.[second] || 1,
-      start: group.axis === "column" ? e.clientY : e.clientX,
-      scale:
-        total /
-        Math.max(
-          1,
-          group.axis === "column"
-            ? area.current.clientHeight
-            : area.current.clientWidth,
-        ),
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+  const split = active && group?.split && group.ids.length > 1;
+  const broadcasting = split && broadcastGroup === group.id;
+  const visibleShell = pane => panelGuests.get(pane) || pane;
+  function toggleBroadcast(source, toggle = true) {
+    if (!split || !group.ids.some(pane => visibleShell(pane) === source)) return false;
+    if (toggle) setBroadcastGroup(current => current === group.id ? null : group.id);
+    return true;
+  }
+  function broadcastInput(source, bytes) {
+    if (!broadcasting) return;
+    const members = group.ids.map(visibleShell);
+    if (!members.includes(source)) return;
+    for (const target of members) {
+      if (target !== source && !byId.get(target)?.revoked)
+        terminalActions.current.get(target)?.sendInput(bytes);
+    }
+  }
+  const menuShell = panelGuests.get(menuGroup?.focus) || menuGroup?.focus;
+  const geometry = group?.split ? paneGeometry(group) : null;
+  function resizeDivider(divider, ratio) {
+    patchGroup(g => {
+      const tiles = paneLayout(g);
+      if (tiles[divider.index]?.axis !== divider.axis) return g;
+      tiles[divider.index] = { axis: divider.axis, ratio: Math.max(0.05, Math.min(0.95, ratio)) };
+      return { ...g, tiles };
+    });
   }
   const errorNotice = error && (
     <div
@@ -996,7 +1137,7 @@ export default function Terminals({ owner, active }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="flex min-h-11 items-center gap-1 border-b border-border bg-background px-2 sm:px-4"
+          className="flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
@@ -1036,7 +1177,7 @@ export default function Terminals({ owner, active }) {
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1 pr-1.5"
+            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1"
           >
             <button
               role="tab"
@@ -1046,9 +1187,9 @@ export default function Terminals({ owner, active }) {
                 setLayout((old) => ({ ...old, active: "catalog" }))
               }
               onKeyDown={(e) => {
-                if (e.key === "ArrowRight" && layout.groups.length) {
+                if (e.key === "ArrowRight" && tabs.length) {
                   e.preventDefault();
-                  activateTab(layout.groups[0]);
+                  activateTab(tabs[0]);
                   tabstrip.current
                     ?.querySelectorAll('[role="tab"]')[1]
                     ?.focus();
@@ -1066,7 +1207,7 @@ export default function Terminals({ owner, active }) {
               />{" "}
               <span>All Hosts</span>
             </button>
-            {layout.groups.map((g) => (
+            {tabs.map((g) => (
               <div
                 key={g.id}
                 data-tab-slot={g.id}
@@ -1083,6 +1224,7 @@ export default function Terminals({ owner, active }) {
                   data-ssh-group={g.id}
                   role="tab"
                   aria-selected={g === group}
+                  aria-busy={isConnecting(g.focus) || undefined}
                   draggable
                   aria-keyshortcuts="Shift+F10"
                   aria-haspopup="menu"
@@ -1168,7 +1310,7 @@ export default function Terminals({ owner, active }) {
                     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
                     const delta = e.key === "ArrowLeft" ? -1 : 1,
                       neighbor =
-                        layout.groups[layout.groups.indexOf(g) + delta];
+                        tabs[tabs.indexOf(g) + delta];
                     if (!neighbor) {
                       if (delta === -1 && !e.altKey) {
                         e.preventDefault();
@@ -1193,13 +1335,14 @@ export default function Terminals({ owner, active }) {
                       activateTab(neighbor);
                       tabstrip.current
                         ?.querySelectorAll('[role="tab"]')
-                        [layout.groups.indexOf(neighbor) + 1]?.focus();
+                        [tabs.indexOf(neighbor) + 1]?.focus();
                     }
                   }}
                   title={`${groupTitle(g)} · Alt + Left or Right moves this tab.`}
                   onDragStart={(e) => {
                     cancelHold();
                     dismissMenu();
+                    setLayoutDragging(true);
                     draggedGroup.current = g.id;
                     const tab = e.currentTarget.closest("[data-tab-slot]");
                     if (tab) {
@@ -1213,6 +1356,7 @@ export default function Terminals({ owner, active }) {
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onDragEnd={() => {
+                    setLayoutDragging(false);
                     draggedGroup.current = null;
                     dragPreview.current?.remove();
                     dragPreview.current = null;
@@ -1253,6 +1397,7 @@ export default function Terminals({ owner, active }) {
                     <span className="min-w-0 truncate text-left">
                       {groupTitle(g)}
                     </span>
+                    {isConnecting(g.focus) && <ConnectionSpinner />}
                   </span>
                 </button>
                 {active && g === group && !byId.get(g.focus)?.recovering && (
@@ -1274,10 +1419,7 @@ export default function Terminals({ owner, active }) {
                   <button
                     type="button"
                     aria-label={`Close ${title(g.ids[0])} session`}
-                    onClick={() => {
-                      setCloseError("");
-                      setEnding(g.ids[0]);
-                    }}
+                    onClick={() => requestClose(g.ids[0])}
                     className="group/close order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
                   >
                     <span className="inline-flex h-6 w-6 items-center justify-center rounded-md group-hover/close:bg-accent group-focus-visible/close:bg-accent">
@@ -1288,16 +1430,14 @@ export default function Terminals({ owner, active }) {
               </div>
             ))}
           </div>
-          {group && connectingHost && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              aria-label="Cancel connection"
-              onClick={cancelConnection}
-            >
-              Cancel connection
-            </Button>
+          {group && connectingHost && activeConnection.current?.missingId === null && (
+            <div className="inline-flex h-11 min-w-0 max-w-40 items-center gap-1.5 rounded-lg bg-surface px-1 text-sm sm:h-9">
+              <IconButton label={`Cancel connection to ${hostNames.get(connectingHost)}`} onClick={cancelConnection}>
+                <IconX size={14} />
+              </IconButton>
+              <span className="truncate">{hostNames.get(connectingHost)}</span>
+              <span className="mr-2 inline-flex"><ConnectionSpinner /></span>
+            </div>
           )}
           <Button
             size="sm"
@@ -1318,6 +1458,7 @@ export default function Terminals({ owner, active }) {
             recent={recent}
             setHosts={setHosts}
             machines={machineById}
+            setMachines={setMachines}
             folderId={folderId}
             setFolderId={setFolderId}
             machineGroups={machineGroups}
@@ -1343,7 +1484,7 @@ export default function Terminals({ owner, active }) {
         <>
           {group && group.ids.length > 1 && (
             <div
-              className="flex shrink-0 gap-1 overflow-x-auto bg-black px-2 py-1 sm:hidden"
+              className="flex shrink-0 gap-1 overflow-x-auto bg-background dark:bg-black px-2 py-1 sm:hidden"
               aria-label="Workspace panes"
             >
               {group.ids.map((id) => (
@@ -1355,96 +1496,77 @@ export default function Terminals({ owner, active }) {
                   className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs ${group.focus === id ? "bg-zinc-800 text-white" : "text-zinc-400"}`}
                 >
                   <IconTerminal2 size={14} />
-                  {title(id)}
+                  {group.sessionTitles?.[id] || title(id)}
                 </button>
               ))}
             </div>
           )}
           <div
-            ref={area}
-            className={`${group ? "flex" : "hidden"} ${group?.axis === "column" ? "flex-col" : ""} min-h-0 min-w-0 flex-1 overflow-x-auto bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
+            className={`${group ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden bg-background dark:bg-black ${group?.split && group.ids.length > 1 ? "p-1.5" : ""}`}
           >
+          <div ref={area} className={`relative flex min-h-0 min-w-0 flex-1 ${layoutDragging ? "[&_iframe]:pointer-events-none" : ""}`}>
+            {geometry?.dividers.map(divider => {
+              const row = divider.axis === "row";
+              return (
+                <div key={divider.index} role="separator" tabIndex={0}
+                  aria-orientation={row ? "vertical" : "horizontal"}
+                  aria-label={`Resize ${title(divider.second)}`}
+                  className={`absolute z-10 hidden touch-none hover:bg-zinc-700 sm:block ${row ? "w-1.5 -translate-x-1/2 cursor-col-resize" : "h-1.5 -translate-y-1/2 cursor-row-resize"}`}
+                  style={row
+                    ? { left: divider.at + "%", top: divider.top + "%", height: (divider.bottom - divider.top) + "%" }
+                    : { top: divider.at + "%", left: divider.left + "%", width: (divider.right - divider.left) + "%" }}
+                  onPointerDown={event => {
+                    const span = row ? area.current.clientWidth : area.current.clientHeight;
+                    resize.current = { start: row ? event.clientX : event.clientY, ratio: divider.ratio,
+                      length: Math.max(1, span * divider.length / 100) };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerMove={event => {
+                    if (!resize.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    const { start, ratio, length } = resize.current;
+                    resizeDivider(divider, ratio + ((row ? event.clientX : event.clientY) - start) / length);
+                  }}
+                  onLostPointerCapture={() => { resize.current = null; }}
+                  onKeyDown={event => {
+                    const keys = row ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+                    if (!keys.includes(event.key)) return;
+                    event.preventDefault();
+                    resizeDivider(divider, divider.ratio + (event.key === keys[0] ? -0.05 : 0.05));
+                  }}
+                />
+              );
+            })}
             {layout.groups.flatMap((ownerGroup) =>
-              ownerGroup.ids.map((id, index) => {
-                const shown =
-                  group?.id === ownerGroup.id &&
-                  (ownerGroup.split || ownerGroup.focus === id);
+              ownerGroup.ids.map(id => {
+                const shown = group?.id === ownerGroup.id && (ownerGroup.split || ownerGroup.focus === id);
+                const session = byId.get(id);
+                const currentShell = panelGuests.get(id) || id;
+                const shells = shown && session?.files?.open ? sessions.filter(s => s.hostId === session.hostId &&
+                  !s.recovering && !s.revoked && (s.id === id || panelOwners.get(s.id) === (session.workspaceId || id) || s.id === currentShell))
+                  .map(s => ({id: s.id, label: layout.groups.find(g => g.ids.includes(s.id))?.sessionTitles?.[s.id] || title(s.id),
+                    active: s.id === currentShell, description: s.id === currentShell ? "Current" : ""})) : [];
+                const rect = shown && geometry?.panes.get(id);
+                const paneName = ownerGroup.sessionTitles?.[id] || title(id);
+                const inset = percent => percent <= 0 ? "0px" : `calc(${percent}% + 3px)`;
                 return (
-                  <Fragment key={id}>
-                    {shown && ownerGroup.split && index > 0 && (
-                      <div
-                        role="separator"
-                        aria-orientation={
-                          ownerGroup.axis === "column"
-                            ? "horizontal"
-                            : "vertical"
-                        }
-                        aria-label={`Resize ${title(id)}`}
-                        tabIndex={0}
-                        className={`hidden sm:block shrink-0 touch-none bg-black hover:bg-zinc-700 ${ownerGroup.axis === "column" ? "h-1.5 cursor-row-resize" : "w-1.5 cursor-col-resize"}`}
-                        onPointerDown={(e) =>
-                          startResize(e, ownerGroup.ids[index - 1], id)
-                        }
-                        onPointerMove={(e) => {
-                          const r = resize.current;
-                          if (
-                            r &&
-                            e.currentTarget.hasPointerCapture(e.pointerId)
-                          )
-                            changeWidths(
-                              r.first,
-                              r.second,
-                              r.a,
-                              r.b,
-                              ((ownerGroup.axis === "column"
-                                ? e.clientY
-                                : e.clientX) -
-                                r.start) *
-                                r.scale,
-                            );
-                        }}
-                        onLostPointerCapture={() => {
-                          resize.current = null;
-                        }}
-                        onKeyDown={(e) => {
-                          if (
-                            !(
-                              ownerGroup.axis === "column"
-                                ? ["ArrowUp", "ArrowDown"]
-                                : ["ArrowLeft", "ArrowRight"]
-                            ).includes(e.key)
-                          )
-                            return;
-                          e.preventDefault();
-                          const first = ownerGroup.ids[index - 1];
-                          changeWidths(
-                            first,
-                            id,
-                            ownerGroup.weights?.[first] || 1,
-                            ownerGroup.weights?.[id] || 1,
-                            ["ArrowDown", "ArrowRight"].includes(e.key)
-                              ? 0.1
-                              : -0.1,
-                          );
-                        }}
-                      />
-                    )}
-                    <section
-                      aria-label={title(id) + " terminal"}
+                    <section key={id}
+                      aria-label={paneName + " terminal"}
                       data-ssh-pane={id}
-                      data-stream-state={liveStreams[id] ? "ready" : undefined}
-                      onPointerDown={() => {
-                        if (ownerGroup.focus !== id)
+                      data-stream-state={streamPhases[id]}
+                      onFocusCapture={event => {
+                        if (event.target.matches(".xterm-helper-textarea") && shown &&
+                            event.target.closest("[data-ssh-pane]") === event.currentTarget && ownerGroup.focus !== id)
+                          patchGroup(g => ({ ...g, focus: id }));
+                      }}
+                      onPointerDown={event => {
+                        if (event.target.closest("[data-ssh-pane]") === event.currentTarget && ownerGroup.id === group?.id && ownerGroup.focus !== id)
                           patchGroup((g) => ({ ...g, focus: id }));
                       }}
                       onDragOver={(event) => {
-                        if (
-                          draggedGroup.current === ownerGroup.id ||
-                          !event.dataTransfer.types.includes(
-                            "application/x-porthub-tab",
-                          )
-                        )
-                          return;
+                        const types = event.dataTransfer.types;
+                        const canDock = (types.includes("application/x-porthub-tab") && draggedGroup.current !== ownerGroup.id) ||
+                          (types.includes("application/x-porthub-pane") && draggedPane.current !== id);
+                        if (!canDock) return;
                         event.preventDefault();
                         setDrop(
                           paneTarget(
@@ -1459,75 +1581,73 @@ export default function Terminals({ owner, active }) {
                           setDrop(null);
                       }}
                       onDrop={(event) => {
-                        const source = event.dataTransfer.getData(
-                          "application/x-porthub-tab",
-                        );
-                        if (!source) return;
+                        const source = event.dataTransfer.getData("application/x-porthub-tab");
+                        const pane = event.dataTransfer.getData("application/x-porthub-pane");
+                        if (!source && !pane) return;
                         event.preventDefault();
-                        const target = paneTarget(
-                          event.currentTarget,
-                          event.clientX,
-                          event.clientY,
-                        );
-                        setLayout((old) =>
-                          moveGroup(
-                            old,
-                            source,
-                            ownerGroup.id,
-                            "merge",
-                            id,
-                            target.side,
-                          ),
-                        );
+                        event.stopPropagation();
+                        setLayoutDragging(false);
+                        const target = paneTarget(event.currentTarget, event.clientX, event.clientY);
+                        setLayout(old => pane ? dropPane(old, pane, target) :
+                          moveGroup(old, source, target.id, target.type, target.paneId, target.side));
                         setDrop(null);
                       }}
-                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-[12rem] flex-col overflow-hidden bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? "rounded-lg border border-zinc-800" : ""}`}
-                      style={{ flex: `${ownerGroup.weights?.[id] || 1} 1 0%` }}
+                      className={`relative ${!shown ? "hidden" : ownerGroup.focus === id ? "flex" : "hidden sm:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background dark:bg-black ${ownerGroup.split && ownerGroup.ids.length > 1 ? `rounded-lg border ${ownerGroup.focus === id ? "border-zinc-600" : broadcasting && shown && streamPhases[currentShell] === "ready" ? "border-dotted border-zinc-500" : "border-zinc-800"} sm:absolute sm:left-[var(--pane-left)] sm:right-[var(--pane-right)] sm:top-[var(--pane-top)] sm:bottom-[var(--pane-bottom)]` : ""}`}
+                      style={rect ? { "--pane-left": inset(rect.left), "--pane-right": inset(100 - rect.right),
+                        "--pane-top": inset(rect.top), "--pane-bottom": inset(100 - rect.bottom) } : undefined}
                     >
                       {ownerGroup.ids.length > 1 && (
-                        <div className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
+                        <div className="group/font flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-zinc-300">
                           <span
                             draggable
-                            aria-label={`Drag ${title(id)} pane`}
-                            title="Drag this pane to a new tab"
+                            aria-label={`Drag ${paneName} pane`}
+                            title="Drag to a pane edge to split, or to the tab bar to detach"
                             {...touchDrag(id, true)}
                             onDragStart={(e) => {
+                              setLayoutDragging(true);
+                              draggedPane.current = id;
                               e.dataTransfer.setData(
                                 "application/x-porthub-pane",
                                 id,
                               );
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => setDrop(null)}
+                            onDragEnd={() => { setLayoutDragging(false); draggedPane.current = null; setDrop(null); }}
                             className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-2"
                           >
                             <IconGripVertical size={16} className="shrink-0" />
                             <span className="min-w-0 flex-1 truncate">
-                              {title(id)}{" "}
+                              {paneName}{" "}
                               <small className="text-zinc-500">
                                 ssh {byId.get(id)?.username}
                               </small>
                             </span>
                           </span>
-                          {ownerGroup.ids.length > 1 && (
-                            <IconButton
-                              label={`Move ${title(id)} to separate tab`}
-                              onClick={() =>
-                                setLayout((old) => detach(old, id))
-                              }
-                            >
+                          <div className={`flex shrink-0 ${revealHeaderActions}`}>
+                            {ownerGroup.split && (
+                              <IconButton label="Broadcast input" aria-pressed={Boolean(broadcasting && shown)}
+                                title={`Broadcast input (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘B" : "Ctrl+Shift+B"})`}
+                                className="h-7 w-7 aria-pressed:bg-control aria-pressed:text-blue-400 md:h-7 md:w-7"
+                                onClick={() => {
+                                  toggleBroadcast(currentShell);
+                                  terminalActions.current.get(currentShell)?.focus();
+                                }}>
+                                <IconHierarchy2 size={15} />
+                              </IconButton>
+                            )}
+                            <IconButton label={`Rename ${paneName} pane`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => setRename({ id: ownerGroup.id, paneId: id, value: paneName })}>
+                              <IconPencil size={15} />
+                            </IconButton>
+                            <IconButton label={`Move ${paneName} to separate tab`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => setLayout(old => detach(old, id))}>
                               <IconArrowBarToRight size={15} />
                             </IconButton>
-                          )}
-                          <IconButton
-                            label={`Close ${title(id)} session`}
-                            onClick={() => {
-                              setCloseError("");
-                              setEnding(id);
-                            }}
-                          >
-                            <IconX size={15} />
-                          </IconButton>
+                            <IconButton label={`Close ${paneName} session`} className="h-7 w-7 md:h-7 md:w-7"
+                              onClick={() => requestClose(id)}>
+                              <IconX size={15} />
+                            </IconButton>
+                          </div>
                         </div>
                       )}
                       {byId.get(id)?.recovering ? (
@@ -1585,20 +1705,38 @@ export default function Terminals({ owner, active }) {
                       ) : (
                         <SessionPane
                           id={id}
+                          files={byId.get(id)?.files}
+                          onFilesChange={update => changeFiles(id, update)}
+                          fontSize={terminalFontSize(byId.get(id)?.fontSize)}
+                          colorScheme={colorScheme}
                           colors={
                             terminalTheme(
                               hostThemes.get(byId.get(id)?.hostId) ??
                                 preferences?.terminal_theme,
+                              colorScheme,
                             ).colors
                           }
-                          visible={active && shown}
-                          autoFocus={shown && id === ownerGroup.focus}
+                          registerSlot={registerSlot} projectedSlot={projected.get(id)} showingGuest={panelGuests.has(id)}
+                          paneVisible={active && shown} visible={(active && shown && !panelGuests.has(id)) || projected.has(id)}
+                          shells={shells}
+                          onNewShell={() => {
+                            const target = hosts.find(h => h.id === session?.hostId);
+                            if (shown && target) connect(target, newRequestId(), undefined, null, id);
+                          }}
+                          onSelectShell={value => {
+                            if (shells.some(s => s.id === value)) changeFiles(id, {shell: value === id ? null : byId.get(value)?.workspaceId || value});
+                          }}
+                          autoFocus={visibleShell(group?.focus) === id && (shown || projected.has(id))}
+                          onBroadcastInput={broadcastInput}
+                          onToggleBroadcast={toggleBroadcast}
                           onEnd={sessionEnded}
                           onMissing={onMissing}
                           onRevoked={onRevoked}
                           onStreamState={streamState}
-                          inputHandlers={inputHandlers}
-                        />
+                          terminalActions={terminalActions}
+                        >
+                          {fontControls(id)}
+                        </SessionPane>
                       )}
                       {drop?.paneId === id && (
                         <div
@@ -1608,10 +1746,10 @@ export default function Terminals({ owner, active }) {
                         />
                       )}
                     </section>
-                  </Fragment>
                 );
               }),
             )}
+          </div>
           </div>
         </>
       </div>
@@ -1625,16 +1763,31 @@ export default function Terminals({ owner, active }) {
         <TabActions
           menu={menu}
           group={menuGroup}
+          shellId={menuShell}
+          mobileFontControls={fontControls(menuShell, true)}
           canDuplicate={Boolean(duplicateHost) && !connectingHost}
           canShare={Boolean(byId.get(menuGroup.focus)) && !byId.get(menuGroup.focus)?.recovering}
           onShare={() => {
             setLayout((old) => ({ ...old, active: menuGroup.id }));
-            setSharingId(menuGroup.focus);
+            setSharingId(menuShell);
           }}
-          onTmux={inputHandlers.current.has(menuGroup.focus)
+          editorOpen={Boolean(byId.get(menuGroup.focus)?.files?.open)}
+          onEditorCommand={command => {
+            setLayout(old => ({...old, active: menuGroup.id}));
+            terminalActions.current.get(menuGroup.focus)?.editorCommand(command);
+          }}
+          onFiles={terminalActions.current.has(menuGroup.focus) ? () => {
+            setLayout(old => ({ ...old, active: menuGroup.id }));
+            changeFiles(menuGroup.focus, {open: !byId.get(menuGroup.focus)?.files?.open});
+          } : undefined}
+          onUploadImage={terminalActions.current.has(menuShell) ? () => {
+            setLayout(old => ({ ...old, active: menuGroup.id }));
+            terminalActions.current.get(menuShell)?.chooseImage();
+          } : null}
+          onTmux={terminalActions.current.has(menuShell)
             ? key => {
               setLayout(old => ({ ...old, active: menuGroup.id }));
-              inputHandlers.current.get(menuGroup.focus)?.(Uint8Array.of(2, key.charCodeAt(0)));
+              terminalActions.current.get(menuShell)?.sendTmuxKey(key);
             }
             : null}
           onDismiss={dismissMenu}
@@ -1663,10 +1816,7 @@ export default function Terminals({ owner, active }) {
               ),
             }))
           }
-          onClose={() => {
-            setCloseError("");
-            setEnding(menuGroup.focus);
-          }}
+          onClose={() => requestClose(menuGroup.focus)}
         />
       )}
       {choosing && (
@@ -1785,7 +1935,7 @@ export default function Terminals({ owner, active }) {
           hosts={hosts}
           machines={machines}
           onSaved={async (host) => {
-            if (!settings.id && folders.some((f) => f.id === folderId)) {
+            if (!settings.id && host.groupId !== folderId && folders.some((f) => f.id === folderId)) {
               try {
                 await axios.patch(
                   "/api/ssh-hosts/" + encodeURIComponent(host.id) + "/group",
@@ -1814,7 +1964,7 @@ export default function Terminals({ owner, active }) {
       {rename && (
         <Dialog
           opened={active}
-          title={rename.workspace ? "Rename workspace" : "Rename tab"}
+          title={rename.paneId ? "Rename pane" : rename.workspace ? "Rename workspace" : "Rename tab"}
           onClose={() => setRename(null)}
         >
           <form className="space-y-4" onSubmit={saveRename}>
@@ -1872,6 +2022,7 @@ export default function Terminals({ owner, active }) {
                   challenge.requestId,
                   challenge,
                   challenge.missingId,
+                  challenge.panelId,
                 )
               }
             >

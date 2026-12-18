@@ -330,6 +330,7 @@ pub(crate) async fn after_primary(
         )
             .into_response());
     }
+    crate::login_backoff::finish(app, user).await?;
     Ok(with_cookie(
         success,
         issue_session(app, h, &id.to_hex()).await?,
@@ -422,6 +423,7 @@ async fn verify(
     Json(p): Json<Challenge>,
 ) -> ApiResult<Response> {
     check_origin(&h, &Method::POST)?;
+    app.auth_limits.second_factor(&h)?;
     let _guard = app.account_lifecycle.read().await;
     let (id, raw) = p.challenge.split_once('.').ok_or_else(invalid)?;
     let id = ObjectId::parse_str(id).map_err(|_| invalid())?;
@@ -454,7 +456,16 @@ async fn verify(
     {
         return Err(invalid());
     }
-    consume(&app, id, &row, &p.code, Action::Login(&hash)).await?;
+    crate::login_backoff::allowed(&user)?;
+    if let Err(error) = consume(&app, id, &row, &p.code, Action::Login(&hash)).await {
+        if error.status == StatusCode::UNAUTHORIZED {
+            let delay = crate::login_backoff::failed(&app, &user).await?;
+            drop(_guard);
+            tokio::time::sleep(delay).await;
+        }
+        return Err(error);
+    }
+    crate::login_backoff::finish(&app, &user).await?;
     Ok(with_cookie(
         json!({"msg":"success"}),
         issue_session(&app, &h, &id.to_hex()).await?,
@@ -507,21 +518,9 @@ pub(crate) async fn require_session_for_deletion(
     h: &HeaderMap,
     id: ObjectId,
 ) -> ApiResult<()> {
-    if app
-        .collection(RECORDS)
-        .count_documents(doc! {"_id":id,"enabled":true})
-        .await?
-        > 0
-    {
-        check_origin(h, &Method::POST)?;
-        if super::user_id(app, &super::token(h, app)).await?.as_deref()
-            != Some(id.to_hex().as_str())
-        {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "Sign in to this account to confirm deletion.",
-            ));
-        }
+    check_origin(h, &Method::DELETE)?;
+    if super::user_id(app, &super::token(h, app)).await?.as_deref() != Some(id.to_hex().as_str()) {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED,"Sign in to this account to confirm deletion."));
     }
     Ok(())
 }

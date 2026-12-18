@@ -136,17 +136,7 @@ fn metadata(headers: &HeaderMap) -> Document {
     } else {
         "Desktop"
     };
-    let ip = [
-        "cf-connecting-ip",
-        "x-real-ip",
-        "x-client-ip",
-        "x-forwarded-for",
-    ]
-    .iter()
-    .find_map(|name| headers.get(*name).and_then(|v| v.to_str().ok()))
-    .and_then(|v| v.split(',').next())
-    .unwrap_or("Unknown IP")
-    .trim();
+    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).unwrap_or("Unknown IP");
     doc! {"browser": browser, "os": os, "device_type": kind, "device_name": format!("{browser} on {os}"), "ip": ip, "user_agent": ua}
 }
 
@@ -180,15 +170,23 @@ pub async fn signin(
     if user_id(&app, &token(&headers, &app)).await?.is_some() {
         return Ok(Json(json!({"msg":"success"})).into_response());
     }
+    app.auth_limits.signin(&headers, &username)?;
     let user = app
         .collection("users")
         .find_one(doc! {"username": &username,"account_deletion":{"$exists":false}})
-        .await?
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "incorrect username"))?;
-    let valid = crate::domain::accounts::verify_password(&user, password).await?;
+        .await?;
+    let valid = crate::domain::accounts::verify_login(user.as_ref(), password).await?;
     if !valid {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "incorrect password"));
+        let delay = match &user {
+            Some(user) => crate::login_backoff::failed(&app, user).await?,
+            None => app.missing_accounts.failed(&username),
+        };
+        drop(_lifecycle);
+        tokio::time::sleep(delay).await;
+        return Err(ApiError::bad_request("Invalid username or password."));
     }
+    let user = user.ok_or_else(ApiError::unauthenticated)?;
+    crate::login_backoff::allowed(&user)?;
     two_factor::after_primary(&app,&headers,&user,json!({"msg":"success"})).await
 }
 
@@ -280,15 +278,22 @@ pub async fn revoke_other_sessions(
     let current = token(&headers, &app);
     let owner = user_id(&app, &current).await?
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "User not logged in"))?;
+    let id = ObjectId::parse_str(&owner).map_err(|_| ApiError::unauthenticated())?;
+    app.collection("users").update_one(doc!{"_id":id},doc!{"$unset":{"failed_attempts":"","soft_lock_until":""}}).await?;
+    let revoked = revoke_except(app.as_ref(), &owner, &current).await?;
+    Ok(Json(json!({"revoked":revoked})))
+}
+
+pub(crate) async fn revoke_except(app: &App, owner: &str, current: &str) -> ApiResult<u64> {
     let sessions = app.collection("user_sessions");
     let result = sessions.update_many(
-        doc! {"user_id": &owner, "_id": {"$ne": &current}, "revoked_at": Bson::Null},
+        doc! {"user_id": owner, "_id": {"$ne": current}, "revoked_at": Bson::Null},
         doc! {"$set": {"revoked_at": DateTime::now()}},
     ).await?;
 
     // Look up only connected devices. A new login concurrent with the bulk
     // update still has a valid token and must keep its socket.
-    let live = app.realtime.other_session_tokens(&owner, &current);
+    let live = app.realtime.other_session_tokens(owner, current);
     if !live.is_empty() {
         let mut revoked = sessions.find(doc! {"user_id": owner, "_id": {"$in":live}, "revoked_at":{"$ne":Bson::Null}})
             .projection(doc! {"_id":1}).await?;
@@ -296,7 +301,7 @@ pub async fn revoke_other_sessions(
             if let Ok(token) = session.get_str("_id") { app.realtime.disconnect_session(token); }
         }
     }
-    Ok(Json(json!({"revoked":result.modified_count})))
+    Ok(result.modified_count)
 }
 
 pub async fn revoke_session(
@@ -350,7 +355,8 @@ pub async fn renew_session(
         "/api/auth/signin" | "/api/auth/2fa/enroll" | "/api/auth/2fa/verify" |
         "/api/auth/2fa/confirm" | "/api/auth/2fa/recovery" | "/api/auth/2fa/disable" | "/api/auth/secret-access"
     );
-    let _lifecycle = if path.starts_with("/api/") && !guarded_auth
+    let changing_password = matches!((request.method(),path), (&axum::http::Method::PATCH,"/api/auth/password") | (&axum::http::Method::PUT,"/api/auth/settings/password"));
+    let _lifecycle = if !changing_password && path.starts_with("/api/") && !guarded_auth
         && !deletion && !value.is_empty()
         && user_id(&app, &value).await.ok().flatten().is_some()
     { Some(app.account_lifecycle.read().await) } else { None };

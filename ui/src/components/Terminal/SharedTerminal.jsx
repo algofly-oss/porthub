@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { IconCheck, IconChevronDown, IconCopy, IconExternalLink, IconPlugConnected, IconPlugConnectedX, IconTerminal2, IconUsers, IconUserMinus } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { attachTouchScroll } from "@/components/User/components/Terminals/touch-scroll.mjs";
 import EndShellButton from "./EndShellButton";
 import { Menu } from "@/components/ui/menu";
 import HistoryPanel from "./HistoryPanel";
@@ -63,6 +64,7 @@ export default function SharedTerminal({ invitation, embedded = false, machineId
   const management=useTerminalManagement(sessionId,status==="Connected");
 
   useEffect(() => {
+    const gestures = new AbortController();
     let alive = true, instance, observer, resizeFrame, wheelSurface, wheelListener;
     // Use the published browser bundles: the current production minifier breaks
     // xterm 6's ESM lifecycle helpers, although development builds work.
@@ -75,6 +77,9 @@ export default function SharedTerminal({ invitation, embedded = false, machineId
         allowProposedApi: false,
       });
       const fit = new FitAddon(); instance.loadAddon(fit); instance.open(container.current);
+      attachTouchScroll(instance, container.current, {
+        signal: gestures.signal, canControl: () => !permission.current,
+      });
       wheelSurface=container.current;
       wheelListener=event=>{
         if(permission.current && connection.current?.readyState===WebSocket.OPEN && event.deltaY<0 && !historyVisible.current){
@@ -124,7 +129,7 @@ export default function SharedTerminal({ invitation, embedded = false, machineId
       });
       terminal.current = instance; setReady(true);
     }).catch(() => { if (alive) setError("The terminal could not load. Reload this page to try again."); });
-    return () => { alive = false; cancelAnimationFrame(resizeFrame); observer?.disconnect(); wheelSurface?.removeEventListener("wheel",wheelListener,true); clearTimeout(history.current.timer); terminal.current = null; instance?.dispose(); };
+    return () => { alive = false; gestures.abort(); cancelAnimationFrame(resizeFrame); observer?.disconnect(); wheelSurface?.removeEventListener("wheel",wheelListener,true); clearTimeout(history.current.timer); terminal.current = null; instance?.dispose(); };
   }, []);
 
   useEffect(() => {

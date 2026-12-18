@@ -111,6 +111,8 @@ cannot substitute for the machine credential. Retirement returns the existing
 
 | Route | Behavior |
 | --- | --- |
+| `/api/machines/client/downloads/releases` | Catalog using `X-PortHub-Machine-Id` and `X-PortHub-Machine-Token` request headers |
+| `/api/machines/client/downloads/agent/{target}` | Native binary using the same credential headers |
 | `/api/machines/{id}/{token}/downloads/releases` | Versioned JSON catalog from the latest complete release metadata |
 | `/api/machines/{id}/{token}/downloads/agent/{target}` | Native binary with attachment filename, SHA256 and release headers |
 | `/api/machines/{id}/{token}/downloads/rathole/{target}` | Compatibility URL serving the native binary with existing Rathole headers |

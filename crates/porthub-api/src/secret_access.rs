@@ -26,7 +26,7 @@ async fn method(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult<Json<Val
 struct Proof { scope: String, proof: String }
 fn parse_scope(scope: &str) -> ApiResult<(&str, ObjectId)> {
     let (kind, id) = scope.split_once(':').ok_or_else(|| ApiError::bad_request("Invalid credential scope."))?;
-    if !matches!(kind, "machine" | "ssh-host") { return Err(ApiError::bad_request("Invalid credential scope.")); }
+    if !matches!(kind, "machine" | "ssh-host" | "inference-gateway") { return Err(ApiError::bad_request("Invalid credential scope.")); }
     let id = ObjectId::parse_str(id).map_err(|_| ApiError::bad_request("Invalid credential scope."))?;
     if scope != format!("{kind}:{}", id.to_hex()) { return Err(ApiError::bad_request("Invalid credential scope.")); }
     Ok((kind,id))
@@ -36,9 +36,16 @@ async fn unlock(State(app): State<Arc<App>>, h: HeaderMap, Json(p): Json<Proof>)
     let (kind,id) = parse_scope(&p.scope)?;
     let _guard = app.account_lifecycle.write().await;
     let user = auth::current_user(&app, &h).await?;
-    let collection = if kind == "machine" {"machines"} else {"registered_ssh_credentials"};
-    if app.collection(collection).find_one(doc! {"_id":id,"user_id":user.get("_id")}).projection(doc! {"_id":1}).await?.is_none() {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "Host not found."));
+    if kind == "inference-gateway" {
+        // The inference executor enforces gateway ownership on each disclosure.
+        if user.get_str("role") != Ok("admin") {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "Administrator access required"));
+        }
+    } else {
+        let collection = if kind == "machine" {"machines"} else {"registered_ssh_credentials"};
+        if app.collection(collection).find_one(doc! {"_id":id,"user_id":user.get("_id")}).projection(doc! {"_id":1}).await?.is_none() {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "Host not found."));
+        }
     }
     auth::two_factor::disclosure_proof(&app, &user, p.proof).await?;
     let (_, policy) = auth::two_factor::disclosure_policy(&app, &user).await?;

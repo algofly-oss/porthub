@@ -78,8 +78,40 @@ const { launchBrowser } = require("./browser.cjs");
     assert.deepEqual(await fresh.page.evaluate(()=>window.localWrites),[]);
     assert.equal(await fresh.page.evaluate(()=>localStorage.length),0);
     assert.equal(records.terminals.state.layout.sessionRefs[0].workspaceId,originalWorkspace);
-    assert.deepEqual(errors,[]);
     await fresh.page.screenshot({path:"/tmp/ph-account-sync-mobile.png"});
+    // Hold a replacement shell open long enough to cancel from the existing tab.
+    let finishOpen;
+    const opening = new Promise(resolve => { finishOpen = resolve; });
+    await fresh.page.route("**/api/ssh-sessions", async route => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await opening;
+      await route.fulfill({ json: { id: "late-shell", hostId: "host", workspaceId: originalWorkspace } });
+    });
+    await fresh.page.route("**/api/ssh-sessions/late-shell", route => route.fulfill({status:204}));
+    const reopening = fresh.page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname === "/api/ssh-sessions");
+    live = [];
+    streams.at(-1).close({code:1011, reason:"Broker restarted"});
+    await reopening;
+    const tab = fresh.page.getByRole("tab", {name:"Shared work",exact:true});
+    assert.equal(await tab.getAttribute("aria-busy"), "true");
+    await tab.locator("svg").waitFor();
+    await fresh.page.getByText("Reopening SSH session…",{exact:true}).waitFor();
+    const header = fresh.page.locator("[data-ssh-header]");
+    assert.equal(await header.getByRole("button",{name:/cancel connection/i}).count(),0);
+    const gap = await header.evaluate(el => {
+      const strip = el.querySelector('[role="tablist"]');
+      return el.querySelector('[aria-label="New terminal"]').getBoundingClientRect().left -
+        strip.lastElementChild.getBoundingClientRect().right -
+        parseFloat(getComputedStyle(strip).columnGap);
+    });
+    assert(Math.abs(gap) < 1, "New terminal uses the same gap as neighboring tabs");
+    await header.getByRole("button",{name:"Close Luna session",exact:true}).click();
+    await tab.waitFor({state:"detached"});
+    const discarded = fresh.page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/late-shell"));
+    finishOpen();
+    await discarded;
+    assert.equal(await header.getByRole("tab").count(),1);
+    assert.deepEqual(errors,[]);
     console.log("PASS desktop/mobile handoff, rename sync, normal-close recovery, fresh-browser restart recovery and no localStorage writes");
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

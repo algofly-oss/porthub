@@ -28,3 +28,13 @@ pub async fn shutdown_signal() {
     }
     let _ = tokio::signal::ctrl_c().await;
 }
+
+/// A read-only diagnostic for the actual runtime, before opening any listeners.
+pub fn report_worker_count() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--worker-count")) || args.next().is_some() {
+        return false;
+    }
+    println!("{}", tokio::runtime::Handle::current().metrics().num_workers());
+    true
+}

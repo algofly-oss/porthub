@@ -2,6 +2,41 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { checkPresence, checkDrops } = require("./terminal-drop-presence.cjs");
 const { launchBrowser } = require("./browser.cjs");
+async function pickImage(page) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload image", exact: true }).click();
+  await (await chooser).setFiles({ name: "photo.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) });
+}
+
+// A fullscreen program redraws its status line at the last row of the negotiated PTY.
+function acknowledgeLayout(ws, message) {
+  ws.send(JSON.stringify({ type: "size", cols: message.cols, rows: message.rows }));
+  ws.send(Buffer.from(`\x1b[2J\x1b[H\x1b[${message.rows};1Hkeyboard-test-status`));
+}
+
+async function checkKeyboardResize(page, stream) {
+  stream.send(Buffer.from("\x1b[?1049h"));
+  // On mobile the software keyboard may change only the visual viewport.
+  const setKeyboard = open => page.evaluate(open => {
+    if (open) Object.defineProperty(visualViewport, "height", { configurable: true, value: 550 });
+    else delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event("resize"));
+  }, open);
+  const checkStatus = async minimumRows => {
+    await page.waitForFunction(minimum => {
+      const rows = [...document.querySelectorAll(".xterm-rows > div")];
+      return rows.length > minimum && rows.at(-1)?.textContent.includes("keyboard-test-status") &&
+        rows.filter(row => row.textContent.includes("keyboard-test-status")).length === 1;
+    }, minimumRows);
+    return page.locator(".xterm-rows > div").count();
+  };
+  await setKeyboard(true);
+  const small = await checkStatus(0);
+  await setKeyboard(false);
+  await checkStatus(small);
+  stream.send(Buffer.from("\x1b[?1049l"));
+}
+
 (async () => {
   const base = new URL(process.env.PORTHUB_TEST_UI_URL);
   assert(["127.0.0.1", "localhost"].includes(base.hostname));
@@ -99,10 +134,18 @@ const { launchBrowser } = require("./browser.cjs");
         await route.fulfill({ json: json ?? {} });
       });
       let ownerStream, ownerInput = "", ownerSizes = 0, guestSizes = 0;
+      let keyboardTest = false;
       await page.routeWebSocket("**/api/ssh-sessions/*/stream", (ws) => {
         ownerStream = ws;
-        ws.onMessage(m => { if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString(); else if (JSON.parse(m).type === "resize") ownerSizes++; });
-        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, participantId: "owner-viewer" }));
+        ws.onMessage(m => {
+          if (typeof m !== "string" || !m.startsWith("{")) ownerInput += m.toString();
+          else {
+            const frame = JSON.parse(m);
+            if (frame.type === "resize") ownerSizes++;
+            if (keyboardTest && frame.type === "update_viewport") acknowledgeLayout(ws, frame);
+          }
+        });
+        ws.send(JSON.stringify({ type: "ready", cols: 100, rows: 30, replay: false, viewportUpdates: true, participantId: "owner-viewer" }));
         ws.send(Buffer.from("Ready $ "));
       });
       await page.goto(new URL("home?view=terminals", base).href);
@@ -121,6 +164,17 @@ const { launchBrowser } = require("./browser.cjs");
       await page.locator(".xterm-screen").click();
       await page.waitForTimeout(100);
       assert(ownerSizes > beforeOwnerHover, "Click claims owner viewport dimensions");
+      const ownerImagePath = "/tmp/.porthub-paste-owner/photo.png";
+      await page.route("**/api/ssh-sessions/session/image", async route => {
+        assert.equal(route.request().method(), "POST");
+        assert.equal(route.request().headers()["content-type"], "image/png");
+        assert.deepEqual(route.request().postDataBuffer(), Buffer.from([1, 2, 3]));
+        await route.fulfill({ json: { path: ownerImagePath } });
+      });
+      await page.getByRole("button", { name: "Miro terminal actions" }).click();
+      await pickImage(page);
+      for (let i = 0; i < 100 && !ownerInput.includes(ownerImagePath); i++) await page.waitForTimeout(25);
+      assert(ownerInput.includes(ownerImagePath), "The owner's picker pastes into its terminal");
       await checkPresence(page, ownerStream, "owner-viewer", capture);
       await checkDrops(page, "/api/ssh-sessions/session/files", () => ownerInput, true, capture);
       const originalGrid = await screen.boundingBox();
@@ -134,6 +188,11 @@ const { launchBrowser } = require("./browser.cjs");
         const grid = document.querySelector(".xterm-screen")?.getBoundingClientRect();
         return grid && grid.width === width && grid.height === height;
       }, originalGrid);
+      if (width === 402) {
+        keyboardTest = true;
+        await checkKeyboardResize(page, ownerStream);
+        keyboardTest = false;
+      }
       const dragPreview = await tab.evaluate(el => {
         const dataTransfer = new DataTransfer();
         let preview;
@@ -302,6 +361,10 @@ const { launchBrowser } = require("./browser.cjs");
             return;
           }
           const message = JSON.parse(m);
+          if (message.type === "update_viewport") {
+            if (keyboardTest) acknowledgeLayout(ws, message);
+            return;
+          }
           if (message.type === "resize") {
             guestSizes++;
             assert(message.cols > 0 && message.rows > 0);
@@ -313,7 +376,7 @@ const { launchBrowser } = require("./browser.cjs");
             type: "join",
             clientToken: "ephemeral-test",
           });
-          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24, participantId: "person" }));
+          ws.send(JSON.stringify({ type: "ready", cols: 90, rows: 24, viewportUpdates: true, participantId: "person" }));
           ws.send(Buffer.from("Live terminal output"));
         });
       });
@@ -370,10 +433,22 @@ const { launchBrowser } = require("./browser.cjs");
       if (permission === "control") {
         await guest.waitForTimeout(200);
         assert.equal(imageUploads, 1);
+        await guest.getByRole("button", { name: "Actions", exact: true }).click();
+        await pickImage(guest);
+        for (let i = 0; i < 100 && inputText.split(imagePath).length < 3; i++) await guest.waitForTimeout(25);
+        assert.equal(imageUploads, 2);
+        assert.equal(inputText.split(imagePath).length - 1, 2, "Both clipboard and picker paste the staged image");
         assert(inputText.includes(imagePath), "Paste inserts the staged image reference into the shared terminal");
       } else {
+        assert.equal(await guest.getByRole("button", { name: "Actions", exact: true }).count(), 0);
+        assert.equal(await guest.locator('input[type="file"]').count(), 0);
         assert.equal(imageUploads, 0);
         assert.equal(inputs, 0);
+      }
+      if (width === 402) {
+        keyboardTest = true;
+        await checkKeyboardResize(guest, guestStream);
+        keyboardTest = false;
       }
       await checkPresence(guest, guestStream, "person", capture);
       await checkDrops(guest, guestPath + "/files", () => inputText, permission === "control", capture, "ephemeral-test");

@@ -461,6 +461,7 @@ async fn installer_handoff_is_scoped_to_one_matching_enrollment_and_keeps_tokens
         token: "adoption-secret-must-not-leak".into(),
         account_email: None,
         fallback_servers: options.fallback_servers.clone(),
+        tunnel_pin: None,
         setup_overrides: std::collections::BTreeMap::from([(
             "service_domain".into(),
             "requested.example".into(),

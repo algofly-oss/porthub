@@ -78,7 +78,10 @@ async fn native_private_enrollment_preserves_address_claims_once_and_syncs_issue
         case.status("GET",&link,"",json!(null),StatusCode::FORBIDDEN).await?;
         let response=case.status("POST","/api/access/private/sync","",json!({"peer_id":peer,"token":credentials["token"],"fingerprint":vec!["AB";32].join(":"),"instance":"native-instance-0123456789"}),StatusCode::OK).await?;
         ensure!(response["snapshot"]["peers"].as_array().unwrap().len()==1);
-        case.status("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),StatusCode::CONFLICT).await?;
+        case.status("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),StatusCode::FORBIDDEN).await?;
+        let grant=case.status("POST","/api/auth/secret-access",&cookie,json!({"scope":format!("machine:{id}"),"proof":"Original-Password1!"}),StatusCode::OK).await?;
+        let (status,_,_)=case.call("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),&[("x-porthub-secret-access",grant["token"].as_str().unwrap())]).await?;
+        ensure!(status==StatusCode::CONFLICT);
         let path=format!("/api/access/private/peers/{peer}/hostname");
         ensure!(case.status("PUT",&path,&cookie,json!({"hostname":"new-studio"}),StatusCode::OK).await?["hostname"]=="new-studio");
         ensure!(case.status("PUT",&path,&cookie,json!({}),StatusCode::OK).await?["hostname"]=="luna");
@@ -112,7 +115,8 @@ async fn reissued_tickets_and_revoked_issuers_cannot_redeem_old_private_capabili
         // A pending legacy Go ticket remains readable without an epoch field.
         let legacy=ObjectId::new();let peer=format!("{owner}:{legacy}");let ticket="legacy-private-ticket-0123456789abcdef";
         case.app.collection("machines").insert_one(doc!{"_id":legacy,"user_id":owner,"name":"Legacy","token":"legacy-public-token"}).await?;
-        case.app.collection("private_peers").insert_one(doc!{"_id":&peer,"workspace_id":owner,"machine_id":legacy,"owner_id":owner,"enabled":true,"ip":"10.203.0.222"}).await?;
+        let legacy_ip=if first["ip"]=="10.203.0.222" {"10.203.0.223"} else {"10.203.0.222"};
+        case.app.collection("private_peers").insert_one(doc!{"_id":&peer,"workspace_id":owner,"machine_id":legacy,"owner_id":owner,"enabled":true,"ip":legacy_ip}).await?;
         case.app.collection("private_install_tickets").insert_one(doc!{"_id":token_digest(ticket),"peer_id":&peer,"created_by":owner,"consumed_at":Bson::Null,"expires_at":DateTime::from_millis(DateTime::now().timestamp_millis()+60000)}).await?;
         let redeemed=case.status("POST","/api/access/private/bootstrap","",json!({"ticket":ticket}),StatusCode::OK).await?;
         ensure!(redeemed["peer_id"]==peer);

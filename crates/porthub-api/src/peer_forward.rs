@@ -102,6 +102,7 @@ pub fn router() -> Router<Arc<App>> {
 }
 async fn start(
     State(app): State<Arc<App>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     Query(request): Query<Request>,
     ws: WebSocketUpgrade,
@@ -111,6 +112,9 @@ async fn start(
     }
     let (id, token) = credential(&headers)?;
     let source = machine_client::authenticate(&app, &id, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &source)
+        .await?;
     let permit = policy::resolve(&app, &source, &request).await?;
     permit.check(&app, &token).await?;
     let ticket = Uuid::new_v4();
@@ -219,11 +223,15 @@ async fn relay(
 async fn claim(
     State(app): State<Arc<App>>,
     Path(ticket): Path<Uuid>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let (id, token) = credential(&headers)?;
     let machine = machine_client::authenticate(&app, &id, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &machine)
+        .await?;
     let missing = || {
         ApiError::new(
             StatusCode::NOT_FOUND,

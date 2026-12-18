@@ -11,6 +11,27 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+/// Legacy agents put credentials in the query. If a new client sends
+/// credential headers, require a complete, unambiguous pair.
+pub(crate) fn credential_query(
+    mut query: HashMap<String, String>, headers: &HeaderMap, private_peer: bool,
+) -> ApiResult<HashMap<String, String>> {
+    let (id, id_header) = if private_peer { ("peer_id", "x-porthub-peer-id") }
+        else { ("machine_id", "x-porthub-machine-id") };
+    let token_header = "x-porthub-machine-token";
+    if headers.contains_key(id_header) || headers.contains_key(token_header) {
+        for (field, header) in [(id, id_header), ("token", token_header)] {
+            let mut values = headers.get_all(header).iter();
+            let value = values.next().and_then(|v| v.to_str().ok()).unwrap_or("");
+            if value.is_empty() || values.next().is_some() || query.get(field).is_some_and(|v| v != value) {
+                return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Invalid client credentials"));
+            }
+            query.insert(field.to_owned(), value.to_owned());
+        }
+    }
+    Ok(query)
+}
+
 fn should_auto_update(
     version: &str,
     latest: &str,
@@ -160,7 +181,7 @@ impl View<'_> {
                 .headers
                 .get("x-forwarded-proto")
                 .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.split(',').next())
+                .filter(|v| v.parse::<std::net::IpAddr>().is_ok())
                 .map(str::trim)
                 .filter(|v| *v == "https")
                 .unwrap_or("http");
@@ -377,7 +398,7 @@ pub fn version(machine: &Document, connections: &[Document]) -> String {
             value
         })
         .collect();
-    let payload = json!({"machine_id":store::id(machine.get("_id")),"token":super::inventory::default_field(machine,"token",json!("")),
+    let payload = json!({"machine_id":store::id(machine.get("_id")),"token":generated::tunnel_secret(machine),
         "enabled":machine.get_bool("enabled")!=Ok(false),
         "client_setup_rathole_server_address":store::string(machine,"client_setup_rathole_server_address").trim(),"connections":connections});
     format!("{:x}", Sha256::digest(canonical_json(payload).as_bytes()))
@@ -449,7 +470,7 @@ pub fn render(
         }
         lines.extend([
             format!("[client.services.{}]", generated::service_key(connection)),
-            format!("token = {}", quote(store::string(machine, "token"))),
+            format!("token = {}", quote(generated::tunnel_secret(machine))),
             format!("local_addr = {}", quote(&local_address(connection))),
             String::new(),
         ]);
@@ -540,13 +561,13 @@ async fn sync_inner(
     let observed = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
+        .filter(|v| v.parse::<std::net::IpAddr>().is_ok())
         .unwrap_or("")
         .trim();
     let public_ip = [
+        observed,
         input.public_ip.trim(),
         store::string(machine, "public_ip"),
-        observed,
     ]
     .into_iter()
     .find(|s| !s.is_empty())
@@ -631,6 +652,24 @@ async fn sync_inner(
         .map_err(|_| ApiError::bad_request("Invalid machine id"))?;
     // Credential/enable/delete conditions close the race with browser revocation.
     let mut filter = doc! {"_id":id,"token":machine.get("token"),"enabled":{"$ne":false},"deletion_pending":{"$ne":true}};
+    // Claim and renew in the same atomic write that publishes machine presence.
+    // A competing request can never overwrite the winner's hostname or addresses.
+    let session = crate::device::session_id(headers);
+    if machine.contains_key("device_key") && session.is_none() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Agent session required"));
+    }
+    crate::device::check_session(machine, session)?;
+    filter.insert("device_key", machine.get("device_key").cloned().unwrap_or(Bson::Null));
+    let mut allowed = vec![
+        doc! {"agent_session_until":{"$exists":false}},
+        doc! {"agent_session_until":{"$lte":now}},
+    ];
+    if let Some(session) = session {
+        allowed.push(doc! {"agent_session":session});
+        set.insert("agent_session", session);
+        set.insert("agent_session_until", DateTime::from_millis(now.timestamp_millis()+crate::device::LEASE_MS));
+    }
+    filter.insert("$or", allowed);
     if legacy {
         filter.remove("enabled");
     }
@@ -661,11 +700,12 @@ async fn sync_inner(
     }
     // Report a concurrent disable accurately: a deletion header would cause an
     // installed client to uninstall itself instead of waiting to be re-enabled.
-    if legacy {
-        authenticate_legacy(app, &id.to_hex(), store::string(machine, "token")).await?;
+    let current = if legacy {
+        authenticate_legacy(app, &id.to_hex(), store::string(machine, "token")).await?
     } else {
-        authenticate(app, &id.to_hex(), store::string(machine, "token")).await?;
-    }
+        authenticate(app, &id.to_hex(), store::string(machine, "token")).await?
+    };
+    crate::device::check_session(&current, session)?;
     Err(ApiError::new(
         StatusCode::CONFLICT,
         "Machine configuration changed; retry synchronization",
@@ -699,6 +739,7 @@ pub async fn private_ips(app: &App, machine: &Document) -> ApiResult<Vec<String>
 
 pub fn control_headers(app: &App, machine: &Document) -> HeaderMap {
     let mut headers = HeaderMap::new();
+    headers.insert("x-porthub-credential-headers", axum::http::HeaderValue::from_static("1"));
     let latest_client_version = app.client_version();
     for (key, value) in [
         (

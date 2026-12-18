@@ -33,6 +33,7 @@ impl ForwardError {
 
 struct Upload {
     inner: Body,
+    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     complete: Option<tokio::sync::oneshot::Sender<()>>,
 }
 impl hyper::body::Body for Upload {
@@ -42,6 +43,15 @@ impl hyper::body::Body for Upload {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        use std::future::Future;
+        if self.deadline.as_mut().is_some_and(|timer| timer.as_mut().poll(cx).is_ready()) {
+            self.deadline = None;
+            self.inner = Body::empty();
+            self.complete.take();
+            return Poll::Ready(Some(Err(axum::Error::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut, "upload deadline exceeded",
+            )))));
+        }
         let result = Pin::new(&mut self.inner).poll_frame(cx);
         if matches!(result, Poll::Ready(None)) || self.inner.is_end_stream() {
             if let Some(complete) = self.complete.take() {
@@ -72,6 +82,7 @@ pub struct HttpProxy {
     target: Target,
     clients: ProxyPool,
     access: Option<Arc<crate::public_access::Gate>>,
+    upload_timeout: Option<Duration>,
 }
 #[derive(Clone)]
 pub struct ProxyPool(Arc<Clients>);
@@ -120,6 +131,7 @@ impl HttpProxy {
         Self {
             target: Target::Unix(path),
             clients: ProxyPool::default(),
+            upload_timeout: None,
             access: None,
         }
     }
@@ -132,7 +144,9 @@ impl HttpProxy {
                 && uri.query().is_none(),
             "internal TCP proxy requires an HTTP origin without a path"
         );
-        Self::web(base, true, ProxyPool::default())
+        let mut proxy = Self::web(base, true, ProxyPool::default())?;
+        proxy.upload_timeout = None;
+        Ok(proxy)
     }
     pub fn web(base: &str, pass_host: bool, clients: ProxyPool) -> anyhow::Result<Self> {
         use base64::Engine;
@@ -168,6 +182,7 @@ impl HttpProxy {
                 authorization,
             },
             clients,
+            upload_timeout: Some(Duration::from_secs(30 * 60)),
             access: None,
         })
     }
@@ -213,6 +228,7 @@ impl HttpProxy {
         response_timeout: Duration,
         lease: Option<Arc<dyn Send + Sync>>,
     ) -> Result<Response<Body>, ForwardError> {
+        let start = tokio::time::Instant::now();
         let upgrade = is_upgrade(request.headers());
         let downstream = upgrade.then(|| hyper::upgrade::on(&mut request));
         let path = request
@@ -258,6 +274,9 @@ impl HttpProxy {
             .then(|| request.headers().get(header::UPGRADE).cloned())
             .flatten();
         strip_hop_headers(request.headers_mut());
+        if let Some(ip) = request.extensions().get::<crate::web_activity::ClientIp>().copied() {
+            ip.write(request.headers_mut());
+        }
         if let Some(protocol) = protocol {
             request.headers_mut().insert(
                 header::CONNECTION,
@@ -296,6 +315,8 @@ impl HttpProxy {
             parts,
             Body::new(Upload {
                 inner: body,
+                deadline: self.upload_timeout.filter(|_| complete.is_some())
+                    .map(|limit| Box::pin(tokio::time::sleep_until(start + limit))),
                 complete,
             }),
         );
@@ -306,17 +327,24 @@ impl HttpProxy {
             }
         };
         tokio::pin!(forwarding);
-        // Start the response-header deadline after upload completion. Long
-        // uploads stay streamed and configured five-minute API waits still fit.
-        let result = tokio::select! {
-            result=&mut forwarding=>Ok(result),
-            _=uploaded=>tokio::time::timeout(response_timeout,&mut forwarding).await,
+        // Limit the complete wait for upstream headers, including a stalled
+        // client upload. Response bodies and upgraded streams have no such cap.
+        let headers = async {
+            tokio::select! {
+                result = &mut forwarding => Ok(result),
+                _ = uploaded => tokio::time::timeout(response_timeout, &mut forwarding).await,
+            }
         };
-        let mut response = match result {
-            Ok(Ok(response)) => response,
-            Ok(Err(_)) => return Err(ForwardError::Transport),
-            Err(_) => return Err(ForwardError::ResponseTimeout),
+        let result = match self.upload_timeout {
+            Some(limit) => tokio::time::timeout_at(start + limit.max(response_timeout), headers)
+                .await.map_err(|_| ForwardError::ResponseTimeout)?,
+            None => headers.await,
         };
+        let mut response = result
+            .map_err(|_| ForwardError::ResponseTimeout)?
+            .map_err(|_| if self.upload_timeout.is_some_and(|limit| start.elapsed() >= limit) {
+                ForwardError::ResponseTimeout
+            } else { ForwardError::Transport })?;
         if response.status() == StatusCode::SWITCHING_PROTOCOLS {
             let Some(downstream) = downstream else {
                 return Err(ForwardError::Transport);
@@ -383,4 +411,27 @@ fn failure() -> Response<Body> {
         .status(StatusCode::BAD_GATEWAY)
         .body(Body::from("Upstream unavailable"))
         .unwrap()
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn virtual_host_stops_waiting_for_an_unfinished_upload() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let app = axum::Router::new().route("/", axum::routing::post(|_: axum::body::Bytes| async {}));
+            axum::serve(listener, app).await.unwrap();
+        });
+        let mut proxy = HttpProxy::web(&format!("http://{address}"), true, ProxyPool::default()).unwrap();
+        proxy.upload_timeout = Some(Duration::from_millis(150));
+        let stream = futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        let request = Request::post("/").body(Body::from_stream(stream)).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3),
+            proxy.try_forward(request, Duration::from_millis(100), None)).await.unwrap();
+        assert!(matches!(result, Err(ForwardError::ResponseTimeout)));
+        server.abort();
+    }
 }

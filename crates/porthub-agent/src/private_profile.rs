@@ -47,6 +47,7 @@ impl Profile {
             token: self.token.clone(),
             account_email: self.account_email.clone(),
             fallback_servers: self.fallback_servers.clone(),
+            tunnel_pin: None,
             setup_overrides: Default::default(),
             allow_insecure_http_for_tests: self.allow_insecure_http_for_tests,
         }

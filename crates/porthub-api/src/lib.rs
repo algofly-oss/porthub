@@ -1,3 +1,5 @@
+mod device;
+mod inference;
 pub mod private_changes;
 mod private_continuity;
 pub use private_continuity::fleet_command;
@@ -16,6 +18,9 @@ pub mod registered_ssh_transport;
 pub mod peer_forward;
 pub mod artifacts;
 pub mod auth;
+mod auth_limits;
+mod login_backoff;
+mod bot_defense;
 pub mod bootstrap;
 pub mod boards;
 pub mod config;
@@ -105,6 +110,9 @@ pub struct App {
     pub terminal_admission_fault: std::sync::atomic::AtomicBool,
     pub inventory_traffic: inventory_traffic::Cache,
     pub traffic_hover: traffic_hover::Cache,
+    pub(crate) bot_defense: bot_defense::Defense,
+    pub(crate) missing_accounts: login_backoff::MissingAccounts,
+    pub(crate) auth_limits: auth_limits::Limits,
     pub account_lifecycle: tokio::sync::RwLock<()>,
     pub private_relay: private_relay::Hub,
     pub proxy_capacity: application_proxy::Capacity,
@@ -124,6 +132,7 @@ pub struct App {
     pub connection_lock: tokio::sync::Mutex<()>,
     pub db: Database,
     pub http: reqwest::Client,
+    ping_sample: tokio::sync::Mutex<Option<(std::time::Instant, String)>>,
     pub gateway_origin: gateway_origin::OriginDiscovery,
     pub gateway_apply: Option<gateway_apply::Client>,
     pub ui: Option<porthub_runtime::proxy::HttpProxy>,
@@ -192,6 +201,9 @@ impl App {
             traffic_hover: Default::default(),
             private_enrollment_initialized: Default::default(),
             private_initialized: Default::default(),
+            bot_defense: Default::default(),
+            missing_accounts: Default::default(),
+            auth_limits: Default::default(),
             account_lifecycle: tokio::sync::RwLock::new(()),
             private_relay: Default::default(),
             proxy_capacity: Default::default(),
@@ -232,6 +244,7 @@ impl App {
                 .transpose()
                 .expect("validated gateway IPC socket"),
             config,
+            ping_sample: Default::default(),
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::none())
@@ -263,6 +276,7 @@ pub fn router(app: Arc<App>) -> Router {
     let depot=native_build_depot::router(app.native_build_depot.clone());
     Router::new()
         .merge(routes::router())
+        .merge(inference::router())
         .merge(auth::two_factor::router())
         .merge(auth::secret_access::router())
         .merge(docs::router())
@@ -285,8 +299,9 @@ pub fn router(app: Arc<App>) -> Router {
             auth::renew_session,
         ))
         .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(app.clone(),bot_defense::protect))
         .layer(axum::middleware::from_fn(http::private_api_cache))
-        .layer(axum::middleware::from_fn(http::cors))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), http::cors))
         .with_state(app)
         .merge(depot)
 }
@@ -294,9 +309,17 @@ pub fn router(app: Arc<App>) -> Router {
 async fn ping(
     axum::extract::State(app): axum::extract::State<Arc<App>>,
 ) -> Json<serde_json::Value> {
+    let mut cached = app.ping_sample.lock().await;
+    if let Some((when, latency)) = cached.as_ref() {
+        if when.elapsed() < std::time::Duration::from_secs(30) {
+            return Json(json!({"msg":"pong","latency":latency}));
+        }
+    }
     let start = std::time::Instant::now();
     let _ = app.http.get("https://google.com").send().await;
-    Json(json!({"msg":"pong","latency":format!("{:.3} ms",start.elapsed().as_secs_f64()*1000.0)}))
+    let latency = format!("{:.3} ms",start.elapsed().as_secs_f64()*1000.0);
+    *cached = Some((std::time::Instant::now(),latency.clone()));
+    Json(json!({"msg":"pong","latency":latency}))
 }
 
 async fn fallback(

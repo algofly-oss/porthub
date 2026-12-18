@@ -1,3 +1,4 @@
+use crate::device::DeviceBody;
 use crate::{
     domain::{
         enrollment, private_names, private_policy,
@@ -5,7 +6,6 @@ use crate::{
         workspaces::token_digest,
     },
     error::{ApiError, ApiResult},
-    input::ApiBody,
     store, App,
 };
 use axum::{
@@ -185,7 +185,10 @@ fn notification_cursor(workspace: uuid::Uuid, peer: uuid::Uuid) -> uuid::Uuid {
     uuid::Uuid::from_u128(workspace.as_u128() ^ peer.as_u128())
 }
 
-async fn changes(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult<Response> {
+async fn changes(
+    State(app): State<Arc<App>>,
+    DeviceBody(raw, proof): DeviceBody,
+) -> ApiResult<Response> {
     #[derive(serde::Deserialize)]
     struct Request { peer_id: String, token: String, instance: String, since: String }
     let r: Request = serde_json::from_value(raw).map_err(|_| ApiError::bad_request("Invalid private change cursor"))?;
@@ -193,6 +196,8 @@ async fn changes(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResul
     let since = uuid::Uuid::parse_str(&r.since).map_err(|_|ApiError::bad_request("Invalid private change cursor"))?;
     let hash = token_digest(&r.token);
     let owner = app.private_relay.change_workspace(&r.peer_id, &hash, &r.instance).ok_or_else(|| forbidden("Private sync required"))?;
+    let peer=app.collection("private_peers").find_one(doc!{"_id":&r.peer_id,"enabled":true,"credential_hash":&hash}).await?.ok_or_else(||forbidden("Private sync required"))?;
+    proof.private(&app,&peer).await?;
     let busy = || ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Change watcher busy");
     let _permit = app.private_changes.admit(&r.peer_id).ok_or_else(busy)?;
     let mut signal = app.private_changes.subscribe(owner).ok_or_else(busy)?;
@@ -208,7 +213,7 @@ async fn changes(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResul
     let current = notification_cursor(*signal.borrow(), *peer_signal.borrow());
     Ok(([(header::CACHE_CONTROL,"no-store")], Json(json!({"cursor":current.to_string()}))).into_response())
 }
-async fn sync(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult<Response> {
+async fn sync(State(app): State<Arc<App>>, DeviceBody(raw, proof): DeviceBody) -> ApiResult<Response> {
     let _lifecycle=app.account_lifecycle.read().await;
     let traffic=raw.get("traffic").cloned().map(serde_json::from_value::<porthub_mesh::traffic_report::Report>);
     let wants_continuity=cfg!(feature="private-sparse") && raw.get("tcp_continuity").and_then(Value::as_u64)==Some(1);
@@ -220,6 +225,7 @@ async fn sync(State(app): State<Arc<App>>, ApiBody(raw): ApiBody) -> ApiResult<R
         if let Some(observed)=observed{app.private_relay.withdraw_bound(&input.peer_id,&hash,&input.instance,observed);}
         return Err(forbidden("Private credential invalid or revoked"));
     };
+    proof.private(&app, &peer).await?;
     // The first credential lookup identifies the workspace. The sparse path
     // re-reads credentials and evaluates the entire admission under this fence.
     let workspace_id=peer.get_object_id("workspace_id").map_err(|_|forbidden("Invalid workspace"))?;
@@ -900,7 +906,7 @@ mod renumber_wait_tests {
                 app.collection("private_peers").insert_one(doc!{"_id":&id,"workspace_id":owner,"owner_id":owner,"machine_id":mid,"enabled":true,"credential_hash":token_digest(token),"ip":"10.203.0.2"}).await?;
                 let guard=crate::private_renumber::fence::stable(&app,owner).await.map_err(|e|anyhow::anyhow!("{}",e.detail))?;
                 let request=json!({"peer_id":id,"token":token,"fingerprint":vec!["AB";32].join(":"),"instance":"instance-00000000","sparse":{"protocol":1,"sequence":1,"wanted":[]}});
-                let task={let app=app.clone();tokio::spawn(async move{sync(State(app),ApiBody(request)).await})};
+                let task={let app=app.clone();tokio::spawn(async move{sync(State(app),DeviceBody(request,Default::default())).await})};
                 let waited=tokio::time::timeout(Duration::from_secs(3),async {
                     loop {if app.private_sparse.workspace_fences.waiting(&owner.to_hex()).await {break;} tokio::task::yield_now().await;}
                 }).await;

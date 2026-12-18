@@ -275,15 +275,15 @@ pub(super) async fn list(State(app): State<Arc<App>>, h: HeaderMap) -> ApiResult
         .await?
         .try_collect()
         .await?;
-    let groups = groups::catalog(&app, o, &rows).await?;
     let machines = address_choices(&app, o).await?;
+    let groups = groups::catalog(&app, o, &rows, &machines).await?;
     Ok(Json(
         json!({"hosts":rows.iter().map(meta).collect::<Vec<_>>(),"machines":machines,"groups":groups}),
     ))
 }
-async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
+pub(super) async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
     use futures_util::TryStreamExt;
-    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"private_owner_revoked":{"$ne":true},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"kind":1,"target_ip":1,"virtual_parent":1,"name":1,"public_ip":1,"local_ip":1,"client_os":1,"client_os_id":1,"client_os_name":1}).sort(doc!{"name":1}).await?.try_collect().await?;
+    let hosts:Vec<Document>=app.collection("machines").find(doc!{"user_id":o,"private_owner_revoked":{"$ne":true},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}}).projection(doc!{"kind":1,"target_ip":1,"virtual_parent":1,"name":1,"public_ip":1,"local_ip":1,"client_os":1,"client_os_id":1,"client_os_name":1,"ssh_group_id":1}).sort(doc!{"name":1}).await?.try_collect().await?;
     let providers: std::collections::HashSet<_> = hosts.iter()
         .filter(|m| m.get_str("kind") != Ok("virtual_host"))
         .filter_map(|m| m.get_object_id("_id").ok()).collect();
@@ -349,6 +349,7 @@ async fn address_choices(app: &App, o: ObjectId) -> ApiResult<Vec<Value>> {
         });
         machines.push(json!({
             "id":id.to_hex(), "name":store::string(&machine,"name"), "kind":if virtual_host {"virtual_host"} else {"agent"},
+            "groupId":machine.get_object_id("ssh_group_id").ok().map(|v| v.to_hex()),
             "os":os, "platform":platform, "distro":distro,
             "privateAddresses":private, "publicAddresses":ip("public_ip").into_iter().collect::<Vec<_>>()
         }));
@@ -641,9 +642,17 @@ async fn save(
     let (mut d, old) = draft(app, o, id, p, new).await?;
     let _guard = app.connection_lock.lock().await;
     chain(app, o, id, d.clone()).await?;
-    for e in embedded(&d).chain(std::iter::once(&d)) {
+    for e in embedded(&d) {
         if let Ok(mid) = e.get_object_id("machine_id") {
             machine(app, o, mid).await?;
+        }
+    }
+    if let Ok(mid) = d.get_object_id("machine_id") {
+        let machine = machine(app, o, mid).await?;
+        if new {
+            if let Ok(group) = machine.get_object_id("ssh_group_id") {
+                d.insert("group_id", group);
+            }
         }
     }
     if new {

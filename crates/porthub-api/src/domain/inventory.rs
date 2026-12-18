@@ -178,6 +178,8 @@ pub fn machine(app: &App, machine: &Document) -> Value {
         "hostname":hostname(machine),"group_ids":group_ids(machine).iter().map(|id|id.to_hex()).collect::<Vec<_>>(),
         "enabled":default_field(machine,"enabled",json!(true)),"telegram_alerts_excluded":machine.get_bool("telegram_alerts_excluded").unwrap_or(false),
         "local_ip":default_field(machine,"local_ip",default_field(machine,"ip_address",json!(""))),"public_ip":default_field(machine,"public_ip",json!("")),
+        "device_binding":match machine.get_str("device_key"){Ok("pending")=>"pending",Ok(_)=>"bound",Err(_)=>"unbound"},
+        "device_rejected_at":machine.get_datetime("device_rejected_at").ok().map(|d|crate::store::datetime(d.timestamp_millis())),
         "registration_protected":crate::auth::secret_access::protected(machine),"is_active":matches!(status,"online"|"auth_required"),"connection_status":status,
         "ssh_terminal_state":machine.get_str("ssh_terminal_state").unwrap_or("upgrade_required"),
         "auth_required":status=="auth_required","client_version":version,"latest_client_version":latest_client_version,

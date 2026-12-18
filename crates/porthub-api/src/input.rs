@@ -12,18 +12,26 @@ pub struct ApiBody(pub Value);
 impl<S: Send + Sync> FromRequest<S> for ApiBody {
     type Rejection = ApiError;
     async fn from_request(request: Request, state: &S) -> ApiResult<Self> {
-        let body = Bytes::from_request(request, state).await.map_err(|_| {
+        Self::decode(&Self::bytes(request, state).await?)
+    }
+}
+
+impl ApiBody {
+    pub(crate) async fn bytes<S: Send + Sync>(request: Request, state: &S) -> ApiResult<Bytes> {
+        Bytes::from_request(request, state).await.map_err(|_| {
             ApiError::new(
                 axum::http::StatusCode::PAYLOAD_TOO_LARGE,
                 "Request body is too large",
             )
-        })?;
+        })
+    }
+    pub(crate) fn decode(body: &[u8]) -> ApiResult<Self> {
         if body.is_empty() {
             return Err(ApiError::validation(vec![
                 json!({"loc":["body"],"msg":"field required","type":"value_error.missing"}),
             ]));
         }
-        serde_json::from_slice(&body).map(Self).map_err(|error| {
+        serde_json::from_slice(body).map(Self).map_err(|error| {
             ApiError::validation(vec![
                 json!({"loc":["body",0],"msg":error.to_string(),"type":"value_error.jsondecode"}),
             ])

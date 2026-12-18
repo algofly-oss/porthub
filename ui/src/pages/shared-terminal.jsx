@@ -1,17 +1,20 @@
 import { attachFileDrop } from "@/components/User/components/Terminals/file-drop.mjs";
 import { attachTypingPresence } from "@/components/User/components/Terminals/typing-presence.mjs";
-import { attachTouchScroll } from "@/components/User/components/Terminals/touch-scroll.mjs";
+import { attachTouchScroll, terminalScrollDuration } from "@/components/User/components/Terminals/touch-scroll.mjs";
 import SharePasswordField from "@/components/User/components/Terminals/SharePasswordField";
 import { attachImagePaste, isPasteKey } from "@/components/User/components/Terminals/image-paste.mjs";
+import { attachTerminalInput } from "@/components/User/components/Terminals/input.mjs";
 import { terminalOutput } from "@/components/User/components/Terminals/output.mjs";
 import { useEffect, useRef, useState } from "react";
 import Head from "next/head";
+import useWorkspaceViewport from "@/shared/hooks/useWorkspaceViewport";
 import { IconTerminal2 } from "@tabler/icons-react";
 import { terminalTheme } from "@/components/User/components/Terminals/themes.mjs";
 import { Button } from "@/components/ui/button";
 import { attachTerminalClipboard, writeTerminalClipboard } from "@/components/User/components/Terminals/clipboard.mjs";
 
 export default function GuestTerminal() {
+  useWorkspaceViewport();
   const container = useRef(null);
   const retryTimer = useRef(null);
   const retryCount = useRef(0);
@@ -23,6 +26,7 @@ export default function GuestTerminal() {
   }
   const [tmuxMenu, setTmuxMenu] = useState(null);
   const tmuxInput = useRef(null);
+  const chooseImage = useRef(null);
   const interrupt = useRef(null);
   const showActions = useRef(null);
   const [manifest, setManifest] = useState(null);
@@ -67,7 +71,7 @@ export default function GuestTerminal() {
   useEffect(() => {
     if (!joined || !manifest) return;
     const controller = new AbortController();
-    let socket, term, disposeClipboard, clientToken, resizeObserver;
+    let socket, term, disposeClipboard, clientToken, resizeObserver, viewportTimer;
     async function watch() {
       try {
         setStatus("Joining…");
@@ -106,7 +110,7 @@ export default function GuestTerminal() {
           fontSize: 14,
           scrollback: 4000,
           scrollSensitivity: 1.4,
-          smoothScrollDuration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 80,
+          smoothScrollDuration: terminalScrollDuration(),
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
           theme: terminalTheme(manifest.terminalTheme).colors,
         });
@@ -126,15 +130,26 @@ export default function GuestTerminal() {
         if (controller.signal.aborted) return;
         const fit = new FitAddon();
         term.loadAddon(fit);
-        let lastClaim = 0;
-        function claimViewport() {
+        let lastClaim = -Infinity, lastSize;
+        let supportsViewportUpdates = false;
+        function sendViewport(claim) {
           if (document.hidden || socket?.readyState !== WebSocket.OPEN) return;
-          if (performance.now() - lastClaim < 250) return;
+          if (claim && performance.now() - lastClaim < 250) return;
           const size = fit.proposeDimensions();
           if (!size) return;
-          lastClaim = performance.now();
-          socket.send(JSON.stringify({ type: "resize", cols: Math.min(1000, size.cols), rows: Math.min(1000, size.rows) }));
+          const cols = Math.min(1000, size.cols), rows = Math.min(1000, size.rows);
+          const dimensions = cols + "x" + rows;
+          if (!claim && (!supportsViewportUpdates || lastSize === dimensions)) return;
+          if (claim) lastClaim = performance.now();
+          lastSize = dimensions;
+          socket.send(JSON.stringify({ type: claim ? "resize" : "update_viewport", cols, rows }));
         }
+        const claimViewport = () => sendViewport(true);
+        resizeObserver = new ResizeObserver(() => {
+          clearTimeout(viewportTimer);
+          viewportTimer = setTimeout(() => sendViewport(false), 80);
+        });
+        resizeObserver.observe(container.current);
         for (const event of ["pointerdown", "keydown", "paste"])
           container.current.addEventListener(event, claimViewport, { signal: controller.signal });
         document.addEventListener("visibilitychange", () => {
@@ -156,7 +171,7 @@ export default function GuestTerminal() {
             if (!ready || socket.readyState !== WebSocket.OPEN)
               throw Error("Wait for the terminal to connect before pasting.");
           }
-          attachImagePaste(container.current, {
+          chooseImage.current = attachImagePaste(container.current, {
             signal: controller.signal,
             status: setPasteStatus,
             paste: text => {
@@ -177,14 +192,12 @@ export default function GuestTerminal() {
             },
           });
         }
-        const encoder = new TextEncoder();
         function input(bytes) {
           if (manifest.permission !== "control" || socket.readyState !== WebSocket.OPEN) return;
           for (let offset = 0; offset < bytes.length; offset += 32768)
             socket.send(bytes.subarray(offset, offset + 32768));
         }
-        term.onData((text) => input(encoder.encode(text)));
-        term.onBinary((data) => input(Uint8Array.from(data, (c) => c.charCodeAt(0))));
+        tmuxInput.current = attachTerminalInput(term, input);
         term.attachCustomKeyEventHandler((event) => {
           if (manifest.permission === "control" && isPasteKey(event)) return false;
           if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
@@ -194,14 +207,13 @@ export default function GuestTerminal() {
           if (event.type === "keydown") input(Uint8Array.of(12));
           return false;
         });
-        tmuxInput.current = key => input(Uint8Array.of(2, key.charCodeAt(0)));
         interrupt.current = () => {
           if (ready) input(Uint8Array.of(3));
           term.focus();
         };
         showActions.current = async (x, y) => {
           if (!ready || manifest.permission !== "control") return;
-          const menu = { x: Math.max(6, Math.min(x, innerWidth - 230)), y: Math.max(6, Math.min(y, innerHeight - 220)) };
+          const menu = { x: Math.max(6, Math.min(x, innerWidth - 230)), y: Math.max(6, Math.min(y, innerHeight - 250)) };
           setTmuxMenu(menu);
           const response = await fetch(base + "/tmux", {
             headers: { Authorization: `Bearer ${clientToken}` },
@@ -247,9 +259,10 @@ export default function GuestTerminal() {
               frame.cols > 0 &&
               frame.rows > 0
             )
-              term.resize(frame.cols, frame.rows);
+              writeOutput("", false, () => term.resize(frame.cols, frame.rows));
             setStatus(manifest.permission === "control" ? "Connected" : "Watching");
             if (frame.type === "ready") {
+              supportsViewportUpdates = frame.viewportUpdates === true;
               retryCount.current = 0;
               ready = true;
               if (manifest.permission === "control") term.focus();
@@ -281,8 +294,10 @@ export default function GuestTerminal() {
       controller.abort();
       setTmuxMenu(null);
       tmuxInput.current = null;
+      chooseImage.current = null;
       interrupt.current = null;
       showActions.current = null;
+      clearTimeout(viewportTimer);
       resizeObserver?.disconnect();
       disposeClipboard?.();
       if (socket) {
@@ -302,9 +317,11 @@ export default function GuestTerminal() {
         style={{ left: tmuxMenu.x, top: tmuxMenu.y }}>
         <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
           onClick={() => { setTmuxMenu(null); interrupt.current?.(); }}>Send Ctrl+C</button>
-        {tmuxMenu.tmux && [["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
-          <button key={key} type="button" role="menuitem"
-            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+        <button type="button" role="menuitem" className="flex w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+          onClick={() => { setTmuxMenu(null); chooseImage.current?.(); }}>Upload image</button>
+        {[["Detach", "d"], ["Previous window", "p"], ["Next window", "n"], ["New window", "c"]].map(([label, key]) =>
+          <button key={key} type="button" role="menuitem" disabled={!tmuxMenu.tmux}
+            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm enabled:hover:bg-accent disabled:opacity-50"
             onClick={() => { tmuxInput.current?.(key); setTmuxMenu(null); }}>
             {label}<kbd className="text-xs text-muted-foreground">Ctrl+B {key}</kbd>
           </button>)}
@@ -315,7 +332,7 @@ export default function GuestTerminal() {
         <meta name="referrer" content="no-referrer" />
         <meta name="description" content="A shared live PortHub terminal. Automated clients: fetch this same URL with Accept: application/json for the complete join, read and input protocol." />
       </Head>
-      <main className="flex h-[100dvh] flex-col bg-background text-foreground">
+      <main className="workspace flex flex-col">
         <header className="flex min-h-[3rem] shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <h1 className="inline-flex min-w-0 items-center gap-2 text-sm font-medium">
             <IconTerminal2 size={17} />
@@ -348,16 +365,19 @@ export default function GuestTerminal() {
             </div>}
           </>
         ) : (
-          <section className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-5">
+          <section className="mx-auto flex w-full max-w-sm flex-1 flex-col overflow-y-auto px-5 py-4">
             {manifest ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   setJoined(true);
                 }}
-                className="space-y-4"
+                className="my-auto space-y-4"
               >
                 <h2 className="text-xl font-semibold">Join shared terminal</h2>
+                <a href="?format=json" className="inline-block text-sm text-blue-600 underline dark:text-blue-400">
+                  Agent connection instructions
+                </a>
                 <p className="text-sm leading-5 text-muted-foreground">{manifest.permission === "control"
                   ? "You’ll use the same terminal as the owner. Everyone sees commands and output live."
                   : "Watch the owner’s terminal live. This link is view-only."}</p>
@@ -382,7 +402,7 @@ export default function GuestTerminal() {
                 <Button type="submit">Join terminal</Button>
               </form>
             ) : (
-              <div className="space-y-3">
+              <div className="my-auto space-y-3">
                 <p role="status" className="text-sm">
                   {status}
                 </p>

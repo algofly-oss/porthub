@@ -62,6 +62,14 @@ pub fn shell_quote(value: &str) -> String {
 pub async fn initialize(app: &App) -> ApiResult<()> {
     app.bootstrap_initialized
         .get_or_try_init(|| async {
+            app.collection("device_proofs")
+                .create_index(
+                    IndexModel::builder()
+                        .keys(doc! {"expires_at":1})
+                        .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
+                        .build(),
+                )
+                .await?;
             app.collection("machine_install_tickets")
                 .create_index(
                     IndexModel::builder()
@@ -90,12 +98,12 @@ fn fresh(
     setup: &Document,
     setup_digest: &str,
 ) -> Document {
-    let code: String = rand::thread_rng()
+    let code: String = rand::rngs::OsRng
         .sample_iter(&Alphanumeric)
-        .take(16)
+        .take(32)
         .map(char::from)
         .collect();
-    doc! {"code":&code,"ticket_hash":digest(&code),"kind":"public","machine_id":machine.get("_id"),"token_digest":token_hash,"setup":setup,"setup_digest":setup_digest,
+    doc! {"uses":0,"code":&code,"ticket_hash":digest(&code),"kind":"public","machine_id":machine.get("_id"),"token_digest":token_hash,"setup":setup,"setup_digest":setup_digest,
     "expires_at":DateTime::from_millis(now.timestamp_millis().saturating_add(86_400_000))}
 }
 pub async fn command(
@@ -113,7 +121,7 @@ pub async fn command(
         .await?
         .ok_or_else(|| ApiError::bad_request("Machine not found"))?;
     auth::secret_access::require_machine(app, headers, &machine).await?;
-    let (setup, uri) = public_link(app, headers, &machine, query).await?;
+    let (setup, uri) = public_link(app, headers, &machine, query, true).await?;
     Ok(
         json!({"msg":"Machine command generated successfully","data":{"machine":inventory::machine(app,&machine),
         "command":format!("curl -fsSL {} | bash",shell_quote(&uri)),"native_command":format!("porthub setup --ticket {}",shell_quote(&uri)),
@@ -127,6 +135,7 @@ pub async fn public_link(
     headers: &HeaderMap,
     machine: &Document,
     query: &HashMap<String, String>,
+    owner: bool,
 ) -> ApiResult<(Value, String)> {
     let id = store::id(machine.get("_id"));
     if machine.contains_key("native_deletion") {
@@ -152,7 +161,7 @@ pub async fn public_link(
         effective.clone(),
     ));
     let key = format!(
-        "native-public:{}",
+        "native-public-{owner}:{}",
         digest(&format!("{id}:{token_hash}:{context}"))
     );
     let now = DateTime::now();
@@ -175,7 +184,7 @@ pub async fn public_link(
         Err(error) => return Err(error.into()),
         _ => return Err(invalid()),
     };
-    if ticket
+    if ticket.get_i32("uses").unwrap_or(0) >= 3 || ticket
         .get_datetime("expires_at")
         .map_or(true, |expires| *expires <= now)
         || ticket.get_str("setup_digest").ok() != Some(context.as_str())
@@ -210,23 +219,27 @@ pub async fn public_link(
 }
 
 pub struct Enrollment {
+    pub owner_ticket: bool,
     pub account_email: String,
     pub machine: Document,
     pub setup: Document,
     pub private: Option<(String, Document)>,
 }
-pub async fn resolve(app: &App, code: &str) -> ApiResult<Enrollment> {
-    if code.len() != 16 || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+pub async fn resolve(app: &App, code: &str, dispense_credentials: bool) -> ApiResult<Enrollment> {
+    if !matches!(code.len(),16|32) || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(invalid());
     }
     let hash = digest(code);
-    let ticket = app
-        .collection("machine_install_tickets")
-        .find_one(
-            doc! {"$or":[{"_id":&hash},{"ticket_hash":&hash}],"expires_at":{"$gt":DateTime::now()}},
-        )
-        .await?
-        .ok_or_else(invalid)?;
+    let tickets = app.collection("machine_install_tickets");
+    let filter = doc! {"$or":[{"_id":&hash},{"ticket_hash":&hash}],"expires_at":{"$gt":DateTime::now()},
+        "$and":[{"$or":[{"uses":{"$exists":false}},{"uses":{"$lt":3}}]}]};
+    // Launchers and binary downloads precede the single credential exchange on
+    // Windows and Unix. Only that exchange spends a use.
+    let ticket = if dispense_credentials {
+        tickets.find_one_and_update(filter,doc!{"$inc":{"uses":1}}).await?
+    } else {
+        tickets.find_one(filter).await?
+    }.ok_or_else(invalid)?;
     if ticket
         .get_str("kind")
         .is_ok_and(|kind| !matches!(kind, "public" | "private"))
@@ -261,6 +274,9 @@ pub async fn resolve(app: &App, code: &str) -> ApiResult<Enrollment> {
         None
     };
     Ok(Enrollment {
+        owner_ticket: ticket
+            .get_str("_id")
+            .is_ok_and(|id| id.starts_with("native-public-true:")),
         account_email: account_email(app, &machine).await?,
         machine,
         setup: ticket.get_document("setup").cloned().unwrap_or_default(),
@@ -309,9 +325,18 @@ impl Enrollment {
                 }
             }
         }
+        let pin = match self.machine.get_str("device_key") {
+            Ok(key) => Some(porthub_mesh::device_proof::tunnel_pin(
+                key,
+                self.machine
+                    .get_str("tunnel_secret")
+                    .map_err(|_| invalid())?,
+            )),
+            Err(_) => None,
+        };
         Ok(
             json!({"format_version":1,"profile":{"format_version":1,"server":server,
-            "machine_id":store::id(self.machine.get("_id")),"token":store::string(&self.machine,"token"),
+            "tunnel_pin":pin,"machine_id":store::id(self.machine.get("_id")),"token":store::string(&self.machine,"token"),
             "fallback_servers":fallbacks,"setup_overrides":overrides,"allow_insecure_http_for_tests":false,"account_email":account_email}}),
         )
     }

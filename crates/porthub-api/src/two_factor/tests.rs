@@ -57,7 +57,7 @@ async fn exercise(app: Arc<App>) -> Result<()> {
         AbortOnDropHandle::new(tokio::spawn(
             async move { axum::serve(listener, routes).await },
         ));
-    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()?;
+    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(25)).build()?;
     let new_account = |name: &str| {
         let name = name.to_owned();
         let app = app.clone();
@@ -109,10 +109,17 @@ async fn exercise(app: Arc<App>) -> Result<()> {
     let cookie = format!("{}={token}", app.config.session_cookie);
     let foreign = format!("{}={other}", app.config.session_cookie);
     let post = |path: &str| http.post(format!("{base}/api/auth/2fa/{path}"));
-    let signin = || {
-        http.post(format!("{base}/api/auth/signin"))
-            .json(&json!({"username":name,"password":password}))
-            .send()
+    let signin = || async {
+        let send = || http.post(format!("{base}/api/auth/signin"))
+            .json(&json!({"username":name,"password":password})).send();
+        let response = send().await?;
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            let seconds = response.headers()["retry-after"].to_str()?.parse::<u64>()?;
+            ensure!((1..=6).contains(&seconds));
+            tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+            return Ok::<_, anyhow::Error>(send().await?);
+        }
+        Ok(response)
     };
     let challenge = || async {
         let r = signin().await?.error_for_status()?;

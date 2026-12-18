@@ -421,7 +421,7 @@ struct Report {
     #[serde(default)]
     imports: Option<Vec<Import>>,
 }
-async fn report(State(app): State<Arc<App>>, Json(body): Json<Report>) -> ApiResult<Json<Value>> {
+async fn report(State(app): State<Arc<App>>, crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Report>) -> ApiResult<Json<Value>> {
     if body.imports.as_ref().is_some_and(|rows| rows.len()>128 || rows.iter().any(|r| !r.busid.starts_with("0-") || !porthub_components::usb::valid_busid(&r.busid) || r.upstream_id.len()!=32 || !r.upstream_id.bytes().all(|b|b.is_ascii_hexdigit()) || !body.devices.iter().any(|d| d.busid==r.busid)) || rows.iter().enumerate().any(|(i,r)| rows[..i].iter().any(|old|old.busid==r.busid)))
         || body.devices.iter().any(|d| d.busid.starts_with("0-") && !body.imports.as_ref().is_some_and(|imports|imports.iter().any(|r|r.busid==d.busid)))
         || body.devices.len() > 128
@@ -439,6 +439,7 @@ async fn report(State(app): State<Arc<App>>, Json(body): Json<Report>) -> ApiRes
     // report cannot recreate an inventory row after deletion clears it.
     let _guard = app.connection_lock.lock().await;
     let m = machine_client::authenticate(&app, &body.machine_id, &body.token).await?;
+    proof.check(&app, &m).await?;
     if m.get_bool("enabled") == Ok(false) || m.get_bool("deletion_pending") == Ok(true) {
         return Err(unavailable());
     }
@@ -472,9 +473,10 @@ struct Action {
 }
 async fn action(
     State(app): State<Arc<App>>,
-    Json(mut body): Json<Action>,
+    crate::device::DeviceJson(mut body, proof): crate::device::DeviceJson<Action>,
 ) -> ApiResult<Json<Value>> {
     let m = machine_client::authenticate(&app, &body.machine_id, &body.token).await?;
+    proof.check(&app, &m).await?;
     let owner = m.get_object_id("user_id").map_err(|_| unavailable())?;
     machine(&app, owner, &body.machine_id).await?;
     if body.action == "list" {
@@ -533,8 +535,9 @@ async fn action(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RelayAuthorization {machine_id:String,token:String,id:String}
-async fn relay_authorize(State(app):State<Arc<App>>,Json(body):Json<RelayAuthorization>)->ApiResult<Json<Value>> {
+async fn relay_authorize(State(app):State<Arc<App>>,crate::device::DeviceJson(body, proof): crate::device::DeviceJson<RelayAuthorization>)->ApiResult<Json<Value>> {
     let machine=machine_client::authenticate(&app,&body.machine_id,&body.token).await?;
+    proof.check(&app,&machine).await?;
     let owner=machine.get_object_id("user_id").map_err(|_|unavailable())?;
     let row=app.collection("usb_forwards").find_one(doc! {"owner":owner,"id":&body.id,"source":&body.machine_id,"$and":[current()]}).await?.ok_or_else(unavailable)?;
     let forward=decode(row.clone()).map_err(|_|unavailable())?;
@@ -574,6 +577,7 @@ async fn authorized_stream(
 async fn stream(
     State(app): State<Arc<App>>,
     Path((id, side)): Path<(String, String)>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -588,6 +592,8 @@ async fn stream(
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default()
         .to_owned();
+    let agent=machine_client::authenticate(&app,&machine_id,&token).await?;
+    crate::device::Proof::get(&uri,&headers).check(&app,&agent).await?;
     let (owner,forward)=authorized_stream(&app, &id, &machine_id, &token, &side).await?;
     let key=pair_key(owner,&forward);
     Ok(ws

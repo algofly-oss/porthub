@@ -106,7 +106,8 @@ impl Case {
             .uri(path)
             .header("host", "hub.example.invalid")
             .header("x-forwarded-proto", "https")
-            .header("x-forwarded-for", "198.51.100.9, 127.0.0.1")
+            // The edge supplies exactly one verified client address.
+            .header("x-forwarded-for", "198.51.100.9")
             .header("content-type", "application/json");
         if let Some(accept) = accept {
             request = request.header("accept", accept);

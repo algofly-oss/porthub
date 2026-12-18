@@ -2,8 +2,12 @@ use anyhow::Result;
 use porthub_api::{config::Config, App};
 use std::sync::Arc;
 
-#[tokio::main(worker_threads = 2)]
+// Use the container's available parallelism unless TOKIO_WORKER_THREADS is set.
+#[tokio::main]
 async fn main() -> Result<()> {
+    if porthub_runtime::report_worker_count() {
+        return Ok(());
+    }
     let mut arguments = std::env::args_os().skip(1);
     let check = match arguments.next() {
         None => false,
@@ -203,7 +207,11 @@ async fn main() -> Result<()> {
     } else {
         let listener = tokio::net::TcpListener::bind(&tcp_address).await?;
         tracing::info!(listen = %tcp_address, "native API listening");
-        axum::serve(listener, router)
+        let router = router.layer(axum::middleware::from_fn(|mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+            porthub_runtime::web_activity::ClientIp::normalize(&mut req);
+            next.run(req).await
+        }));
+        axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .with_graceful_shutdown(shutdown)
             .await?
     }

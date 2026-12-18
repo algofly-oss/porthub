@@ -136,6 +136,7 @@ async fn native_updater_downloads_verifies_and_executes_the_actual_api_published
             machine_id: id.to_hex(),
             token: token.into(),
             account_email: None,
+            tunnel_pin: None,
             setup_overrides: Default::default(),
             fallback_servers: Vec::new(),
             allow_insecure_http_for_tests: true,
@@ -511,6 +512,16 @@ async fn native_release_routes_authenticate_before_target_resolution_and_adverti
                 .await?;
             ensure!(response.status() == expected);
         }
+        let uri = "/api/machines/client/downloads/releases";
+        let response = case.router.clone().oneshot(Request::get(uri).body(Body::empty())?).await?;
+        ensure!(response.status() == StatusCode::UNAUTHORIZED);
+        let response = case.router.clone().oneshot(Request::get(uri)
+            .header("x-porthub-machine-id", id.to_hex()).header("x-porthub-machine-token", token)
+            .body(Body::empty())?).await?;
+        ensure!(response.status() == StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024*1024).await?;
+        let text = std::str::from_utf8(&body)?;
+        ensure!(text.contains("/api/machines/client/downloads/agent/") && !text.contains(token));
         let manifest = case
             .status(
                 "GET",

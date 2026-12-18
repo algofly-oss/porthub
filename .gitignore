@@ -21,3 +21,4 @@ volumes/
 
 # Generated ESP32 release assets (packaged into the UI artifact).
 ui/public/keyboard-firmware/
+/ui/public/terminal-editor/

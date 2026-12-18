@@ -612,6 +612,7 @@ async fn open(control: &Control, plan: &Forward, side: &str) -> Result<Socket> {
                 "authorization",
                 format!("Bearer {}", control.profile().token).parse()?,
             );
+            control.sign_upgrade(&mut request)?;
             let (socket, _) = tokio_tungstenite::client_async_tls_with_config(
                 request,
                 stream,
@@ -1839,6 +1840,7 @@ mod selected_source_tests {
             token: "fixture".into(),
             account_email: None,
             fallback_servers: vec![],
+            tunnel_pin: None,
             setup_overrides: Default::default(),
             allow_insecure_http_for_tests: false,
         })?);

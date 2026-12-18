@@ -52,7 +52,7 @@ export function gpuMemorySummary(gpu) {
   return parts.join(' · ');
 }
 
-export function capacityPercent(memory) { return memory?.total > 0 ? percent(memory.used / memory.total * 100) : null; }
+export function capacityPercent(memory) { return Number.isFinite(memory?.used) && Number.isFinite(memory.total) && memory.total > 0 ? percent(memory.used / memory.total * 100) : null; }
 export function gpuDevices(history, latest) {
   const samples=[latest,...history.slice().reverse().map(p=>p.sample)].filter(Boolean);
   const identities=new Map();

@@ -132,6 +132,7 @@ impl Fixture {
             token: "native-upgrade-private-enrollment-token".into(),
             account_email: None,
             fallback_servers: vec![],
+            tunnel_pin: None,
             setup_overrides: Default::default(),
             allow_insecure_http_for_tests: false,
         };

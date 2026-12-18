@@ -195,9 +195,10 @@ async fn token_rotation_revokes_credentials_and_rolls_back_failed_publication() 
         tokio::time::timeout(Duration::from_secs(1),notified).await?;
         let (status,_,_) = tokio::time::timeout(Duration::from_secs(1),poll).await??;
         ensure!(status == StatusCode::GONE,"old long poll not revoked: {status}");
-        let token = rotated["data"]["token"].as_str().context("new token")?;
-        ensure!(token.len()==48 && token!="old-token");
+        ensure!(rotated["data"].get("token").is_none(), "inventory must not disclose the rotated credential");
         let current = case.app.collection("machines").find_one(doc! {"_id":machine}).await?.unwrap();
+        let token = current.get_str("token")?;
+        ensure!(token.len()==48 && token!="old-token");
         ensure!(current.get_array("log_tokens")? == &vec!["old-token","previous","third","fourth","fifth"].into_iter().map(Bson::from).collect::<Vec<_>>());
         let published = std::fs::read_to_string(&path)?;
         ensure!(published.contains(token) && !published.contains("old-token"));
@@ -902,7 +903,7 @@ async fn account_changes_validate_credentials_pictures_and_session_revocation() 
     )
     .await?;
     let (_, _, theme) = case.call("PATCH", "/api/auth/preferences", &cookie, json!({"terminal_theme":"new-theme-2026"}), &[]).await?;
-    ensure!(theme == json!({"nav_collapsed":true,"terminal_theme":"new-theme-2026"}));
+    ensure!(theme == json!({"nav_collapsed":true,"terminal_theme":"new-theme-2026","color_scheme":null}));
     let (_, _, nav) = case.call("PATCH", "/api/auth/preferences", &cookie, json!({"nav_collapsed":true}), &[]).await?;
     ensure!(nav == theme);
     for invalid in ["".to_owned(), "two words".into(), "UPPER".into(), "theme.css".into(), "x".repeat(65)] {
@@ -1099,6 +1100,7 @@ async fn telegram_is_built_in_and_admin_overview_and_cors_preserve_contracts() -
         let _ = axum::serve(listener, mock).await;
     });
     let case = Case::new(Config {
+        public_base_url: "https://app.invalid".into(),
         telegram_base_url: base,
         client_version: "native-test".into(),
         ..Config::default()
@@ -1213,6 +1215,12 @@ async fn telegram_is_built_in_and_admin_overview_and_cors_preserve_contracts() -
             && headers["access-control-allow-origin"] == "https://app.invalid"
             && headers["access-control-allow-credentials"] == "true"
     );
+    let (status, headers, _) = case.call("OPTIONS","/api/auth/account","",Value::Null,
+        &[("origin","https://tenant.invalid"),("access-control-request-method","PATCH")]).await?;
+    ensure!(status==StatusCode::FORBIDDEN && !headers.contains_key("access-control-allow-origin"));
+    let (status, _, _) = case.call("GET", "/socket.io/?transport=polling", "", Value::Null,
+        &[("origin","https://tenant.invalid")]).await?;
+    ensure!(status == StatusCode::FORBIDDEN);
     task.abort();
     case.db.drop().await?;
     Ok(())
@@ -2134,6 +2142,9 @@ async fn mapped_ports_enforce_ownership_ranges_publish_and_rollback_with_firewal
         StatusCode::NOT_FOUND,
     )
     .await?;
+    let unrestricted = case.status("PUT", "/api/connections/firewall/policy", &cookie,
+        json!({"data_id":id,"is_public":false,"allowed_ips":[]}), StatusCode::OK).await?;
+    ensure!(unrestricted["data"]["firewall"]["warning"].as_str().is_some_and(|s|s.contains("any source IP")));
     let policy = json!({"data_id":id,"is_public":false,"allowed_ips":["203.0.113.5"]});
     case.status(
         "PUT",

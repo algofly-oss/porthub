@@ -27,3 +27,15 @@ test('legacy saved titles and named split workspaces survive replacement', () =>
   assert.equal(restored.groups[0].sessionTitles['new-b'],'Logs');
   assert.equal(restored.groups[0].focus,'new-b');
 });
+test('font size follows an open terminal through SSH replacement and expires on close', () => {
+  const saved = savedWorkspace(layout, [{...sessions[0], fontSize: 18}, sessions[1]]);
+  const live = sessions.map(s => ({...s, id:s.id.replace('old','new')}));
+  const recovered = recoverSessions(saved, live, [{id:'host'}]);
+  assert.deepEqual(recovered.map(s => s.fontSize), [18, 14]);
+  const remaining = { groups:[{id:'new-b', ids:['new-b'], focus:'new-b'}], active:'new-b' };
+  const closed = savedWorkspace(remaining, recovered);
+  assert.equal(closed.sessionRefs.length, 1);
+  assert.equal('fontSize' in closed.sessionRefs[0], false);
+  const fresh = recoverSessions(closed, [{...live[0], workspaceId:'new-tab'}], [{id:'host'}]);
+  assert.equal(fresh[0].fontSize, 14);
+});

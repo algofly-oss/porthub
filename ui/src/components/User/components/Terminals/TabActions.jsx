@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   IconCopy,
+  IconDeviceFloppy,
+  IconLayoutSidebar,
+  IconFolder,
+  IconPhoto,
   IconShare,
   IconPencil,
   IconColumns2,
@@ -13,9 +17,15 @@ import {
 export default function TabActions({
   menu,
   group,
+  shellId = group.focus,
+  mobileFontControls,
   canDuplicate,
   canShare,
   onShare,
+  onUploadImage,
+  onFiles,
+  editorOpen,
+  onEditorCommand,
   onTmux,
   onDismiss,
   onRename,
@@ -28,25 +38,25 @@ export default function TabActions({
   const tmuxMenu = useRef(null);
   const tmuxTrigger = useRef(null);
   const tmuxLeaveTimer = useRef(null);
-  const compact = window.innerWidth < 600;
+  const compact = window.matchMedia("(max-width: 639.98px)").matches;
   const [tmuxOpen, setTmuxOpen] = useState(false);
   const [tmuxSession, setTmuxSession] = useState(null);
   const canTmux = Boolean(onTmux);
-  const tmuxActive = canTmux && tmuxSession === group.focus;
+  const tmuxActive = canTmux && tmuxSession === shellId;
   useEffect(() => {
     setTmuxSession(null);
     setTmuxOpen(false);
     if (!canTmux) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4500);
-    fetch(`/api/ssh-sessions/${encodeURIComponent(group.focus)}/tmux`, {
+    fetch(`/api/ssh-sessions/${encodeURIComponent(shellId)}/tmux`, {
       signal: controller.signal,
       cache: "no-store",
     }).then(response => response.ok ? response.json() : null).then(status => {
-      if (!controller.signal.aborted && status?.active === true) setTmuxSession(group.focus);
+      if (!controller.signal.aborted && status?.active === true) setTmuxSession(shellId);
     }).catch(() => {}).finally(() => clearTimeout(timeout));
     return () => { controller.abort(); clearTimeout(timeout); };
-  }, [group.focus, menu, canTmux]);
+  }, [shellId, menu, canTmux]);
   useLayoutEffect(() => {
     const node = element.current,
       bounds = node.getBoundingClientRect();
@@ -74,7 +84,7 @@ export default function TabActions({
       submenu.style.left = left + "px";
       submenu.style.top = Math.max(6, Math.min(trigger.top - 6, window.innerHeight - size.height - 6)) + "px";
     }
-    if (!tmuxOpen) node.querySelector("button:not(:disabled)")?.focus();
+    if (!tmuxOpen && !node.contains(document.activeElement)) node.querySelector("button:not(:disabled)")?.focus();
   }, [menu, tmuxOpen, tmuxActive]);
   useEffect(() => {
     const outside = (event) => {
@@ -92,8 +102,15 @@ export default function TabActions({
     };
   }, [onDismiss, menu.trigger]);
   const items = [
+    [IconFolder, editorOpen ? "Hide files" : "Files", onFiles, !onFiles],
+    ...(editorOpen ? [
+      [IconDeviceFloppy, "Save active file", () => onEditorCommand("porthub-save")],
+      [IconLayoutSidebar, "Toggle file explorer", () => onEditorCommand("porthub-explorer")],
+      [IconTerminal2, "Show terminal panel", () => onEditorCommand("porthub-terminal")],
+    ] : []),
     [IconCopy, "Duplicate", onDuplicate, !canDuplicate],
     [IconPencil, "Rename", onRename],
+    [IconPhoto, "Upload image", onUploadImage, !onUploadImage],
     [IconShare, "Share terminal", onShare, !canShare],
   ];
   if (group.ids.length > 1)
@@ -114,7 +131,7 @@ export default function TabActions({
       ref={element}
       role="menu"
       aria-label="Tab actions"
-      className={`fixed z-[300] ${compact && tmuxOpen ? "w-72" : "w-52"} max-w-[calc(100vw-12px)] rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg`}
+      className={`fixed z-[300] ${compact && tmuxOpen ? "w-72" : "w-52"} max-w-[calc(100vw-12px)] max-sm:max-h-[calc(100dvh-12px)] max-sm:overflow-y-auto rounded-xl border border-border bg-dialog p-1.5 text-foreground shadow-lg`}
       onKeyDown={(e) => {
         if (e.key === "Escape" || e.key === "Tab") {
           if (e.key === "Escape") e.preventDefault();
@@ -138,7 +155,6 @@ export default function TabActions({
         ]?.focus();
       }}
     >
-      {tmuxActive && (
         <div
           onPointerEnter={() => clearTimeout(tmuxLeaveTimer.current)}
           onPointerLeave={event => {
@@ -153,9 +169,10 @@ export default function TabActions({
             type="button"
             role="menuitem"
             aria-haspopup="menu"
-            aria-expanded={tmuxOpen}
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
-            onPointerEnter={event => { if (event.pointerType === "mouse") setTmuxOpen(true); }}
+            disabled={!tmuxActive}
+            aria-expanded={tmuxActive && tmuxOpen}
+            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm enabled:hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
+            onPointerEnter={event => { if (tmuxActive && event.pointerType === "mouse") setTmuxOpen(true); }}
             onClick={() => setTmuxOpen(true)}
             onKeyDown={event => {
               if (event.key === "ArrowRight") { event.preventDefault(); setTmuxOpen(true); }
@@ -165,7 +182,7 @@ export default function TabActions({
             tmux
             <IconChevronRight size={14} className="ml-auto text-muted-foreground" />
           </button>
-          {tmuxOpen && (
+          {tmuxActive && tmuxOpen && (
             <div ref={tmuxMenu} role="menu" aria-label="tmux"
               className={compact
                 ? "mb-1 mt-1 rounded-lg bg-accent/40 p-1"
@@ -204,7 +221,6 @@ export default function TabActions({
             </div>
           )}
         </div>
-      )}
       {items.map(([Icon, name, action, disabled]) => (
         <button
           type="button"
@@ -222,6 +238,7 @@ export default function TabActions({
           {name}
         </button>
       ))}
+      {(compact || window.matchMedia("(hover: none)").matches) && mobileFontControls}
     </div>
   );
 }
