@@ -20,6 +20,12 @@ enum Command {
     /// Receive synchronization directly, without core or a PortHub gateway.
     Receive {
         directory: PathBuf,
+        /// Maximum file size in bytes.
+        #[arg(long)]
+        max_size: Option<u64>,
+        /// Require a bearer token on upload endpoints.
+        #[arg(long)]
+        token: Option<String>,
         #[arg(short = 'p', long, default_value_t = 8001)]
         port: u16,
         #[arg(long, default_value = "127.0.0.1")]
@@ -99,6 +105,8 @@ async fn main() -> Result<()> {
     match args.command {
         Command::Receive {
             directory,
+            max_size,
+            token,
             port,
             bind,
         } => {
@@ -109,6 +117,8 @@ async fn main() -> Result<()> {
                     port,
                     bind,
                     accept_uploads: true,
+                    max_size,
+                    upload_token: token,
                 },
                 cancel,
             )

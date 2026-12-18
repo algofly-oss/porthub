@@ -38,11 +38,15 @@ struct Report {
     token: String,
     sample: Sample,
 }
-async fn report(State(app): State<Arc<App>>, Json(body): Json<Report>) -> ApiResult<Json<Value>> {
+async fn report(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Report>,
+) -> ApiResult<Json<Value>> {
     if !body.sample.valid() {
         return Err(ApiError::bad_request("Invalid machine metrics"));
     }
     let machine = machine_client::authenticate(&app, &body.machine_id, &body.token).await?;
+    proof.check(&app, &machine).await?;
     if machine.get_bool("enabled") == Ok(false) {
         return Err(ApiError::bad_request("Machine disabled"));
     }

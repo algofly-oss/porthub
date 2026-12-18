@@ -21,6 +21,16 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 const ID: &str = "0123456789abcdef01234567";
+#[test]
+fn system_cli_registration_accepts_a_directory_outside_the_installers_path() -> Result<()> {
+    let root = common::private_dir()?;
+    let bin = root.path().join("bin");
+    std::fs::create_dir(&bin)?;
+    bootstrap::register_cli_path(&bin, false)?;
+    let default_cli = bootstrap::cli_path(false, None)?;
+    bootstrap::register_cli_path(default_cli.parent().unwrap(), false)
+}
+
 fn enrollment(server: &str) -> Value {
     json!({"format_version":1,"profile":{"format_version":1,"server":server,"machine_id":ID,
         "token":"bootstrap-private-token","fallback_servers":[],"setup_overrides":{"public_base_url":server},"allow_insecure_http_for_tests":true}})

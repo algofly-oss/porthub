@@ -27,6 +27,7 @@ const BATCH_HEADER: &str = "x-porthub-chunk-batch";
 struct ReceiveState {
     root: PathBuf,
     staging: PathBuf,
+    max_size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -138,6 +139,15 @@ async fn destination(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
+#[derive(Debug)]
+struct FileTooLarge;
+impl std::fmt::Display for FileTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("file exceeds configured size limit")
+    }
+}
+impl std::error::Error for FileTooLarge {}
+
 async fn write_body(body: Body, path: &Path, maximum: Option<u64>) -> Result<u64> {
     let mut file = tokio::fs::File::create(path).await?;
     let mut size = 0u64;
@@ -149,7 +159,7 @@ async fn write_body(body: Body, path: &Path, maximum: Option<u64>) -> Result<u64
                 .checked_add(data.len() as u64)
                 .context("upload size overflow")?;
             if let Some(maximum) = maximum {
-                ensure!(size <= maximum, "upload body exceeds the expected size");
+                if size > maximum { return Err(FileTooLarge.into()); }
             }
             file.write_all(&data).await?;
         }
@@ -169,6 +179,9 @@ async fn init(
     AxumPath(id): AxumPath<String>,
     Json(manifest): Json<Manifest>,
 ) -> impl IntoResponse {
+    if state.max_size.is_some_and(|limit| manifest.size > limit) {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
     let result = async {
         let dir = session_dir(&state, &id)?;
         ensure!(manifest.chunk_size == CHUNK, "invalid upload chunk size");
@@ -225,6 +238,7 @@ async fn status(
         let dir = session_dir(&state, &id)?;
         let manifest: Manifest =
             serde_json::from_slice(&tokio::fs::read(dir.join("manifest.json")).await?)?;
+        ensure!(state.max_size.is_none_or(|limit| manifest.size <= limit), "file exceeds configured size limit");
         status_for(&dir, &manifest).await
     }
     .await;
@@ -253,6 +267,7 @@ async fn chunk(
         let dir = session_dir(&state, &id)?;
         let manifest: Manifest =
             serde_json::from_slice(&tokio::fs::read(dir.join("manifest.json")).await?)?;
+        ensure!(state.max_size.is_none_or(|limit| manifest.size <= limit), "file exceeds configured size limit");
         let hashes = request
             .headers()
             .get("x-porthub-chunk-sha256")
@@ -328,6 +343,7 @@ async fn commit(
         let dir = session_dir(&state, &id)?;
         let manifest: Manifest =
             serde_json::from_slice(&tokio::fs::read(dir.join("manifest.json")).await?)?;
+        ensure!(state.max_size.is_none_or(|limit| manifest.size <= limit), "file exceeds configured size limit");
         ensure!(
             status_for(&dir, &manifest).await?.missing.is_empty(),
             "upload is incomplete; resume by sending missing chunks"
@@ -375,15 +391,16 @@ async fn raw_upload(
 ) -> impl IntoResponse {
     let result = async {
         let target = destination(&state.root, &name).await?;
-        let part =
-            target.with_file_name(format!(".porthub-{:016x}.partial", rand::random::<u64>()));
-        let count = write_body(request.into_body(), &part, None).await?;
+        let part = tempfile::Builder::new().prefix(".porthub-").suffix(".partial")
+            .tempfile_in(target.parent().context("upload target has no parent")?)?.into_temp_path();
+        let count = write_body(request.into_body(), &part, state.max_size).await?;
         state::replace(&part, &target).await?;
         Ok::<_, anyhow::Error>(count)
     }
     .await;
     match result {
         Ok(size) => (StatusCode::CREATED, format!("stored {size} bytes")).into_response(),
+        Err(error) if error.is::<FileTooLarge>() => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
         Err(error) => (StatusCode::CONFLICT, error.to_string()).into_response(),
     }
 }
@@ -418,18 +435,34 @@ async fn create_directories(
 /// Add upload endpoints to the built-in HTTP server so the existing list/stop
 /// manager also controls receivers after their launching terminal is gone.
 pub fn routes(root: PathBuf) -> Result<Router> {
+    restricted_routes(root, None, None)
+}
+
+pub(crate) fn restricted_routes(root: PathBuf, max_size: Option<u64>, token: Option<&str>) -> Result<Router> {
+    ensure!(!token.is_some_and(str::is_empty), "upload token may not be empty");
     let root = std::fs::canonicalize(root).context("upload directory is unavailable")?;
     ensure!(root.is_dir(), "upload destination must be a directory");
     let staging = state::directory("upload-sessions")?;
     prune_old_sessions(&staging)?;
-    let state = Arc::new(ReceiveState { root, staging });
-    Ok(Router::new()
+    let state = Arc::new(ReceiveState { root, staging, max_size });
+    let routes = Router::new()
         .route("/.porthub/directories", post(create_directories))
         .route("/.porthub/uploads/{id}", get(status).put(init))
         .route("/.porthub/uploads/{id}/chunks/{index}", put(chunk))
         .route("/.porthub/uploads/{id}/commit", post(commit))
         .route("/.porthub/raw/{*name}", put(raw_upload).post(raw_upload))
-        .with_state(state))
+        .with_state(state);
+    let Some(token) = token else { return Ok(routes) };
+    let expected = Sha256::digest(token.as_bytes());
+    Ok(routes.route_layer(axum::middleware::from_fn(move |req: Request, next: axum::middleware::Next| async move {
+        use subtle::ConstantTimeEq;
+        let valid = req.headers().get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|v| bool::from(Sha256::digest(v.as_bytes()).ct_eq(&expected)));
+        if valid { next.run(req).await } else {
+            (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")]).into_response()
+        }
+    })))
 }
 
 fn prune_old_sessions(staging: &Path) -> Result<()> {
@@ -908,6 +941,34 @@ mod tests {
             .await
             .is_err());
         ensure!(!outside.path().join("new").exists());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn authenticated_receiver_enforces_size_even_without_content_length() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let app = restricted_routes(root.path().into(), Some(3), Some("test-credential"))?;
+        for (proof, bytes, status) in [
+            (None, "abc", StatusCode::UNAUTHORIZED),
+            (Some("Bearer invalid"), "abc", StatusCode::UNAUTHORIZED),
+            (Some("Bearer test-credential"), "abcd", StatusCode::PAYLOAD_TOO_LARGE),
+            (Some("Bearer test-credential"), "abc", StatusCode::CREATED),
+        ] {
+            let mut req = Request::put("/.porthub/raw/example");
+            if let Some(proof) = proof { req = req.header(header::AUTHORIZATION, proof); }
+            let body = Body::from_stream(futures_util::stream::iter([Ok::<_, std::io::Error>(bytes)]));
+            assert_eq!(app.clone().oneshot(req.body(body)?).await?.status(), status);
+            if status != StatusCode::CREATED {
+                assert_eq!(std::fs::read_dir(root.path())?.count(), 0);
+            }
+        }
+        assert_eq!(std::fs::read(root.path().join("example"))?, b"abc");
         Ok(())
     }
 }

@@ -94,6 +94,8 @@ impl RegistrationClock {
 }
 
 pub struct Control {
+    session_id: &'static str,
+    device: Option<porthub_mesh::device_proof::Identity>,
     ssh_terminal_enabled: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     test_paths: Option<Vec<crate::outbound::Candidate>>,
@@ -111,6 +113,7 @@ pub struct Control {
     recovered_tls: Mutex<Option<(rustls::ClientConfig, reqwest::Client)>>,
     http: reqwest::Client,
     preferred: Mutex<Option<(String, Instant)>>,
+    legacy_credentials: Mutex<std::collections::HashSet<String>>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     underlay: tokio::sync::Mutex<Option<(crate::outbound::Candidate, reqwest::Client, Instant, String)>>,
 }
@@ -125,6 +128,8 @@ impl Control {
             .timeout(Duration::from_secs(40))
             .build()?;
         Ok(Self {
+            session_id: crate::device::session()?,
+            device: crate::device::current(),
             ssh_terminal_enabled: std::sync::atomic::AtomicBool::new(true),
             #[cfg(test)]
             test_paths: None,
@@ -142,6 +147,7 @@ impl Control {
             recovered_tls: Mutex::new(None),
             http,
             preferred: Mutex::new(None),
+            legacy_credentials: Default::default(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             underlay: tokio::sync::Mutex::new(None),
         })
@@ -309,6 +315,34 @@ impl Control {
         }
         Err(Failure::Unavailable)
     }
+    pub(crate) fn sign_upgrade(
+        &self,
+        request: &mut tokio_tungstenite::tungstenite::http::Request<()>,
+    ) -> anyhow::Result<()> {
+        request.headers_mut().insert(porthub_mesh::device_proof::SESSION, self.session_id.parse()?);
+        if let Some(device) = &self.device {
+            let target = request
+                .uri()
+                .path_and_query()
+                .map(|value| value.as_str())
+                .unwrap_or("/");
+            let target = porthub_mesh::device_proof::scoped_target(target, Some(self.session_id));
+            let challenge = porthub_mesh::device_proof::get_context(|name| {
+                request.headers().get(name).map(|v| v.as_bytes())
+            });
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs();
+            let proof = device
+                .sign("GET", &target, &challenge, now)
+                .ok_or_else(|| anyhow::anyhow!("device signature unavailable"))?;
+            request
+                .headers_mut()
+                .insert(porthub_mesh::device_proof::HEADER, proof.parse()?);
+        }
+        Ok(())
+    }
+
     pub fn profile(&self) -> &Profile {
         &self.profile
     }
@@ -401,30 +435,30 @@ impl Control {
         Ok(self.http_for(base).await?.0.get(format!("{base}/api/port-forwards/agent/config")).timeout(Duration::from_secs(4)))
     }
     pub(crate) async fn release_request(&self, base: &str, target: &str) -> Result<reqwest::RequestBuilder, Failure> {
-        Ok(self.http_for(base).await?.0
-            .get(format!("{base}/api/{}", self.release_path(Some(target))))
-            .header("x-porthub-agent-protocol", "rust-v1")
-            .timeout(Duration::from_secs(600)))
+        let legacy = self.legacy_credentials.lock().unwrap_or_else(|e| e.into_inner()).contains(base);
+        let path = self.release_path(Some(target), legacy);
+        let request = self.http_for(base).await?.0.get(format!("{base}/api/{path}"))
+            .header("x-porthub-agent-protocol", "rust-v1").timeout(Duration::from_secs(600));
+        Ok(if legacy { request } else { self.machine_headers(request) })
     }
-    pub(crate) fn release_path(&self, target: Option<&str>) -> String {
-        // URL path segments encode enrollment secrets without allowing '/',
-        // '?', or '#' in a token to change routing. This URL is never fetched.
-        let mut path = url::Url::parse("https://relative.invalid/").unwrap();
+
+    fn machine_headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request.header("x-porthub-machine-id", &self.profile.machine_id)
+            .header("x-porthub-machine-token", &self.profile.token)
+    }
+
+    fn release_path(&self, target: Option<&str>, legacy: bool) -> String {
+        let mut url = url::Url::parse("https://relative.invalid/").unwrap();
         {
-            let mut segments = path.path_segments_mut().unwrap();
-            segments.extend([
-                "machines",
-                &self.profile.machine_id,
-                &self.profile.token,
-                "downloads",
-            ]);
-            if let Some(target) = target {
-                segments.extend(["agent", target]);
-            } else {
-                segments.push("releases");
-            }
+            let mut parts = url.path_segments_mut().unwrap();
+            parts.push("machines");
+            if legacy { parts.extend([&self.profile.machine_id, &self.profile.token]); }
+            else { parts.push("client"); }
+            parts.push("downloads");
+            if let Some(target) = target { parts.extend(["agent", target]); }
+            else { parts.push("releases"); }
         }
-        path.path().trim_start_matches('/').to_owned()
+        url.path().trim_start_matches('/').to_owned()
     }
     pub async fn request(
         &self,
@@ -493,9 +527,13 @@ impl Control {
           for _ in 0..8 {
             if Instant::now() >= deadline { return Err(Failure::Unavailable); }
             let (http, candidate) = match self.http_for(&base).await { Ok(path) => path, Err(_) => continue 'authorities };
+            let legacy = self.legacy_credentials.lock().unwrap_or_else(|e| e.into_inner()).contains(&base);
+            let manifest = path == "machines/client/downloads/releases";
+            let wire_path = if manifest && legacy { self.release_path(None, true) } else { path.to_owned() };
             let mut request = http
-                .request(method.clone(), format!("{base}/api/{path}"))
+                .request(method.clone(), format!("{base}/api/{wire_path}"))
                 .header("x-porthub-agent-protocol", "rust-v1")
+                .header(porthub_mesh::device_proof::SESSION, self.session_id)
                 .timeout(deadline.saturating_duration_since(Instant::now()).min(attempt));
             if matches!(path, "machines/client/sync" | "machines/client/changes.toml") {
                 request = request.header(porthub_mesh::peer_forward::CAPABLE, "1");
@@ -515,10 +553,28 @@ impl Control {
                 request = request.header(reqwest::header::ACCEPT, accept);
             }
             if !query.is_empty() {
-                request = request.query(&query);
+                if !legacy && query.iter().any(|(k, _)| *k == "token") && matches!(path,
+                    "machines/client/changes.toml" | "machines/client/config.toml" | "machines/client/log-stream" | "private/client/log-stream") {
+                    for (key, value) in &query {
+                        request = match *key {
+                            "token" => request.header("x-porthub-machine-token", value),
+                            "machine_id" => request.header("x-porthub-machine-id", value),
+                            "peer_id" => request.header("x-porthub-peer-id", value),
+                            _ => request.query(&[(*key, value)]),
+                        };
+                    }
+                } else {
+                    request = request.query(&query);
+                }
             }
+            if manifest && !legacy { request = self.machine_headers(request); }
             if let Some(body) = &body {
                 request = request.json(body);
+            }
+            if let Some(device) = &self.device {
+                if !image_upload {
+                    request = crate::device::sign(request,device).map_err(|_|Failure::Unavailable)?;
+                }
             }
             let mut response = match request.send().await {
                 Ok(response) => response,
@@ -560,6 +616,13 @@ impl Control {
             {
                 let mut state = self.path_state.lock().await;
                 if let Some(candidate) = candidate.clone() { state.entry(base.clone()).or_default().success(candidate); }
+            }
+            // Negotiate per authority after a successful machine-authenticated exchange.
+            // A failing header-based request never triggers a URL-credential retry.
+            if matches!(path, "machines/client/auth" | "machines/client/sync") {
+                let mut old = self.legacy_credentials.lock().unwrap_or_else(|e| e.into_inner());
+                if headers.get("x-porthub-credential-headers").is_some_and(|v| v == "1") { old.remove(&base); }
+                else { old.insert(base.clone()); }
             }
             *self.preferred.lock().unwrap_or_else(|p| p.into_inner()) =
                 Some((base, Instant::now() + Duration::from_secs(30)));

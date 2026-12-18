@@ -267,6 +267,7 @@ async fn run(config: Config) -> Result<serde_json::Value> {
         token: config.nonce.clone(),
         account_email: None,
         fallback_servers: vec![],
+        tunnel_pin: None,
         setup_overrides: BTreeMap::new(),
         allow_insecure_http_for_tests: false,
     })?;

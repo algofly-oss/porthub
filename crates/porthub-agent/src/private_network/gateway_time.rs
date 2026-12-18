@@ -99,7 +99,7 @@ impl GatewayTime {
     pub(crate) fn new(origin: &str, pin: &str) -> Result<Self> {
         let url = reqwest::Url::parse(&crate::profile::base(origin, false)?)?;
         ensure!(url.path() == "/", "expected direct gateway origin");
-        let mut bootstrap = porthub_identity::pinned_client_config(pin)?;
+        let mut bootstrap = porthub_identity::pinned_clock_bootstrap_config(pin)?;
         bootstrap.time_provider = std::sync::Arc::new(BootstrapClock);
         bootstrap.resumption = rustls::client::Resumption::disabled();
         Ok(Self {

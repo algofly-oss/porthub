@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::TryStreamExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const GROUPS: &str = "ssh_host_groups";
 
@@ -11,17 +11,34 @@ fn summary(id: ObjectId, name: &str, count: u64) -> Value {
     json!({"id":id.to_hex(),"name":name,"hostCount":count})
 }
 
+fn host_counts(hosts: &[Document], machines: &[Value]) -> HashMap<String, u64> {
+    let mut counts = HashMap::new();
+    let mut configured = HashSet::new();
+    for row in hosts {
+        if let Ok(machine) = row.get_object_id("machine_id") {
+            configured.insert(machine.to_hex());
+        }
+        if let Ok(group) = row.get_object_id("group_id") {
+            *counts.entry(group.to_hex()).or_default() += 1;
+        }
+    }
+    for machine in machines {
+        if let (Some(id), Some(group)) = (machine["id"].as_str(), machine["groupId"].as_str()) {
+            if !configured.contains(id) {
+                *counts.entry(group.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    counts
+}
+
 pub(super) async fn catalog(
     app: &App,
     owner: ObjectId,
     hosts: &[Document],
+    machines: &[Value],
 ) -> ApiResult<Vec<Value>> {
-    let mut counts = HashMap::new();
-    for row in hosts {
-        if let Ok(id) = row.get_object_id("group_id") {
-            *counts.entry(id).or_insert(0u64) += 1;
-        }
-    }
+    let counts = host_counts(hosts, machines);
     let mut groups = app
         .collection(GROUPS)
         .find(doc! {"user_id":owner})
@@ -33,7 +50,7 @@ pub(super) async fn catalog(
         result.push(summary(
             id,
             store::string(&row, "name"),
-            counts.get(&id).copied().unwrap_or(0),
+            counts.get(&id.to_hex()).copied().unwrap_or(0),
         ));
     }
     Ok(result)
@@ -91,10 +108,18 @@ pub(super) async fn rename(
     {
         return Err(missing());
     }
-    let count = app
+    let profiles = app
         .collection(vault::COLLECTION)
-        .count_documents(doc! {"user_id":owner,"group_id":id})
+        .find(doc! {"user_id":owner})
+        .projection(doc! {"group_id":1,"machine_id":1})
+        .await?
+        .try_collect::<Vec<_>>()
         .await?;
+    let machines = vault::address_choices(&app, owner).await?;
+    let count = host_counts(&profiles, &machines)
+        .get(&id.to_hex())
+        .copied()
+        .unwrap_or(0);
     Ok(Json(summary(id, name, count)))
 }
 pub(super) async fn delete(
@@ -121,6 +146,12 @@ pub(super) async fn delete(
             doc! {"$unset":{"group_id":""}},
         )
         .await?;
+    app.collection("machines")
+        .update_many(
+            doc! {"user_id":owner,"ssh_group_id":id},
+            doc! {"$unset":{"ssh_group_id":""}},
+        )
+        .await?;
     app.collection(GROUPS).delete_one(filter).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -138,10 +169,37 @@ pub(super) async fn assign(
 ) -> ApiResult<StatusCode> {
     let _life = app.account_lifecycle.read().await;
     let owner = owner(&app, &h).await?;
-    let id = group_id(&id)?;
+    // Registered cards use the catalog's registered:<machine id> identity until SSH is configured.
+    let machine_id = id.strip_prefix("registered:");
+    let target = group_id(machine_id.unwrap_or(&id))?;
     let _guard = app.connection_lock.lock().await;
+    let (collection, field, filter) = if machine_id.is_some() {
+        if app
+            .collection(vault::COLLECTION)
+            .find_one(doc! {"user_id":owner,"machine_id":target})
+            .projection(doc! {"_id":1})
+            .await?
+            .is_some()
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "SSH is now configured. Refresh and move the saved host.",
+            ));
+        }
+        (
+            "machines",
+            "ssh_group_id",
+            doc! {"_id":target,"user_id":owner,"private_owner_revoked":{"$ne":true},"enabled":{"$ne":false},"deletion_pending":{"$ne":true}},
+        )
+    } else {
+        (
+            vault::COLLECTION,
+            "group_id",
+            doc! {"user_id":owner,"_id":target},
+        )
+    };
     let update = match req.group_id {
-        Value::Null => doc! {"$unset":{"group_id":""}},
+        Value::Null => doc! {"$unset":{(field):""}},
         Value::String(group) => {
             let group = group_id(&group)?;
             if app
@@ -152,13 +210,13 @@ pub(super) async fn assign(
             {
                 return Err(missing());
             }
-            doc! {"$set":{"group_id":group}}
+            doc! {"$set":{(field):group}}
         }
         _ => return Err(ApiError::bad_request("Invalid SSH folder ID.")),
     };
     if app
-        .collection(vault::COLLECTION)
-        .update_one(doc! {"user_id":owner,"_id":id}, update)
+        .collection(collection)
+        .update_one(filter, update)
         .await?
         .matched_count
         != 1

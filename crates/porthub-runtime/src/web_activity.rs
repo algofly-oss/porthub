@@ -43,6 +43,47 @@ fn cloudflare_peer(ip: std::net::IpAddr) -> bool {
     })
 }
 
+/// Client identity resolved at a TCP listener, before forwarding across local IPC.
+#[derive(Clone, Copy)]
+pub struct ClientIp(pub std::net::IpAddr);
+
+impl ClientIp {
+    pub fn from_peer<B>(request: &axum::http::Request<B>) -> Option<Self> {
+        Self::at_ingress(request).map(|(ip, _)| ip)
+    }
+
+    fn at_ingress<B>(request: &axum::http::Request<B>) -> Option<(Self, bool)> {
+        let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()?.0.ip().to_canonical();
+        if cloudflare_peer(peer) {
+            let mut values = request.headers().get_all("cf-connecting-ip").iter();
+            if let Some(visitor) = values.next().and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<std::net::IpAddr>().ok()).filter(|_| values.next().is_none()) {
+                return Some((Self(visitor.to_canonical()), true));
+            }
+        }
+        Some((Self(peer), false))
+    }
+
+    pub fn normalize<B>(request: &mut axum::http::Request<B>) {
+        let observed = Self::at_ingress(request);
+        for header in ["forwarded", "x-forwarded-for", "x-client-ip", "x-real-ip", "true-client-ip", "cf-connecting-ip"] {
+            request.headers_mut().remove(header);
+        }
+        if let Some((ip, cf_visitor)) = observed {
+            request.extensions_mut().insert(ip);
+            ip.write(request.headers_mut());
+            if cf_visitor {
+                let value = request.headers()["x-forwarded-for"].clone();
+                request.headers_mut().insert("cf-connecting-ip", value);
+            }
+        }
+    }
+
+    pub fn write(self, headers: &mut axum::http::HeaderMap) {
+        headers.insert("x-forwarded-for", self.0.to_string().parse().expect("numeric IP"));
+    }
+}
+
 pub fn segments(path: &Path) -> [PathBuf; 3] {
     let suffix = |number| {
         let mut value = path.as_os_str().to_os_string();
@@ -258,13 +299,7 @@ impl WebActivity {
     pub fn record_request<B>(&self, route: &str, host: &str, request: &axum::http::Request<B>) {
         use sha2::{Digest, Sha256};
         let client = self.visitor_key.as_ref().and_then(|key| {
-            let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()?.0.ip().to_canonical();
-            // Only a verified Cloudflare source can supply CF-Connecting-IP.
-            // Arbitrary Forwarded/X-Forwarded-For headers never identify visitors.
-            let ip = if cloudflare_peer(peer) {
-                request.headers().get("cf-connecting-ip").and_then(|h| h.to_str().ok())
-                    .and_then(|s| s.parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_canonical()).unwrap_or(peer)
-            } else { peer };
+            let ip = request.extensions().get::<ClientIp>().copied().or_else(|| ClientIp::from_peer(request))?.0;
             let mut hash = Sha256::new(); hash.update(key);
             hash.update((route.len() as u64).to_be_bytes()); hash.update(route.as_bytes());
             hash.update(ip.to_string().as_bytes()); hash.update([0]);
@@ -530,6 +565,20 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn forwarding_replaces_all_caller_supplied_client_identities() {
+        use axum::{extract::ConnectInfo, http::Request};
+        for (peer, expected) in [("198.51.100.1:80","198.51.100.1"), ("173.245.48.1:80","203.0.113.2")] {
+            let mut req = Request::builder().header("cf-connecting-ip","203.0.113.2")
+                .header("x-real-ip","192.0.2.1").header("x-forwarded-for","192.0.2.1").body(()).unwrap();
+            req.extensions_mut().insert(ConnectInfo(peer.parse::<std::net::SocketAddr>().unwrap()));
+            ClientIp::normalize(&mut req);
+            assert_eq!(req.headers()["x-forwarded-for"],expected);
+            assert_eq!(req.headers().get("cf-connecting-ip").map(|v| v.to_str().unwrap()), (expected == "203.0.113.2").then_some(expected));
+            assert!(!req.headers().contains_key("x-real-ip"));
+        }
+    }
+
     #[test]
     fn visitor_fingerprints_are_private_route_scoped_and_stable_on_restart() {
         use axum::{extract::ConnectInfo, http::Request};

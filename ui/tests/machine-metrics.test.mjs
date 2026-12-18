@@ -78,6 +78,8 @@ test('unmounted physical drive keeps identity but shows unavailable capacity and
 test('shared GPU limits remain separate from dedicated memory and missing usage', async () => {
   const {sharedGpuMemoryText,gpuMemorySummary}=await import('../src/lib/machineMetrics.mjs');
   const gpu={name:'Integrated test GPU',integrated:true,memory:{used:0,total:128*1024**2},shared_memory_capacity:8*1024**3};
+  assert.equal(capacityPercent(gpu.memory),0);
+  assert.equal(capacityPercent({used:null,total:gpu.memory.total}),null);
   assert.equal(capacityPercent(gpu.shared_memory),null);
   assert.equal(sharedGpuMemoryText(gpu),'Up to 8.0 GB · usage unavailable');
   assert.match(gpuMemorySummary(gpu),/Integrated graphics/);

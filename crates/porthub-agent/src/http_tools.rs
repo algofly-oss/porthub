@@ -23,6 +23,11 @@ pub async fn run(
     detach: bool,
     cancel: CancellationToken,
 ) -> Result<()> {
+    ensure!(options.accept_uploads || (options.max_size.is_none() && options.upload_token.is_none()),
+        "--max-size and --token require uploads to be enabled");
+    if exposure.enabled && options.accept_uploads && options.upload_token.is_none() {
+        eprintln!("Warning: anyone who can reach the public URL can upload files. Set --token to require authentication.");
+    }
     if exposure.enabled {
         ensure!(
             options.bind.is_ipv4()
@@ -121,6 +126,19 @@ async fn background(options: server::Options, exposure: Exposure) -> Result<()> 
         .arg(root)
         .arg("--bind")
         .arg(options.bind.to_string());
+    if let Some(limit) = options.max_size { command.arg("--max-size").arg(limit.to_string()); }
+    // Keep the detached child's process arguments free of credentials. The
+    // launcher owns the private file until the child announces readiness.
+    let _token_file = if let Some(token) = &options.upload_token {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new_in(&state)?;
+        file.write_all(token.as_bytes())?;
+        file.flush()?;
+        command.arg("--token-file").arg(file.path());
+        Some(file)
+    } else {
+        None
+    };
     if exposure.enabled {
         command.arg("--expose");
     }

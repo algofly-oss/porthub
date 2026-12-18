@@ -24,7 +24,12 @@ pub fn clean(lines: Vec<String>) -> Vec<String> {
 
 /// Current credentials and the bounded retained token history can report logs.
 /// Unrelated tokens cannot spoof presence or inject an authentication warning.
-pub async fn touch(app: &App, id: &str, token: &str) -> ApiResult<(Document, bool)> {
+pub async fn touch(
+    app: &App,
+    id: &str,
+    token: &str,
+    proof: &crate::device::Proof,
+) -> ApiResult<(Document, bool)> {
     let id = super::workspaces::object_id(id, "Invalid machine id")?;
     let machine = app.collection("machines").find_one(doc! {"_id":id}).await?;
     let gone = || {
@@ -48,6 +53,7 @@ pub async fn touch(app: &App, id: &str, token: &str) -> ApiResult<(Document, boo
             "Invalid machine credentials",
         ));
     }
+    proof.check(app, &machine).await?;
     let required = current != token;
     let updated = app
         .collection("machines")

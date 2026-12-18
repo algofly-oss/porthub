@@ -159,9 +159,9 @@ async fn enroll(
             )
             .await?;
         app.collection("private_install_tickets").insert_one(doc!{"_id":token_digest(&ticket),"peer_id":&id,"created_by":user.get("_id"),"generation":&generation,"consumed_at":Bson::Null,"expires_at":expires}).await?;
-        let short: String = rand::thread_rng()
+        let short: String = rand::rngs::OsRng
             .sample_iter(&Alphanumeric)
-            .take(16)
+            .take(32)
             .map(char::from)
             .collect();
         app.collection("machine_install_tickets").insert_one(doc!{"_id":token_digest(&short),"kind":"private","machine_id":mid,"token_digest":token_digest(store::string(&machine,"token")),"private_ticket":&ticket,"expires_at":expires}).await?;

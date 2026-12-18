@@ -298,31 +298,63 @@ async fn has_tmux(ssh: &client::Handle<Verify>) -> bool {
     let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
     result
 }
-async fn tmux_active(ssh: &client::Handle<Verify>, namespace: &str) -> bool {
-    tmux_scroll(ssh, namespace, 0).await
-}
-async fn tmux_scroll(ssh: &client::Handle<Verify>, namespace: &str, lines: i16) -> bool {
-    let script = include_str!("tmux-status.sh").replace("PH_NAMESPACE", namespace).replace("PH_SCROLL", &lines.to_string());
-    let command = format!("sh -c '{}'", script.replace('\'', "'\\''"));
-    let Ok(Ok(mut channel)) = tokio::time::timeout(Duration::from_secs(1), ssh.channel_open_session()).await else { return false; };
-    let probe = async {
-        channel.exec(true, command).await.ok()?;
-        let mut answer = Vec::new();
-        let mut success = false;
-        while let Some(message) = channel.wait().await {
-            match message {
-                ChannelMsg::Data { data } if answer.len() + data.len() <= 16 => answer.extend_from_slice(&data),
-                ChannelMsg::Data { .. } | ChannelMsg::Failure => return None,
-                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
-                ChannelMsg::Close => break,
-                _ => {}
+type TmuxRequest = (i16, tokio::sync::oneshot::Sender<bool>);
+
+async fn tmux_control(
+    ssh: Arc<client::Handle<Verify>>,
+    namespace: Option<String>,
+    mut requests: mpsc::Receiver<TmuxRequest>,
+) {
+    // Reuse one non-PTY exec channel during a swipe. Each delta still checks the
+    // attached client's identity and current pane, including after a detach.
+    let command = namespace.map(|namespace| {
+        let probe = include_str!("tmux-status.sh").replace("PH_NAMESPACE", &namespace).replace("PH_SCROLL", "$distance");
+        let script = format!("while IFS= read -r distance; do\nif [ \"$(\n{probe}\n)\" = active ]; then printf 1; else printf 0; fi\ndone");
+        format!("sh -c {}", super::file_upload::quote(&script))
+    });
+    let mut channel: Option<russh::Channel<client::Msg>> = None;
+    loop {
+        let request = if channel.is_some() {
+            match tokio::time::timeout(Duration::from_secs(3), requests.recv()).await {
+                Ok(request) => request,
+                Err(_) => {
+                    if let Some(idle) = channel.take() { let _ = idle.close().await; }
+                    continue;
+                }
             }
+        } else {
+            requests.recv().await
+        };
+        let Some((lines, mut reply)) = request else { break; };
+        let Some(command) = command.as_ref() else { let _ = reply.send(false); continue; };
+        let operation = async {
+            if channel.is_none() {
+                channel = Some(ssh.channel_open_session().await.ok()?);
+                channel.as_ref()?.exec(true, command.as_bytes()).await.ok()?;
+            }
+            let ch = channel.as_mut()?;
+            ch.data_bytes(format!("{lines}\n").into_bytes()).await.ok()?;
+            while let Some(message) = ch.wait().await {
+                match message {
+                    ChannelMsg::Data { data } if data.as_ref() == b"1" => return Some(true),
+                    ChannelMsg::Data { data } if data.as_ref() == b"0" => return Some(false),
+                    ChannelMsg::Data { .. } | ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::Failure => break,
+                    _ => {}
+                }
+            }
+            None
+        };
+        let handled = tokio::select! {
+            _ = reply.closed() => None,
+            result = tokio::time::timeout(Duration::from_secs(3), operation) => result.ok().flatten(),
+        };
+        if handled.is_none() {
+            // A delayed acknowledgement can only belong to the discarded channel.
+            if let Some(stale) = channel.take() { let _ = stale.close().await; }
         }
-        Some(success && answer == b"active\n")
-    };
-    let active = tokio::time::timeout(Duration::from_secs(2), probe).await.ok().flatten().unwrap_or(false);
-    let _ = tokio::time::timeout(Duration::from_millis(200), channel.close()).await;
-    active
+        let _ = reply.send(handled.unwrap_or(false));
+    }
+    if let Some(ch) = channel { let _ = ch.close().await; }
 }
 async fn shell(
     ssh: client::Handle<Verify>,
@@ -356,6 +388,9 @@ async fn shell(
     let exit_status = exited.clone();
     tokio::spawn(async move {
         let connection = Arc::new(ssh);
+        let (tmux_requests, receiver) = mpsc::channel(1);
+        let tmux = tmux_control(connection.clone(), namespace, receiver);
+        tokio::pin!(tmux);
         let _parents = parents;
         let staging = Arc::new(super::image_paste::Staging::default());
         let mut uploads = tokio::task::JoinSet::new();
@@ -371,6 +406,7 @@ async fn shell(
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => break,
+                _ = &mut tmux => break,
                 _ = uploads.join_next(), if !uploads.is_empty() => {},
                 _ = expiry.tick(), if uploads.is_empty() => {
                     let staging = staging.clone();
@@ -396,28 +432,12 @@ async fn shell(
                     let result = match input {
                         Some(Input::Bytes(bytes)) => ch.data_bytes(bytes).await,
                         Some(Input::Resize(cols,rows)) => ch.window_change(cols.into(),rows.into(),0,0).await,
-                        Some(Input::TmuxStatus(mut reply)) => {
-                            let connection = connection.clone();
-                            let namespace = namespace.clone();
-                            uploads.spawn(async move {
-                                let active = tokio::select! {
-                                    _ = reply.closed() => return,
-                                    result = async { match namespace { Some(namespace) => tmux_active(&connection, &namespace).await, None => false } } => result,
-                                };
-                                let _ = reply.send(active);
-                            });
+                        Some(Input::TmuxStatus(reply)) => {
+                            let _ = tmux_requests.try_send((0, reply));
                             continue;
                         },
-                        Some(Input::TmuxScroll(lines, mut reply)) => {
-                            let connection = connection.clone();
-                            let namespace = namespace.clone();
-                            uploads.spawn(async move {
-                                let handled = tokio::select! {
-                                    _ = reply.closed() => return,
-                                    result = async { match namespace { Some(namespace) => tmux_scroll(&connection, &namespace, lines).await, None => false } } => result,
-                                };
-                                let _ = reply.send(handled);
-                            });
+                        Some(Input::TmuxScroll(lines, reply)) => {
+                            let _ = tmux_requests.try_send((lines, reply));
                             continue;
                         },
                         Some(Input::Image(mut upload)) => {
@@ -523,21 +543,12 @@ async fn openssh_interactive_shell() -> anyhow::Result<()> {
 #[ignore = "requires an explicitly configured OpenSSH server and account"]
 async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Result<()> {
     use anyhow::ensure;
-    let socket = tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
-    let mut ssh = client::connect_stream(Arc::default(),socket,Verify {
-        expected:Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),seen:Arc::default(),
-    }).await?;
-    let username=std::env::var("PORTHUB_TEST_OPENSSH_USER")?;
-    if let Ok(password)=std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD") {
-        ensure!(ssh.authenticate_password(username,password).await?.success());
-    } else {
-        let key = russh::keys::load_secret_key(std::env::var("PORTHUB_TEST_OPENSSH_KEY")?,None)?;
-        ensure!(ssh.authenticate_publickey(username,PrivateKeyWithHashAlg::new(Arc::new(key),None)).await?.success());
-    }
+    let ssh = openssh_fixture().await?;
     let staging = super::image_paste::Staging::default();
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2,2).write_to(&mut png,image::ImageFormat::Png)?;
     let mut bytes = png.into_inner();
+    let small_png = axum::body::Bytes::copy_from_slice(&bytes);
     bytes.resize(super::image_paste::LIMIT,0);
     ensure!(super::image_paste::extension(&bytes)? == "png");
     let path = staging.upload(&ssh,bytes.clone().into(),"png").await?;
@@ -547,6 +558,10 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     let result = async {
         ensure!(path.starts_with("/tmp/") || path.starts_with("/private/tmp/"),"image must be in the remote temporary directory");
         ensure!(sftp.metadata(path.rsplit_once('/').unwrap().0).await?.permissions.unwrap_or_default() & 0o777 == 0o700);
+        for _ in 0..6 {
+            let next = staging.upload(&ssh, small_png.clone(), "png").await?;
+            ensure!(sftp.read(next).await? == small_png.as_ref());
+        }
         ensure!(sftp.read(&path).await? == bytes);
         ensure!(sftp.metadata(&path).await?.permissions.unwrap_or_default() & 0o777 == 0o600);
         anyhow::Ok(())
@@ -555,4 +570,102 @@ async fn openssh_image_paste_stages_private_bytes_and_cleans_up() -> anyhow::Res
     ensure!(sftp.symlink_metadata(&path).await.is_err(),"Clipboard staging must be removed");
     ensure!(sftp.symlink_metadata(path.rsplit_once('/').unwrap().0).await.is_err(),"Empty staging folder must be removed");
     result
+}
+
+#[cfg(test)]
+async fn openssh_fixture() -> anyhow::Result<client::Handle<Verify>> {
+    let socket = tokio::net::TcpStream::connect(std::env::var("PORTHUB_TEST_OPENSSH_ADDRESS")?).await?;
+    let mut ssh = client::connect_stream(Arc::default(),socket,Verify {
+        expected:Some(std::env::var("PORTHUB_TEST_OPENSSH_FINGERPRINT")?),seen:Arc::default(),
+    }).await?;
+    let username=std::env::var("PORTHUB_TEST_OPENSSH_USER")?;
+    if let Ok(password)=std::env::var("PORTHUB_TEST_OPENSSH_PASSWORD") {
+        anyhow::ensure!(ssh.authenticate_password(username,password).await?.success());
+    } else {
+        let key = russh::keys::load_secret_key(std::env::var("PORTHUB_TEST_OPENSSH_KEY")?,None)?;
+        anyhow::ensure!(ssh.authenticate_publickey(username,PrivateKeyWithHashAlg::new(Arc::new(key),None)).await?.success());
+    }
+    Ok(ssh)
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server, SFTP and Python 3"]
+async fn openssh_workspace_edits_and_detects_conflicts() -> anyhow::Result<()> {
+    use super::workspace::{perform, Operation::*};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let ssh = openssh_fixture().await?;
+    let transfers = super::file_upload::Transfers::new(None);
+    let sftp = super::file_upload::sftp(&ssh).await?;
+    let home = perform(&transfers, &ssh, Root).await?;
+    let dir = format!("{}/.porthub-editor-test-{}", home["path"].as_str().unwrap(), Uuid::new_v4());
+    sftp.create_dir(&dir).await?;
+    let path = format!("{dir}/sample.py");
+    let result = async {
+        sftp.create(&path).await?.close().await?;
+        sftp.write(&path, b"one").await?;
+        let listing = perform(&transfers, &ssh, List {path: dir.clone()}).await?;
+        anyhow::ensure!(listing["entries"] == json!([["sample.py", 1]]));
+        let before = perform(&transfers, &ssh, Read {path: path.clone()}).await?;
+        anyhow::ensure!(before["data"] == STANDARD.encode(b"one"));
+        let save = || Save {path: path.clone(), revision: before["revision"].as_str().unwrap().into(), data: STANDARD.encode(b"two")};
+        perform(&transfers, &ssh, save()).await?;
+        anyhow::ensure!(sftp.read(&path).await? == b"two");
+        anyhow::ensure!(perform(&transfers, &ssh, save()).await.unwrap_err().to_string().contains("changed on the host"));
+        anyhow::ensure!(sftp.read(&path).await? == b"two");
+        anyhow::Ok(())
+    }.await;
+    let _ = sftp.remove_file(&path).await;
+    sftp.remove_dir(dir).await?;
+    result
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH server and SFTP"]
+async fn openssh_explorer_drop_uploads_into_chosen_directory() -> anyhow::Result<()> {
+    use super::file_upload::{sftp, Command, Transfers};
+    let ssh = openssh_fixture().await?;
+    let client = sftp(&ssh).await?;
+    let directory = format!("{}/.porthub-drop-test-{}", client.canonicalize(".").await?, Uuid::new_v4());
+    client.create_dir(&directory).await?;
+    let transfers = Transfers::new(None);
+    let destination = format!("{directory}/example.png");
+    let result = async {
+        let begin = serde_json::from_value(json!({
+            "name": "example.png", "size": 3, "directory": directory, "explorer": true
+        }))?;
+        let job = transfers.handle(&ssh, "owner".into(), Command::Begin(begin)).await?;
+        let id = Uuid::parse_str(job["id"].as_str().unwrap())?;
+        anyhow::ensure!(job["attachment"] == false);
+        transfers.handle(&ssh, "owner".into(), Command::Chunk(id, 0, axum::body::Bytes::from_static(b"abc"))).await?;
+        let response = transfers.handle(&ssh, "owner".into(), Command::Finish(id)).await?;
+        anyhow::ensure!(response["path"] == destination && response["attach"] == false);
+        anyhow::ensure!(client.read(&destination).await? == b"abc");
+        anyhow::Ok(())
+    }.await;
+    transfers.expire(true).await;
+    let _ = client.remove_file(destination).await;
+    client.remove_dir(directory).await?;
+    result
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires an explicitly configured OpenSSH fixture with a disposable attached tmux pane"]
+async fn openssh_tmux_control_scrolls_across_idle_reconnect() -> anyhow::Result<()> {
+    let ssh = Arc::new(openssh_fixture().await?);
+    let namespace = std::env::var("PORTHUB_TEST_TMUX_NAMESPACE")?;
+    anyhow::ensure!(namespace.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let (tx, rx) = mpsc::channel(1);
+    let worker = tokio::spawn(tmux_control(ssh, Some(namespace), rx));
+    for lines in [0, -4, -12, -1] {
+        if lines == -1 { tokio::time::sleep(Duration::from_millis(3300)).await; }
+        let (reply, result) = tokio::sync::oneshot::channel();
+        tx.send((lines, reply)).await?;
+        anyhow::ensure!(tokio::time::timeout(Duration::from_secs(4), result).await??);
+    }
+    drop(tx);
+    worker.await?;
+    Ok(())
 }

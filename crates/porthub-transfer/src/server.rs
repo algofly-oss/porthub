@@ -28,12 +28,14 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 mod legacy;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Options {
     pub port: u16,
     pub bind: IpAddr,
     pub root: PathBuf,
     pub accept_uploads: bool,
+    pub max_size: Option<u64>,
+    pub upload_token: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -444,7 +446,7 @@ pub async fn serve_ready(options: Options, shutdown: CancellationToken, ready: O
     });
     let mut app = router(root.clone());
     if options.accept_uploads {
-        app = app.merge(crate::upload::routes(root.clone())?);
+        app = app.merge(crate::upload::restricted_routes(root.clone(), options.max_size, options.upload_token.as_deref())?);
     }
     let data_server =
         axum::serve(data, app).with_graceful_shutdown(shutdown.clone().cancelled_owned());

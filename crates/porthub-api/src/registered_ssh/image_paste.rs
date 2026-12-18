@@ -145,10 +145,6 @@ impl Staging {
         }
         let storage = state.as_mut().unwrap();
         storage.expire(false).await;
-        ensure!(
-            storage.files.len() < 4,
-            "Four images are awaiting expiry. Try again shortly."
-        );
         let path = format!(
             "{}/{PREFIX}{}.{}",
             storage.directory,

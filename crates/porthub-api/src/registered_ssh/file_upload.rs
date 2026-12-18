@@ -14,8 +14,15 @@ static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::ne
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Begin { name: String, size: usize, directory: Option<String> }
+pub struct Begin {
+    name: String,
+    size: usize,
+    directory: Option<String>,
+    #[serde(default)]
+    explorer: bool,
+}
 pub enum Command {
+    Workspace(super::workspace::Operation),
     Begin(Begin), Chunk(Uuid, usize, Bytes), Finish(Uuid), Cancel(Uuid),
 }
 pub struct Request {
@@ -61,10 +68,10 @@ pub async fn execute(ssh: &russh::client::Handle<Verify>, command: String) -> Re
     let _ = channel.close().await;
     result.context("Probe timed out")?
 }
-async fn sftp(ssh: &russh::client::Handle<Verify>) -> Result<Arc<SftpSession>> {
+pub(super) async fn sftp(ssh: &russh::client::Handle<Verify>) -> Result<Arc<SftpSession>> {
     let channel = ssh.channel_open_session().await?;
     channel.request_subsystem(true, "sftp").await?;
-    Ok(Arc::new(SftpSession::new(channel.into_stream()).await.context("Enable SFTP on this SSH server to upload files")?))
+    Ok(Arc::new(SftpSession::new(channel.into_stream()).await.context("Enable SFTP on this SSH server for terminal file access")?))
 }
 // A cancelled begin request must not leave a half-created remote artifact.
 struct PendingFile { connection: Arc<SftpSession>, path: Option<String>, directory: Option<String>, armed: bool }
@@ -91,6 +98,7 @@ impl Transfers {
     }
     pub async fn handle(&self, ssh: &russh::client::Handle<Verify>, actor: String, command: Command) -> Result<Value> {
         match command {
+            Command::Workspace(op) => super::workspace::perform(self, ssh, op).await,
             Command::Begin(begin) => self.begin(ssh, actor, begin).await,
             Command::Chunk(id, part, bytes) => {
                 let job = self.job(id, &actor).await?;
@@ -127,7 +135,12 @@ impl Transfers {
         let slot = SLOTS.clone().try_acquire_owned().context("Uploads are busy. Try again shortly")?;
         let mut jobs = self.jobs.lock().await;
         ensure!(jobs.len() < 4, "Four uploads are active or awaiting temporary-image expiry");
-        let context = self.context(ssh).await;
+        let context = if begin.explorer {
+            ensure!(begin.directory.is_some(), "Choose an explorer directory");
+            TerminalContext::default()
+        } else {
+            self.context(ssh).await
+        };
         let directory = begin.directory.or_else(|| context.directory.clone()).context("DIRECTORY_REQUIRED: Choose a folder on this SSH host; its current terminal directory could not be identified.")?;
         ensure!(directory.starts_with('/') && !directory.chars().any(char::is_control), "Enter an absolute remote directory");
         let extension = begin.name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();

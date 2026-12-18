@@ -191,6 +191,8 @@ const mapMachineToHost = (machine) => ({
   publicIp: machine.public_ip || "",
   ...(Array.isArray(machine.private_ips) ? { privateIps: machine.private_ips } : machine.private_ip ? { privateIps: [machine.private_ip] } : {}),
   registrationProtected: machine.registration_protected === true,
+  deviceBinding: machine.device_binding || "unbound",
+  deviceRejectedAt: machine.device_rejected_at,
   connectionStatus:
     machine.connection_status ||
     (machine.enabled === false
@@ -501,6 +503,8 @@ export default function Home({ onStatsChange, active = true }) {
             local_ip: currentHost.localIp,
             public_ip: currentHost.publicIp,
             registration_protected: currentHost.registrationProtected,
+            device_binding: currentHost.deviceBinding,
+            device_rejected_at: currentHost.deviceRejectedAt,
             is_active: currentHost.isActive,
             connection_status:
               currentHost.connectionStatus ||
@@ -702,9 +706,10 @@ export default function Home({ onStatsChange, active = true }) {
     }
   };
 
-  const handleRefreshMachineToken = async (hostId, headers = {}) => {
+  const handleRefreshMachineToken = async (hostId, headers = {}, replaceDevice = false) => {
     try {
       const response = await axios.post(apiRoutes.refreshMachineToken, {
+        ...(replaceDevice ? { replace_device: true } : {}),
         data_id: hostId,
       }, {headers});
       const refreshedHost = mapMachineToHost(response.data.data);
@@ -715,6 +720,8 @@ export default function Home({ onStatsChange, active = true }) {
             ? {
               ...host,
               registrationProtected: refreshedHost.registrationProtected,
+              deviceBinding: refreshedHost.deviceBinding,
+              deviceRejectedAt: refreshedHost.deviceRejectedAt,
             }
             : host
         )

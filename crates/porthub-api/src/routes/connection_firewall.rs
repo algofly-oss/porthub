@@ -53,6 +53,9 @@ async fn answer(
 ) -> ApiResult<Json<Value>> {
     let machine = machine(app, connection).await?;
     let mut policy = firewall::policy(connection);
+    if policy["is_public"] == false && policy["allowed_ips"].as_array().is_some_and(Vec::is_empty) {
+        policy["warning"] = json!("This port accepts connections from any source IP. Add an allowed IP to restrict access.");
+    }
     policy["applied"] = json!(applied);
     Ok(reply(
         message,

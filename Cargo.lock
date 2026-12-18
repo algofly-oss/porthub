@@ -5729,6 +5729,7 @@ version = "1.8.4"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "futures-util",
  "getifaddrs",
@@ -5736,6 +5737,7 @@ dependencies = [
  "porthub-identity",
  "porthub-io",
  "quinn",
+ "ring",
  "rtc-crypto",
  "rtc-dtls",
  "rtc-ice",
@@ -5945,6 +5947,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "subtle",
  "tempfile",
  "tokio",
  "tokio-util",

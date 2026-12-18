@@ -237,7 +237,7 @@ pub fn listener_router_with_public_origin(
                 let secure = external_secure;
                 request.extensions_mut().insert(Ingress { secure });
                 let host = request.headers().get(header::HOST).cloned();
-                request.headers_mut().remove("forwarded");
+                porthub_runtime::web_activity::ClientIp::normalize(&mut request);
                 request.headers_mut().insert(
                     "x-forwarded-proto",
                     axum::http::HeaderValue::from_static(if secure { "https" } else { "http" }),

@@ -134,6 +134,7 @@ fn bad(message: &str) -> ApiError {
 }
 async fn host(
     State(app): State<Arc<App>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -155,7 +156,10 @@ async fn host(
         .filter(|t| t.len() <= 256)
         .ok_or_else(|| bad("machine authorization required"))?
         .to_owned();
-    machine_client::authenticate(&app, &machine, &token).await?;
+    let agent = machine_client::authenticate(&app, &machine, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &agent)
+        .await?;
     let mut response = upgrade
         .max_message_size(65536)
         .max_frame_size(65536)

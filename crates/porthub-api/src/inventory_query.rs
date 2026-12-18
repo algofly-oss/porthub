@@ -1048,6 +1048,20 @@ pub fn conditional(headers: &HeaderMap, body: Value) -> ApiResult<Response> {
 /// are rewritten. Both browsing and correlated lookups start with owner scope.
 pub async fn ensure_indexes(app: &App) -> ApiResult<()> {
     use mongodb::{options::IndexOptions, IndexModel};
+    let machine_index = IndexModel::builder().keys(doc! {"token":1}).build();
+    let expiry_index = IndexModel::builder().keys(doc! {"expires_at":1})
+        .options(IndexOptions::builder().expire_after(std::time::Duration::ZERO).build()).build();
+    for (collection, index) in [("machines", machine_index), ("user_sessions", expiry_index)] {
+        if let Err(error) = app.collection(collection).create_index(index).await {
+            if matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(c) if matches!(c.code, 85 | 86)) {
+                // Keep existing operator indexes intact. Session authentication
+                // independently rejects expired records even without TTL cleanup.
+                tracing::warn!(collection, "existing index conflicts with security index options; inspect collection indexes");
+            } else {
+                return Err(error.into());
+            }
+        }
+    }
     for (collection, keys) in [
         ("users", doc! {"name":1,"_id":1}),
         ("machines", doc! {"user_id":1,"name":1,"_id":1}),

@@ -66,7 +66,7 @@ async fn unchanged_bootstrap_previews_reuse_code_and_different_cached_previews_r
         case.status("GET",&format!("/api/machines/command/{id}"),"",Value::Null,StatusCode::BAD_REQUEST).await?;
         case.status("GET",&format!("/api/machines/command/{id}"),&foreign,Value::Null,StatusCode::BAD_REQUEST).await?;
         let first=command(&case,id,&cookie,"").await?;let ticket=code(&first)?;
-        ensure!(ticket.len()==16 && ticket.bytes().all(|b|b.is_ascii_alphanumeric()));
+        ensure!(ticket.len()==32 && ticket.bytes().all(|b|b.is_ascii_alphanumeric()));
         ensure!(!first["data"]["command"].as_str().unwrap().contains(TOKEN));
         ensure!(first["data"]["command"]==format!("curl -fsSL https://hub.example/install/{ticket} | bash"));
         ensure!(code(&command(&case,id,&cookie,"?public_base_url=https%3A%2F%2Fhub.example&service_domain=").await?)?==ticket);
@@ -108,6 +108,10 @@ async fn unchanged_bootstrap_previews_reuse_code_and_different_cached_previews_r
         let units=bytes.chunks_exact(2).map(|pair|u16::from_le_bytes([pair[0],pair[1]])).collect::<Vec<_>>();
         let payload=String::from_utf16(&units)?;
         ensure!(payload.contains(&format!("/install/{ticket}/windows.ps1")) && payload.contains("Invoke-Expression") && !payload.contains(TOKEN) && !payload.contains("ExecutionPolicy"));
+        let remaining = futures_util::future::join_all((0..5).map(|_|case.call("GET",first["data"]["bootstrap_url"].as_str().unwrap().strip_prefix("https://hub.example").unwrap(),"",Value::Null,&[("accept","application/json")]))).await;
+        let allowed = remaining.into_iter().collect::<Result<Vec<_>>>()?.into_iter().filter(|r|r.0==StatusCode::OK).count();
+        ensure!(allowed == 2, "one prior redemption leaves exactly two uses");
+        ensure!(code(&command(&case,id,&cookie,"").await?)? != ticket);
         let stored=case.app.collection("machines").find_one(doc! {"_id":id}).await?.unwrap();
         ensure!(!stored.contains_key("client_setup_public_base_url"),"preview must not change the saved machine configuration");
         Ok::<_,anyhow::Error>(())
@@ -358,6 +362,74 @@ async fn actual_native_setup_fetches_private_profile_and_preserves_preview_overr
         ensure!(!machine.contains_key("client_setup_service_domain"));
         agent.kill().await?;
         agent.wait().await?;
+
+        // Exercise production signing and seed discovery without installing a service.
+        #[cfg(target_os = "linux")]
+        if porthub_agent::service::require_administrator().is_err() {
+            let root = directory.path().join("user");
+            let layout = porthub_agent::service::Layout {
+                user: true,
+                state: root.join("porthub/native"),
+                releases: root.join("releases"),
+                units: root.join("units"),
+            };
+            let enrolled = porthub_agent::bootstrap::fetch_for_install(
+                command["data"]["bootstrap_url"].as_str().unwrap(),
+                true,
+                &Default::default(),
+                Some(&layout),
+            )
+            .await?;
+            ensure!(enrolled.tunnel_pin.is_some());
+            let path = directory.path().join("bound.json");
+            enrolled.save_new(&path)?;
+            let mut prior = None;
+            for _ in 0..2 {
+                let status_path = directory.path().join("bound.json.status.json");
+                if status_path.exists() {
+                    tokio::fs::remove_file(&status_path).await?;
+                }
+                let mut bound = tokio::process::Command::new(&executable)
+                    .env("XDG_CONFIG_HOME", &root)
+                    .args(["run", "--profile"])
+                    .arg(&path)
+                    .kill_on_drop(true)
+                    .spawn()?;
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        ensure!(bound.try_wait()?.is_none(), "bound agent exited");
+                        if let Ok(bytes) =
+                            tokio::fs::read(directory.path().join("bound.json.status.json")).await
+                        {
+                            if serde_json::from_slice::<Value>(&bytes)
+                                .is_ok_and(|v| v["state"] == "running")
+                            {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await??;
+                ensure!(
+                    case.app
+                        .collection("device_proofs")
+                        .count_documents(doc! {})
+                        .await?
+                        > 1
+                );
+                bound.kill().await?;
+                let record = case.app.collection("machines")
+                    .find_one(doc!{"_id":id}).await?.unwrap();
+                let current = record.get_str("agent_session")?.to_owned();
+                ensure!(*record.get_datetime("agent_session_until")? > DateTime::now());
+                if let Some(previous) = prior {
+                    ensure!(current == previous, "session changed across restart");
+                }
+                prior = Some(current);
+            }
+        }
         Ok::<_, anyhow::Error>(())
     }
     .await;
@@ -391,12 +463,12 @@ async fn legacy_reinstaller_authenticates_before_minting_native_capability_and_d
         let incoming=enrollment(&case,code,StatusCode::OK).await?;
         ensure!(incoming["profile"]["machine_id"]==id.to_hex() && incoming["profile"]["setup_overrides"]["service_domain"]=="requested.example");
         let preview=command(&case,id,&cookie,"?service_domain=requested.example").await?;
-        ensure!(preview["data"]["bootstrap_url"]==format!("https://hub.example/install/{code}"));
+        ensure!(preview["data"]["bootstrap_url"]!=format!("https://hub.example/install/{code}"));
         let short=case.router.clone().oneshot(Request::builder().uri(format!("/api/install/{TOKEN}?service_domain=requested.example")).header("host","hub.example").body(Body::empty())?).await?;
         ensure!(short.status()==StatusCode::OK);
         let short=String::from_utf8(to_bytes(short.into_body(),65536).await?.to_vec())?;
         ensure!(short.contains(&format!("/install/{code}"))&&!short.contains(TOKEN));
-        ensure!(case.app.collection("machine_install_tickets").count_documents(doc!{}).await?==1);
+        ensure!(case.app.collection("machine_install_tickets").count_documents(doc!{}).await?==2);
         case.status("GET","/api/install/invalid-token","",Value::Null,StatusCode::FORBIDDEN).await?;
         let (status,headers,incoming)=case.call("GET",&format!("/api/install/{TOKEN}?service_domain=requested.example"),"",Value::Null,&[("accept","application/json")]).await?;
         ensure!(status==StatusCode::OK && headers["vary"]=="Accept" && incoming["profile"]["machine_id"]==id.to_hex());
@@ -407,6 +479,195 @@ async fn legacy_reinstaller_authenticates_before_minting_native_capability_and_d
         enrollment(&case,code,StatusCode::FORBIDDEN).await?;
         Ok(())
     }.await;
+    case.db.drop().await?;
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires isolated MongoDB via PORTHUB_TEST_MONGO_URI"]
+async fn owner_enrollment_pins_device_and_rejects_replay_and_clones() -> Result<()> {
+    use porthub_mesh::device_proof::{Identity, HEADER};
+    let case = Case::new(Config {
+        public_base_url: "https://hub.example".into(),
+        ..Config::default()
+    })
+    .await?;
+    let result = async {
+        let (owner, cookie) = case.user("owner-device@example.invalid", "user").await?;
+        let id = ObjectId::new();
+        case.app
+            .collection("machines")
+            .insert_one(
+                doc! {"_id":id,"user_id":owner,"token":TOKEN,"name":"Device","enabled":true},
+            )
+            .await?;
+        let ticket = code(&command(&case, id, &cookie, "").await?)?;
+        let url = format!("/install/{ticket}");
+        let device = Identity::derive(&[1; 32], b"original");
+        let clone = Identity::derive(&[1; 32], b"clone");
+        let now = || DateTime::now().timestamp_millis() as u64 / 1000;
+        let sign = |key: &Identity, path: &str| key.sign("GET", path, &[], now()).unwrap();
+        let request = |key: &Identity| {
+            vec![
+                ("accept", "application/json".to_string()),
+                (HEADER, sign(key, &url)),
+            ]
+        };
+        for (key, status) in [(&device, StatusCode::OK), (&clone, StatusCode::FORBIDDEN)] {
+            let h = request(key);
+            let headers = h.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>();
+            ensure!(case.call("GET", &url, "", Value::Null, &headers).await?.0 == status);
+        }
+        enrollment(&case, &ticket, StatusCode::FORBIDDEN).await?;
+        let path = "/api/machines/client/identity";
+        let body = json!({"machine_id":id.to_hex(),"token":TOKEN});
+        let proof = device
+            .sign("POST", path, body.to_string().as_bytes(), now())
+            .unwrap();
+        for (proof, status) in [
+            ("", StatusCode::FORBIDDEN),
+            (&*proof, StatusCode::OK),
+            (&*proof, StatusCode::FORBIDDEN),
+        ] {
+            let res = case
+                .call("POST", path, "", body.clone(), &[(HEADER, proof)])
+                .await?;
+            ensure!(res.0 == status, "expected {status}, got {}", res.0);
+        }
+        for path in [
+            "/api/machines/client/sync",
+            "/api/machines/client/auth",
+            "/api/machines/sync",
+            "/api/machines/client/private-install",
+        ] {
+            case.status("POST", path, "", body.clone(), StatusCode::FORBIDDEN)
+                .await?;
+        }
+        let machine = case
+            .app
+            .collection("machines")
+            .find_one(doc! {"_id":id})
+            .await?
+            .unwrap();
+        ensure!(machine.contains_key("device_rejected_at"));
+        let secret = machine.get_str("tunnel_secret")?;
+        ensure!(secret != TOKEN);
+        let pin = porthub_mesh::device_proof::tunnel_pin(machine.get_str("device_key")?, secret);
+        ensure!(device.matches_tunnel(secret, &pin));
+        ensure!(!clone.matches_tunnel(secret, &pin));
+        let config = porthub_api::generated::render(
+            std::slice::from_ref(&machine),
+            &[doc! {"_id":ObjectId::new(),"machine_id":id,"external_port":34001}],
+        )?;
+        ensure!(!config.contains(TOKEN) && config.contains(secret));
+        let config = format!("/api/machines/client/config?machine_id={id}&token={TOKEN}");
+        case.status("GET", &config, "", Value::Null, StatusCode::FORBIDDEN)
+            .await?;
+        let res = case
+            .call(
+                "GET",
+                &config,
+                "",
+                Value::Null,
+                &[(HEADER, &sign(&device, &config))],
+            )
+            .await?;
+        ensure!(res.0 == StatusCode::OK);
+        // Even an identical device key must not allow two boots to publish
+        // presence simultaneously. Race the first heartbeats, then retry both.
+        use porthub_mesh::device_proof::{scoped_target, SESSION};
+        let sync = "/api/machines/client/sync";
+        let heartbeat = async |session: &str, name: &str| -> Result<StatusCode> {
+            let body = json!({"machine_id":id.to_hex(),"token":TOKEN,"hostname":name});
+            let target = scoped_target(sync, Some(session));
+            let signature = device.sign("POST", &target, body.to_string().as_bytes(), now()).unwrap();
+            Ok(case.call("POST", sync, "", body, &[(HEADER, &signature), (SESSION, session)]).await?.0)
+        };
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let (first, second) = tokio::join!(heartbeat(&a, "first"), heartbeat(&b, "second"));
+        let (winner, other) = match (first?, second?) {
+            (StatusCode::OK, StatusCode::LOCKED) => (&a, &b),
+            (StatusCode::LOCKED, StatusCode::OK) => (&b, &a),
+            statuses => anyhow::bail!("unexpected session race result {statuses:?}"),
+        };
+        ensure!(heartbeat(winner, "original").await? == StatusCode::OK);
+        ensure!(heartbeat(other, "duplicate").await? == StatusCode::LOCKED);
+        let machines = case.app.collection("machines");
+        let live = machines.find_one(doc!{"_id":id}).await?.unwrap();
+        ensure!(live.get_str("client_hostname")? == "original");
+        let target = scoped_target(&config, Some(other));
+        let loser_proof = sign(&device, &target);
+        let blocked = case.call("GET", &config, "", Value::Null,
+            &[(SESSION, other), (HEADER, &loser_proof)]).await?;
+        ensure!(blocked.0 == StatusCode::LOCKED);
+        let tampered = case.call("GET", &config, "", Value::Null,
+            &[(SESSION, winner), (HEADER, &loser_proof)]).await?;
+        ensure!(tampered.0 == StatusCode::FORBIDDEN);
+        machines.update_one(doc!{"_id":id},
+            doc!{"$set":{"agent_session_until":DateTime::from_millis(0)}}).await?;
+        ensure!(heartbeat(other, "recovered").await? == StatusCode::OK);
+        ensure!(heartbeat(winner, "late").await? == StatusCode::LOCKED);
+        let replacement = json!({"data_id":id.to_hex(),"replace_device":true});
+        case.status(
+            "POST",
+            "/api/machines/refresh-token",
+            &cookie,
+            replacement.clone(),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        let grant = case
+            .status(
+                "POST",
+                "/api/auth/secret-access",
+                &cookie,
+                json!({"scope":format!("machine:{id}"),"proof":"Original-Password1!"}),
+                StatusCode::OK,
+            )
+            .await?;
+        let headers = [("x-porthub-secret-access", grant["token"].as_str().unwrap())];
+        let (status, _, rotated) = case
+            .call(
+                "POST",
+                "/api/machines/refresh-token",
+                &cookie,
+                replacement,
+                &headers,
+            )
+            .await?;
+        ensure!(status == StatusCode::OK);
+        ensure!(rotated["data"]["device_binding"] == "pending");
+        let fresh = code(
+            &case
+                .call(
+                    "GET",
+                    &format!("/api/machines/command/{id}"),
+                    &cookie,
+                    Value::Null,
+                    &headers,
+                )
+                .await?
+                .2,
+        )?;
+        enrollment(&case, &fresh, StatusCode::FORBIDDEN).await?;
+        let path = format!("/install/{fresh}");
+        let res = case
+            .call(
+                "GET",
+                &path,
+                "",
+                Value::Null,
+                &[
+                    ("accept", "application/json"),
+                    (HEADER, &sign(&clone, &path)),
+                ],
+            )
+            .await?;
+        ensure!(res.0 == StatusCode::OK);
+        Ok(())
+    }
+    .await;
     case.db.drop().await?;
     result
 }

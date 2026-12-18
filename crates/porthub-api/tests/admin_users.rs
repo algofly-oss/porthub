@@ -224,7 +224,7 @@ async fn deletion_waits_for_inflight_browser_requests_but_invalid_passwords_do_n
         let (target,_)=case.user("gate-user@test.invalid","user").await?;
         let request_guard=case.app.account_lifecycle.read().await;
         let invalid=tokio::time::timeout(std::time::Duration::from_secs(1),case.call("DELETE","/api/auth/delete","",json!({"username":"gate-user@test.invalid","password":"wrong"}),&[])).await??;
-        ensure!(invalid.0==StatusCode::BAD_REQUEST,"Bad credentials must not wait for the maintenance write gate");
+        ensure!(invalid.0==StatusCode::UNAUTHORIZED,"Missing sessions must not wait for the maintenance write gate");
         let path=format!("/api/admin/users/{target}");
         let mut deletion=Box::pin(case.call("DELETE",&path,&admin,json!({"confirm_email":"gate-user@test.invalid"}),&[]));
         for _ in 0..50 {

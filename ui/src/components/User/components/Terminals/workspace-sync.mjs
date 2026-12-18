@@ -1,17 +1,19 @@
-import { savedWorkspace } from "./layout.mjs";
+import { DEFAULT_FONT_SIZE, savedWorkspace } from "./layout.mjs";
 
 export const emptyWorkspace = () => ({ layout: { groups: [], active: "catalog", sessionRefs: [] }, titles: {}, recent: {} });
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 
 // Persist stable workspace IDs, not the SSH connection IDs replaced on reconnect.
-export function accountWorkspace(layout, sessions, titles, recent) {
+export function accountWorkspace(layout, sessions, titles, recent, newTerminalFontSize = DEFAULT_FONT_SIZE) {
   const saved = savedWorkspace(layout, sessions);
   const ids = new Map(saved.sessionRefs.map(s => [s.id, s.workspaceId || s.id]));
   const id = value => ids.get(value) || value;
   const keys = values => Object.fromEntries(Object.entries(values || {}).map(([key, value]) => [id(key), value]));
   return { layout: { ...saved, active: id(saved.active),
+    ...(newTerminalFontSize !== DEFAULT_FONT_SIZE && { newTerminalFontSize }),
     groups: saved.groups.map(g => ({ ...g, id: id(g.id), focus: id(g.focus), ids: g.ids.map(id),
+      ...(g.tiles && { tiles: g.tiles.map(t => typeof t === "string" ? id(t) : t) }),
       weights: keys(g.weights), sessionTitles: keys(g.sessionTitles) })),
     sessionRefs: saved.sessionRefs.map(s => ({ ...s, id: id(s.id) })) }, titles, recent };
 }

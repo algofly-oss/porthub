@@ -6,6 +6,7 @@ pub mod bootstrap;
 pub mod components;
 pub mod sync_cli;
 pub mod control;
+mod device;
 pub mod outbound;
 pub mod connectivity_diagnostics;
 pub mod expose;

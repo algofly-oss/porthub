@@ -104,7 +104,10 @@ async fn choose_port(app: &App, requested: Option<i64>) -> ApiResult<u16> {
     Ok(available[rand::thread_rng().gen_range(0..available.len())])
 }
 
-async fn create(State(app): State<Arc<App>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn create(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Value>,
+) -> ApiResult<Json<Value>> {
     let mut model = Model::new(body)?;
     let (machine_id, token) = machine_credentials(&mut model);
     let request_id = model.optional_string("request_id");
@@ -120,6 +123,7 @@ async fn create(State(app): State<Arc<App>>, Json(body): Json<Value>) -> ApiResu
         .map(|value| value.trim().to_ascii_lowercase());
     model.finish()?;
     let machine = machine_client::authenticate(&app, &machine_id, &token).await?;
+    proof.check(&app, &machine).await?;
     if machine.get_bool("enabled") == Ok(false) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Machine disabled"));
     }
@@ -277,12 +281,16 @@ async fn create_proxy(
     Ok(())
 }
 
-async fn renew(State(app): State<Arc<App>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn renew(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Value>,
+) -> ApiResult<Json<Value>> {
     let mut model = Model::new(body)?;
     let (machine_id, token) = machine_credentials(&mut model);
     let exposure_id = model.required_string("exposure_id");
     model.finish()?;
     let machine = machine_client::authenticate(&app, &machine_id, &token).await?;
+    proof.check(&app, &machine).await?;
     let id = machine
         .get("_id")
         .cloned()
@@ -300,12 +308,16 @@ async fn renew(State(app): State<Arc<App>>, Json(body): Json<Value>) -> ApiResul
     Ok(Json(json!({"data":{"renewed":true}})))
 }
 
-async fn close(State(app): State<Arc<App>>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn close(
+    State(app): State<Arc<App>>,
+    crate::device::DeviceJson(body, proof): crate::device::DeviceJson<Value>,
+) -> ApiResult<Json<Value>> {
     let mut model = Model::new(body)?;
     let (machine_id, token) = machine_credentials(&mut model);
     let exposure_id = model.required_string("exposure_id");
     model.finish()?;
     let machine = machine_client::authenticate(&app, &machine_id, &token).await?;
+    proof.check(&app, &machine).await?;
     let machine_id = machine
         .get("_id")
         .cloned()

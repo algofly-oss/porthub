@@ -480,6 +480,7 @@ fn generated_profile_refuses_remote_or_production_signaling() {
         token: "private-fixture-not-production".into(),
         account_email: None,
         fallback_servers: vec![],
+        tunnel_pin: None,
         setup_overrides: Default::default(),
         allow_insecure_http_for_tests: true,
     };

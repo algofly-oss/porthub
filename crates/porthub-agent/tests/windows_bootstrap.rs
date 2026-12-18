@@ -29,6 +29,7 @@ fn bootstrap_saves_protected_credentials_and_preserves_existing_identity() -> Re
         token: "fixture-only-not-a-real-credential".into(),
         account_email: None,
         fallback_servers: vec![],
+        tunnel_pin: None,
         setup_overrides: Default::default(),
         allow_insecure_http_for_tests: false,
     };

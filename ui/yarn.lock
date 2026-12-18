@@ -974,6 +974,251 @@
   resolved "https://registry.yarnpkg.com/@chevrotain/utils/-/utils-11.0.3.tgz#e39999307b102cff3645ec4f5b3665f5297a2224"
   integrity sha512-YslZMgtJUyuMbZ+aKvfF3x1f5liK4mWNxghFRv7jqRR9C3R3fAOGTTKvxXDa2Y1s9zSbcpuO0cAxDYsc9SrXoQ==
 
+"@codingame/monaco-vscode-api@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-api/-/monaco-vscode-api-41.0.0.tgz#6a8b7f1de9027e37339589bb7973a0b04fac0482"
+  integrity sha512-DBYwLSnQ+nFcTEFRXEJRHQ9zwAUMSd9gImtLluDpIRzIPhp0MHgx3BYtyWFfMJmfhFIzaZjQ4RvAI7i58z3Q6g==
+  dependencies:
+    "@codingame/monaco-vscode-base-service-override" "41.0.0"
+    "@codingame/monaco-vscode-environment-service-override" "41.0.0"
+    "@codingame/monaco-vscode-extensions-service-override" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+    "@codingame/monaco-vscode-host-service-override" "41.0.0"
+    "@codingame/monaco-vscode-layout-service-override" "41.0.0"
+    "@codingame/monaco-vscode-quickaccess-service-override" "41.0.0"
+    "@vscode/diff" "0.0.2-154"
+    "@vscode/iconv-lite-umd" "0.7.1"
+    dompurify "3.4.17"
+    jschardet "3.1.4"
+    marked "14.0.0"
+
+"@codingame/monaco-vscode-base-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-base-service-override/-/monaco-vscode-base-service-override-41.0.0.tgz#238cd589abb559b74d9c6fbf6584e353dd410541"
+  integrity sha512-FL26dnGrKBGH3K2Vhjpc79+qA6wggcgqLlIImb+TQmcL4jSDNwEJKXTANxeJZyn4+luDAckDp7glAw2M6cLX5g==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-bulk-edit-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-bulk-edit-service-override/-/monaco-vscode-bulk-edit-service-override-41.0.0.tgz#2750642c3f9931991352fe16a6705864e9b9d3cd"
+  integrity sha512-Qtzs74vWmgOzHWA7JgQuj1RV3ThJtaJyJ4PJE7HFjDpwBUzsVmbO0t7ShCEwZPFBkCz3XvD03SMFOKhjgffCcA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-configuration-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-configuration-service-override/-/monaco-vscode-configuration-service-override-41.0.0.tgz#6f545c70a3ed2f0b7e2d1fff62aca73c7f62ea40"
+  integrity sha512-ayZmYmQtpNF4NKZvSKL7OuB3OrVJS2Ql4hYCP48wDTGTZOcft/mX8DNV2YmbNx0Dqtnk9sLxkyxlJD9wZiGRbQ==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-css-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-css-default-extension/-/monaco-vscode-css-default-extension-41.0.0.tgz#1a9b88d2475c34a861aa94ca0b6a50eea1c30a1a"
+  integrity sha512-T5W6cKPiZpXluONi6mWJv417aTG5+ZhDCzwt/6COjcxm14EHPfEJeWCOoBV5mx0UzADYtYZMXivdgFz68vJlVw==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-environment-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-environment-service-override/-/monaco-vscode-environment-service-override-41.0.0.tgz#c8bad2ea55b86e7ea78e81190747140f42658c16"
+  integrity sha512-Jr5x63yKEwi5vJMxtzU3quMaZJNtRY5wo75+W8Okp4KpJgBMNHkCViNn5oBbbWGu12Zg0G2YzsSkS8qbG4H6YA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-explorer-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-explorer-service-override/-/monaco-vscode-explorer-service-override-41.0.0.tgz#3cd7837051b9df710763a1990469fd3801f35a22"
+  integrity sha512-2HHI/af/e+U/zKaCmnX8Qn1VciOgPrdd73mgdNCDk9I5D6Lo7ydE1HfGIMHE7g/ZSxK5tUWXr1fI/jfdjRaSBA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-extensions-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-extensions-service-override/-/monaco-vscode-extensions-service-override-41.0.0.tgz#a858122792f988686c6ea372a38ba90da7a72899"
+  integrity sha512-1fhK063cTPg4II1yyeWBBZBePQmuvtCe2mhRXRP8pqeQiEyOCmdHjmpPo4NmSqCG7rww+EmaqEoF9KvLFOIWFA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-files-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-files-service-override/-/monaco-vscode-files-service-override-41.0.0.tgz#9c020132f077ca16a79677d79fc1b536c84adf8a"
+  integrity sha512-0Vh7+M0I2rvURE+GfWEbqUePffwaog4ILiLa6oB/TSdEndpGec/NzjMB/gYCwlVx1NrMQxmJKSQozsA5cl8zpw==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-host-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-host-service-override/-/monaco-vscode-host-service-override-41.0.0.tgz#7c195a1f0b329d7e4310a1e63693324181820e31"
+  integrity sha512-8/eGIiMNC5FrNZmCS4V6sX5gdkKoQKXBxKbmWaVj6uT7UY8oP1iwv0HFuXHbQ1Oy8uhCvOBUdDmG0O/+3HjOZg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-html-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-html-default-extension/-/monaco-vscode-html-default-extension-41.0.0.tgz#3bfe0389969ec541fcd3d52266ec51a27a59d475"
+  integrity sha512-YgRzsg/yhiW8WNSgQSM8FmBXDF8vXq1iUHb+tKuKFIs0/dzXB+pf6UmQlj7mdVtaIFhoZwzW6SwQDuhg3nxAJQ==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-javascript-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-javascript-default-extension/-/monaco-vscode-javascript-default-extension-41.0.0.tgz#d1c7c2638619a706b82f0cc9627b9885d40bdbf8"
+  integrity sha512-OrF8esLp6v8WT53Rzg0L1wBhDJSbBujhbOcZtbhbT3BeJfukLtJlig/oDcDGB8G3d2qxwsu/h4wRVCZNPG7zwA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-json-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-json-default-extension/-/monaco-vscode-json-default-extension-41.0.0.tgz#35d7d8db4278ad5087e0d5bbaa49747f7428ae92"
+  integrity sha512-jLoQJ9ONsGxW8uUrPdg+qCIQB4EaJHo4fs+hlQhTrNiExKd97WLJAtD+I1eCLTKqk8IidJ6fTWd4/zwZKGfivg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-katex-common@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-katex-common/-/monaco-vscode-katex-common-41.0.0.tgz#f662b07f71a031a9fbde707f3f7187cc37dbe7e2"
+  integrity sha512-OltZHHxX5/ENNl4IqyhTInxnO/JCTS4BW2Adu4Te16S+easCwSD5CgJz4AHj1zoUCU2Q2flDMbn7aZPODJ3Ohg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    katex "0.16.47"
+    marked "14.0.0"
+
+"@codingame/monaco-vscode-keybindings-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-keybindings-service-override/-/monaco-vscode-keybindings-service-override-41.0.0.tgz#14ebe1f2f3311f5ae775e01d26b08e8d5c89096c"
+  integrity sha512-14wfphQovXeKm2vr6+CUu0kqTqLK/RDgjGnOw76DnVZ2l2ao6DzD2qVQzZaoVPzinMPhXJDIK2tzv6vaJ+nh/Q==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-languages-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-languages-service-override/-/monaco-vscode-languages-service-override-41.0.0.tgz#9a60b6de2cb5ecab400aecc1041e4e848fc2c863"
+  integrity sha512-9HantEG00x305wXQJzNBIxTKfWmmk1HUuVRCd9yENxIJQycZUKHQeBfgQm+ugTT6UR0SRQuLkq1WIFistepdag==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-layout-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-layout-service-override/-/monaco-vscode-layout-service-override-41.0.0.tgz#dc50ac8c769b75cb3d896df403266963c6ace32e"
+  integrity sha512-AH8kTG8Q2DOTdmzkxQCa/SZBekS5n2sC/yFvZPJQiD6l0rccqaet8IrG/uxpATDU7EMw2bYmVMMgbTF9y5qrHw==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-markdown-basics-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-markdown-basics-default-extension/-/monaco-vscode-markdown-basics-default-extension-41.0.0.tgz#beae571bf86dbbcd4c1a7acf2396f17ffba2b6c1"
+  integrity sha512-sorV+Kr/ehUUNY0us7CfJO6IxiAeU4vO+pXIJAI6H/GOiZaJZUzbp0x+0QFCn3lkPqStgtzDqysL9C+GeY3NKw==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-python-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-python-default-extension/-/monaco-vscode-python-default-extension-41.0.0.tgz#321eada6916f5d0b16490c08a6ae1b1535182eb9"
+  integrity sha512-G1bNuv+VMHW4lMOmcfz8JT37QBvHQQ9SDbdc7HJZHR3euZ6HMbbEYwi9E4CB4OqusyD8inm5TQCDnAsvL8DzGg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-quickaccess-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-quickaccess-service-override/-/monaco-vscode-quickaccess-service-override-41.0.0.tgz#2d942e52634fa841970829b3a3b296a131d2c5f5"
+  integrity sha512-oz3ssN7gTGcltsciuit2s+70YmFoLReszLFHTApcPzQ0xcnzj62jAQVcQxqMsQMNdnb7FEiasOjK/+2dfKn/eg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-rust-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-rust-default-extension/-/monaco-vscode-rust-default-extension-41.0.0.tgz#93f39727566a638a016f48f7563d716f1117ee7e"
+  integrity sha512-MVsPfAlRBRG+sKJ+chuRyeAHNTUTRTVjfdg8V+Wa4c73+GosjRAlUEOk6/dTzBdch94OkM1PX6MvFDQFx8Fozg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-shellscript-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-shellscript-default-extension/-/monaco-vscode-shellscript-default-extension-41.0.0.tgz#f4376bb544a4863a5d2feb4fc5c55b642febc76a"
+  integrity sha512-zKsUaP9ARWBS1c6GbAngPxQi4Dp/HJQlOFsG/lKKJ24mVbS9FUVHyI9dUKpJIUwWQpawvMxB87a7OQZAhIatHA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-textmate-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-textmate-service-override/-/monaco-vscode-textmate-service-override-41.0.0.tgz#5abf23d527d613cda19239a23962b9707b4b91ce"
+  integrity sha512-HW02MxJiWQI9BcoAqWGr5KHvhBrt7XFWpGwU9UJVMkBVlxq/+bhyHgY7Vp8i5++GXha+b6n5sAIJVf6Ev7ewww==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-theme-defaults-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-theme-defaults-default-extension/-/monaco-vscode-theme-defaults-default-extension-41.0.0.tgz#ab22c73f636de17b9e063c80a56aab5d03e364bd"
+  integrity sha512-Oxcsps9jy/X+KrbHWQNHkIc1nRdtT1aW79CVSY73zcMVZRPGNrCUTFOYJVy/03bM+g1vjcneBxjdpuUsCxIx0Q==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-theme-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-theme-service-override/-/monaco-vscode-theme-service-override-41.0.0.tgz#a32310594f310cec7c43f9ab49b64f4f89969fb6"
+  integrity sha512-7/wz9uVFglIR84fOAT1UYv8lHzO2+YqhOLtij/VtR4wPomcJ34+l+8YGH4Lep8JbeJE3H2fV7Gf+7m4RHDQ9sQ==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-files-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-typescript-basics-default-extension@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-typescript-basics-default-extension/-/monaco-vscode-typescript-basics-default-extension-41.0.0.tgz#54ce9e86c429d4cb072497d95ad515262fca2f14"
+  integrity sha512-TNit/pZy/rXnk/LRDEGxJ7cn7e9Ex18tgE46mvJMETrI8rTOjuyLwZlg2pb1/qGIkbMYnXQcON86YPe/LgYITg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-view-banner-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-view-banner-service-override/-/monaco-vscode-view-banner-service-override-41.0.0.tgz#3d9336c6ab4c366ffd75490c6a98f1a798ff60f2"
+  integrity sha512-Wy8P4AmVeEoOzBL6mTvF+pW+elUvOkegEv5cjy2qWhs/Z2PuyNVK9AbAxo62o1IufGpD5lZwUs4g6Mz033xSxA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-view-common-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-view-common-service-override/-/monaco-vscode-view-common-service-override-41.0.0.tgz#9f10c47bd7a692ba6afa339584ce42289c99d042"
+  integrity sha512-y9AcmXSjY7NQSGfcYrXeTROBW3weug55L0ZQ6LkHYHqOKiAHHfstdFDxxAkVMGwpip+7Vi+xwhd10SrewzWrzw==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-bulk-edit-service-override" "41.0.0"
+
+"@codingame/monaco-vscode-view-status-bar-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-view-status-bar-service-override/-/monaco-vscode-view-status-bar-service-override-41.0.0.tgz#990702fe76395a537a938b767bf2b05d3493a2c8"
+  integrity sha512-Z8U+qFvSxN/Sotr5kEuSCUSWZuDsR8YxPjjzWnLTObolf/gEoDR9DywrKfupPS56cQxvsQSreP+j+L1JhgxLqg==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-view-title-bar-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-view-title-bar-service-override/-/monaco-vscode-view-title-bar-service-override-41.0.0.tgz#e4fd19effb7450ab2e9b1a0689a22e00f7898c97"
+  integrity sha512-76pTfz4oDiQUZxmLXNtQtAa0Iuq72Mw0EiVAFGxbdCiDnkL42yNF+Dlo3vE1kc4qAsuPELWK2RiLA7Mi0ENKrA==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+
+"@codingame/monaco-vscode-workbench-service-override@41.0.0":
+  version "41.0.0"
+  resolved "https://registry.npmjs.org/@codingame/monaco-vscode-workbench-service-override/-/monaco-vscode-workbench-service-override-41.0.0.tgz#c056eab3146b872b4cdee740ccc05742b29a2717"
+  integrity sha512-TfiDeliLguIGq/K/mdEuRRzzJ1d9RAF6bDe0MmFOYQ199jRtPpzH80HwOtX2BaU2vpfNO1jeN5zDoWjHrQkCJQ==
+  dependencies:
+    "@codingame/monaco-vscode-api" "41.0.0"
+    "@codingame/monaco-vscode-environment-service-override" "41.0.0"
+    "@codingame/monaco-vscode-katex-common" "41.0.0"
+    "@codingame/monaco-vscode-keybindings-service-override" "41.0.0"
+    "@codingame/monaco-vscode-quickaccess-service-override" "41.0.0"
+    "@codingame/monaco-vscode-view-banner-service-override" "41.0.0"
+    "@codingame/monaco-vscode-view-common-service-override" "41.0.0"
+    "@codingame/monaco-vscode-view-status-bar-service-override" "41.0.0"
+    "@codingame/monaco-vscode-view-title-bar-service-override" "41.0.0"
+
 "@emotion/babel-plugin@^11.10.6":
   version "11.10.6"
   resolved "https://registry.yarnpkg.com/@emotion/babel-plugin/-/babel-plugin-11.10.6.tgz#a68ee4b019d661d6f37dec4b8903255766925ead"
@@ -1073,6 +1318,136 @@
   version "0.3.0"
   resolved "https://registry.yarnpkg.com/@emotion/weak-memoize/-/weak-memoize-0.3.0.tgz#ea89004119dc42db2e1dba0f97d553f7372f6fcb"
   integrity sha512-AHPmaAx+RYfZz0eYu6Gviiagpmiyw98ySSlQvCUhVGDRtDFe4DBS0x1bSjdF3gqUDYOczB+yYvBTtEylYSdRhg==
+
+"@esbuild/aix-ppc64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.25.12.tgz#80fcbe36130e58b7670511e888b8e88a259ed76c"
+  integrity sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==
+
+"@esbuild/android-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.25.12.tgz#8aa4965f8d0a7982dc21734bf6601323a66da752"
+  integrity sha512-6AAmLG7zwD1Z159jCKPvAxZd4y/VTO0VkprYy+3N2FtJ8+BQWFXU+OxARIwA46c5tdD9SsKGZ/1ocqBS/gAKHg==
+
+"@esbuild/android-arm@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.25.12.tgz#300712101f7f50f1d2627a162e6e09b109b6767a"
+  integrity sha512-VJ+sKvNA/GE7Ccacc9Cha7bpS8nyzVv0jdVgwNDaR4gDMC/2TTRc33Ip8qrNYUcpkOHUT5OZ0bUcNNVZQ9RLlg==
+
+"@esbuild/android-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.25.12.tgz#87dfb27161202bdc958ef48bb61b09c758faee16"
+  integrity sha512-5jbb+2hhDHx5phYR2By8GTWEzn6I9UqR11Kwf22iKbNpYrsmRB18aX/9ivc5cabcUiAT/wM+YIZ6SG9QO6a8kg==
+
+"@esbuild/darwin-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.25.12.tgz#79197898ec1ff745d21c071e1c7cc3c802f0c1fd"
+  integrity sha512-N3zl+lxHCifgIlcMUP5016ESkeQjLj/959RxxNYIthIg+CQHInujFuXeWbWMgnTo4cp5XVHqFPmpyu9J65C1Yg==
+
+"@esbuild/darwin-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.25.12.tgz#146400a8562133f45c4d2eadcf37ddd09718079e"
+  integrity sha512-HQ9ka4Kx21qHXwtlTUVbKJOAnmG1ipXhdWTmNXiPzPfWKpXqASVcWdnf2bnL73wgjNrFXAa3yYvBSd9pzfEIpA==
+
+"@esbuild/freebsd-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.25.12.tgz#1c5f9ba7206e158fd2b24c59fa2d2c8bb47ca0fe"
+  integrity sha512-gA0Bx759+7Jve03K1S0vkOu5Lg/85dou3EseOGUes8flVOGxbhDDh/iZaoek11Y8mtyKPGF3vP8XhnkDEAmzeg==
+
+"@esbuild/freebsd-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.25.12.tgz#ea631f4a36beaac4b9279fa0fcc6ca29eaeeb2b3"
+  integrity sha512-TGbO26Yw2xsHzxtbVFGEXBFH0FRAP7gtcPE7P5yP7wGy7cXK2oO7RyOhL5NLiqTlBh47XhmIUXuGciXEqYFfBQ==
+
+"@esbuild/linux-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.25.12.tgz#e1066bce58394f1b1141deec8557a5f0a22f5977"
+  integrity sha512-8bwX7a8FghIgrupcxb4aUmYDLp8pX06rGh5HqDT7bB+8Rdells6mHvrFHHW2JAOPZUbnjUpKTLg6ECyzvas2AQ==
+
+"@esbuild/linux-arm@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.25.12.tgz#452cd66b20932d08bdc53a8b61c0e30baf4348b9"
+  integrity sha512-lPDGyC1JPDou8kGcywY0YILzWlhhnRjdof3UlcoqYmS9El818LLfJJc3PXXgZHrHCAKs/Z2SeZtDJr5MrkxtOw==
+
+"@esbuild/linux-ia32@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.25.12.tgz#b24f8acc45bcf54192c7f2f3be1b53e6551eafe0"
+  integrity sha512-0y9KrdVnbMM2/vG8KfU0byhUN+EFCny9+8g202gYqSSVMonbsCfLjUO+rCci7pM0WBEtz+oK/PIwHkzxkyharA==
+
+"@esbuild/linux-loong64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.25.12.tgz#f9cfffa7fc8322571fbc4c8b3268caf15bd81ad0"
+  integrity sha512-h///Lr5a9rib/v1GGqXVGzjL4TMvVTv+s1DPoxQdz7l/AYv6LDSxdIwzxkrPW438oUXiDtwM10o9PmwS/6Z0Ng==
+
+"@esbuild/linux-mips64el@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.25.12.tgz#575a14bd74644ffab891adc7d7e60d275296f2cd"
+  integrity sha512-iyRrM1Pzy9GFMDLsXn1iHUm18nhKnNMWscjmp4+hpafcZjrr2WbT//d20xaGljXDBYHqRcl8HnxbX6uaA/eGVw==
+
+"@esbuild/linux-ppc64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.25.12.tgz#75b99c70a95fbd5f7739d7692befe60601591869"
+  integrity sha512-9meM/lRXxMi5PSUqEXRCtVjEZBGwB7P/D4yT8UG/mwIdze2aV4Vo6U5gD3+RsoHXKkHCfSxZKzmDssVlRj1QQA==
+
+"@esbuild/linux-riscv64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.25.12.tgz#2e3259440321a44e79ddf7535c325057da875cd6"
+  integrity sha512-Zr7KR4hgKUpWAwb1f3o5ygT04MzqVrGEGXGLnj15YQDJErYu/BGg+wmFlIDOdJp0PmB0lLvxFIOXZgFRrdjR0w==
+
+"@esbuild/linux-s390x@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.25.12.tgz#17676cabbfe5928da5b2a0d6df5d58cd08db2663"
+  integrity sha512-MsKncOcgTNvdtiISc/jZs/Zf8d0cl/t3gYWX8J9ubBnVOwlk65UIEEvgBORTiljloIWnBzLs4qhzPkJcitIzIg==
+
+"@esbuild/linux-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.25.12.tgz#0583775685ca82066d04c3507f09524d3cd7a306"
+  integrity sha512-uqZMTLr/zR/ed4jIGnwSLkaHmPjOjJvnm6TVVitAa08SLS9Z0VM8wIRx7gWbJB5/J54YuIMInDquWyYvQLZkgw==
+
+"@esbuild/netbsd-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/netbsd-arm64/-/netbsd-arm64-0.25.12.tgz#f04c4049cb2e252fe96b16fed90f70746b13f4a4"
+  integrity sha512-xXwcTq4GhRM7J9A8Gv5boanHhRa/Q9KLVmcyXHCTaM4wKfIpWkdXiMog/KsnxzJ0A1+nD+zoecuzqPmCRyBGjg==
+
+"@esbuild/netbsd-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.25.12.tgz#77da0d0a0d826d7c921eea3d40292548b258a076"
+  integrity sha512-Ld5pTlzPy3YwGec4OuHh1aCVCRvOXdH8DgRjfDy/oumVovmuSzWfnSJg+VtakB9Cm0gxNO9BzWkj6mtO1FMXkQ==
+
+"@esbuild/openbsd-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/openbsd-arm64/-/openbsd-arm64-0.25.12.tgz#6296f5867aedef28a81b22ab2009c786a952dccd"
+  integrity sha512-fF96T6KsBo/pkQI950FARU9apGNTSlZGsv1jZBAlcLL1MLjLNIWPBkj5NlSz8aAzYKg+eNqknrUJ24QBybeR5A==
+
+"@esbuild/openbsd-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.25.12.tgz#f8d23303360e27b16cf065b23bbff43c14142679"
+  integrity sha512-MZyXUkZHjQxUvzK7rN8DJ3SRmrVrke8ZyRusHlP+kuwqTcfWLyqMOE3sScPPyeIXN/mDJIfGXvcMqCgYKekoQw==
+
+"@esbuild/openharmony-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/openharmony-arm64/-/openharmony-arm64-0.25.12.tgz#49e0b768744a3924be0d7fd97dd6ce9b2923d88d"
+  integrity sha512-rm0YWsqUSRrjncSXGA7Zv78Nbnw4XL6/dzr20cyrQf7ZmRcsovpcRBdhD43Nuk3y7XIoW2OxMVvwuRvk9XdASg==
+
+"@esbuild/sunos-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.25.12.tgz#a6ed7d6778d67e528c81fb165b23f4911b9b13d6"
+  integrity sha512-3wGSCDyuTHQUzt0nV7bocDy72r2lI33QL3gkDNGkod22EsYl04sMf0qLb8luNKTOmgF/eDEDP5BFNwoBKH441w==
+
+"@esbuild/win32-arm64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.25.12.tgz#9ac14c378e1b653af17d08e7d3ce34caef587323"
+  integrity sha512-rMmLrur64A7+DKlnSuwqUdRKyd3UE7oPJZmnljqEptesKM8wx9J8gx5u0+9Pq0fQQW8vqeKebwNXdfOyP+8Bsg==
+
+"@esbuild/win32-ia32@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.25.12.tgz#918942dcbbb35cc14fca39afb91b5e6a3d127267"
+  integrity sha512-HkqnmmBoCbCwxUKKNPBixiWDGCpQGVsrQfJoVGYLPT41XWF8lHuE5N6WhVia2n4o5QK5M4tYr21827fNhi4byQ==
+
+"@esbuild/win32-x64@0.25.12":
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.25.12.tgz#9bdad8176be7811ad148d1f8772359041f46c6c5"
+  integrity sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA==
 
 "@eslint-community/eslint-utils@^4.2.0":
   version "4.4.0"
@@ -1979,6 +2354,136 @@
     estree-walker "^1.0.1"
     picomatch "^2.2.2"
 
+"@rollup/rollup-android-arm-eabi@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-android-arm-eabi/-/rollup-android-arm-eabi-4.70.0.tgz#2205158c2b3aa9da84af5783827c25693cc9c9e1"
+  integrity sha512-GvblXKeO/rBZ4swnV598HlKjmdAx2W7GRP2qhl6I2gRrezdhbeSRsqBeIKuJt73QeuJ/JiHvvlJyRxs8GKlQyg==
+
+"@rollup/rollup-android-arm64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-android-arm64/-/rollup-android-arm64-4.70.0.tgz#b7649431daca4701fca28d20bce01b7d90f6226b"
+  integrity sha512-OGzaTNjnsR28QV4JAd6cD0ZYGAd9GZ2GZ0HhrVaFjessBfC9nOSE+50pw3eHDL7+wYNrw7hlx5uAuQQakRPSzg==
+
+"@rollup/rollup-android-x64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-android-x64/-/rollup-android-x64-4.70.0.tgz#e1a3a5f191e1b91eb947de99c9deb7ead1732037"
+  integrity sha512-IJVRwPMkfyV3FNJb0jTviIj1sZA0HNdiTbJ6I/g14vz6k614LveYqa2w/4DYEm7uBxhjNcHRc3eahUAkj2EiHA==
+
+"@rollup/rollup-darwin-arm64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-darwin-arm64/-/rollup-darwin-arm64-4.70.0.tgz#de76bab695d1293d9ff4da493997abb5e654030b"
+  integrity sha512-/8jE9aOrnKICUKETafMILaZAlwUVCrBzjpBQdyAnvc8iqq+u/OEtb4MAOImvbWX6d8sa+DZmXcvCKFdaJC2Fww==
+
+"@rollup/rollup-darwin-x64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-darwin-x64/-/rollup-darwin-x64-4.70.0.tgz#83d5308d19bad52813b613fc3d340339af5071f4"
+  integrity sha512-CIUX1dOnK95f44E1SIpRyrFZd7vq+SginvYn9WeO5Z9GcbQpoo3WHhuX4B/a5FxEhNhj9p+b248rAK7S8evgHg==
+
+"@rollup/rollup-freebsd-arm64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.70.0.tgz#73030b29e4b11c01518afed62b196df6e1c4d4be"
+  integrity sha512-DjzhXcE2UWhJzPIwA+mBhP/Xsj90TDbftn68bwgcFKk6XIpReE32KiEAq+PtjhLp0+E5OL5xe7e9Ildg6DaCxA==
+
+"@rollup/rollup-freebsd-x64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-freebsd-x64/-/rollup-freebsd-x64-4.70.0.tgz#27cb9b3d1b188890b1e0c5fd317c6e5589bffec2"
+  integrity sha512-CKyJSIxSvQnFvJy0R82iWc33FHG6TfwAa5Gi8Znk6cVaLE3v5jKlzGRPPWEGfShyp+Jn5ztw4DR3FcAePoYylw==
+
+"@rollup/rollup-linux-arm-gnueabihf@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-arm-gnueabihf/-/rollup-linux-arm-gnueabihf-4.70.0.tgz#1414fc1229ebbaf89ed7007993b15b0f5e7c484d"
+  integrity sha512-eRHSoz8n/o8XFOjVj2J7iocmAyj/6piOQwNFUvW+UAjwuMCMr5378gHZAU/2lm97mpKI6XREWnq2XxVtgTar6Q==
+
+"@rollup/rollup-linux-arm-musleabihf@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-arm-musleabihf/-/rollup-linux-arm-musleabihf-4.70.0.tgz#ab939d4db36cfba959eba535ec19b78b0b543fb5"
+  integrity sha512-xAbyPO03iumrEhMOvGxgEEEIaWGcQ3PS4Oc2p6SBckDKQWlXCT5ElMifXFKExMRYwVGhwtqahwBSsNY8XZOypQ==
+
+"@rollup/rollup-linux-arm64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-arm64-gnu/-/rollup-linux-arm64-gnu-4.70.0.tgz#843910b4c32e82225d42700f2ca47d545794490c"
+  integrity sha512-eecyn7hwXu/hQsePwnPXxg5MZ0hnqUsyWJM5gRlf/V785jFRKMQf8s5CFXX+wwg3RscHPrEZEJzTP0/HoPUmQQ==
+
+"@rollup/rollup-linux-arm64-musl@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-arm64-musl/-/rollup-linux-arm64-musl-4.70.0.tgz#b4cdb9bfb9240e01ce279322a01ebb7f5c55044c"
+  integrity sha512-jWJ/ikxf8dAUup1/oO4fLRt8woG60mPskzXXpksDdasvew4Xv4Rm0naq4GgEfnTkxBwzZytlCCTctBPgmDxXRg==
+
+"@rollup/rollup-linux-loong64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-loong64-gnu/-/rollup-linux-loong64-gnu-4.70.0.tgz#6078a0d094f7d553526fa11751651125c93bc7a2"
+  integrity sha512-MBGd3FcNFDGNrmTKZO+0X0Yxh8bcTUhnJ7J9unZnWjaoaK33q44tHcGvs8xfvz3IzBXQqCd5+R/GnsQZFSbhIw==
+
+"@rollup/rollup-linux-loong64-musl@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-loong64-musl/-/rollup-linux-loong64-musl-4.70.0.tgz#ed75c55e15eea55aad198d37c558cf96b94e4bae"
+  integrity sha512-/zyplj03tx4fz2zye0Kmw9KZDxq10+FvKPlP569atCsuZNIK5/bIPykMrM9uloKUn7p3dyN1uuS9ueKCDWEIIA==
+
+"@rollup/rollup-linux-ppc64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-ppc64-gnu/-/rollup-linux-ppc64-gnu-4.70.0.tgz#9b60787af920adcdf734ab52656979ef9511b7d4"
+  integrity sha512-3ECWsI+zNZaykmQfTJwd2ZbcWIFAPTtmts3c7s5+hqczNPWNXHtKSF2TCTFE9sORLNlxBbeSeRIBbnfhwnHBJg==
+
+"@rollup/rollup-linux-ppc64-musl@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-ppc64-musl/-/rollup-linux-ppc64-musl-4.70.0.tgz#0f76aac4ad13271343d9cd95eacc501edbe7ffe9"
+  integrity sha512-NY+SkpO1Pzyp78DFLoYie/IyuLlCBF9aQfY2rJ07ldPnKwUZKpgq8zDWc+XyPr+PIisH+ba9alDyrnRdp8tx4g==
+
+"@rollup/rollup-linux-riscv64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-riscv64-gnu/-/rollup-linux-riscv64-gnu-4.70.0.tgz#5e0f88a52362edf35ba2fe337636d777420292ca"
+  integrity sha512-ytPIUbObMZhb2SfWDe0zHw21UeGDQZKmcwi8/VjkSlMC1ZfGAcFbF+J6NuwzbA1iSlrzphqtoFxjvwQju8evNA==
+
+"@rollup/rollup-linux-riscv64-musl@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-riscv64-musl/-/rollup-linux-riscv64-musl-4.70.0.tgz#4d6ab80438389329ebe6327c82dc305154158653"
+  integrity sha512-8ZXI9CgOdpxWTyyMeOvcvS0tgu8fogay/5k3lKsBCKrdjpTNux233h9pqCBms29j69ymuqMa++W/Ev+QZpxWtA==
+
+"@rollup/rollup-linux-s390x-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-s390x-gnu/-/rollup-linux-s390x-gnu-4.70.0.tgz#981df64b3a41d53c6ff7fd617a2dc65c5591b9e8"
+  integrity sha512-zNXbjDyPVtiM+OhLZnBEw461kAGzO8CsxZZFtA3R3jNRcS2h7mRicnyk55q7opfmc4PtoRlx6sVXdgdmQvFVjQ==
+
+"@rollup/rollup-linux-x64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-x64-gnu/-/rollup-linux-x64-gnu-4.70.0.tgz#3f7c465d9b19ee8cb09214bf34801ae59ae6e4fa"
+  integrity sha512-HtW1O4zOk0cxfRk4U2WLz1D3K7xYkSFj5uNo3ggK1yCS8qt08q5lQxSwkJifS8QF1TmbkikaY3ScoMt4vITWeg==
+
+"@rollup/rollup-linux-x64-musl@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-linux-x64-musl/-/rollup-linux-x64-musl-4.70.0.tgz#0ffb34b67ce8703a530e343e2108761c49bc0b59"
+  integrity sha512-9aB6Dkqnb8mwfPYMyBANIa7ZKycq5OoiPHNLupITZjGjUSq4MbmoyzHlI6wHGlqkEkMD28X0UAaK6eluS4Lgpg==
+
+"@rollup/rollup-openbsd-x64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-openbsd-x64/-/rollup-openbsd-x64-4.70.0.tgz#d286542e0f3f3723f033a747ff79a6253f4a5be8"
+  integrity sha512-f/xN0d7KOwybHd+LJ7lABmQJj8K3TMYe84abAtFedKU4zEf4YKtTfmvoXoBdj0mUJNg8B4WAz5XFwHTMYxiP0Q==
+
+"@rollup/rollup-openharmony-arm64@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-openharmony-arm64/-/rollup-openharmony-arm64-4.70.0.tgz#c0cf84df4afc0b91bcf38c79c6209c30dde5b666"
+  integrity sha512-74mlWwqMAGL81DC4LpJXt4SEpl0HifPrc73Y/b20j6/c6bBtWTTYhQpFOWHblMdHltatRa6SybkngA9zTVg2wA==
+
+"@rollup/rollup-win32-arm64-msvc@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-win32-arm64-msvc/-/rollup-win32-arm64-msvc-4.70.0.tgz#6cf1fa7b29aaf1c84a68668748f340e5f711f993"
+  integrity sha512-WkPg4vzUws5LV+o9jOHwAxNgHvUlER87LLzjJTIs1cjDMedNLDr7t10SK3FzY6c+MkV9EttBlPNas1CFiDPF7Q==
+
+"@rollup/rollup-win32-ia32-msvc@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.70.0.tgz#0cb54056e6540f876275a797723a4b8890eb1ae4"
+  integrity sha512-I7a1WS11NSEY0L18756+ZvMzLJqVwTJ8SLuaA/eUWKk0teoRMFsLeuSy8oQVuX8AwMUMGNwojf2dGpQnCRyByw==
+
+"@rollup/rollup-win32-x64-gnu@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-win32-x64-gnu/-/rollup-win32-x64-gnu-4.70.0.tgz#2d9e1c5c0102fc735a5a930453f1b97cc4f47f78"
+  integrity sha512-oKaMayyw9uPCMepkkX86Czsi6vIIxcR97LaHbquMj/ZyofuIzZh9775SKrZ2qlOv1GaWn26xVMjY6UTDaNRWyw==
+
+"@rollup/rollup-win32-x64-msvc@4.70.0":
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/@rollup/rollup-win32-x64-msvc/-/rollup-win32-x64-msvc-4.70.0.tgz#3cf1628854abd5419e6c0d424acbfc05ffe5850a"
+  integrity sha512-ejNOwS5znjb+RDwxFUs5TEbegNKJKdjOIshIdfkrOwCFnbkANohWViT/7b3FNNimvaW13eevzrzFZrmBJ2IPIg==
+
 "@rushstack/eslint-patch@^1.1.3":
   version "1.2.0"
   resolved "https://registry.yarnpkg.com/@rushstack/eslint-patch/-/eslint-patch-1.2.0.tgz#8be36a1f66f3265389e90b5f9c9962146758f728"
@@ -2384,6 +2889,11 @@
   resolved "https://registry.yarnpkg.com/@types/estree/-/estree-0.0.39.tgz#e177e699ee1b8c22d23174caaa7422644389509f"
   integrity sha512-EYNwp3bU+98cpU4lAWYYL7Zz+2gryWH1qbdDTidVd6hkiR6weksdbMadyXKXNPEkQFhXM+hVO9ZygomHXp+AIw==
 
+"@types/estree@^1.0.11":
+  version "1.0.11"
+  resolved "https://registry.npmjs.org/@types/estree/-/estree-1.0.11.tgz#34689679c1d4868100519b746d3f9d21d4a6954b"
+  integrity sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==
+
 "@types/geojson@*":
   version "7946.0.16"
   resolved "https://registry.yarnpkg.com/@types/geojson/-/geojson-7946.0.16.tgz#8ebe53d69efada7044454e3305c19017d97ced2a"
@@ -2529,6 +3039,16 @@
   optionalDependencies:
     d3-selection "^3.0.0"
     d3-transition "^3.0.1"
+
+"@vscode/diff@0.0.2-154":
+  version "0.0.2-154"
+  resolved "https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-154.tgz#c0fb8cc984d76263fefb518b97979752894952ac"
+  integrity sha512-jP325CWXSEbXOT9PLZ546xamxw7/SDj+a+pwCBE5xCrP35tjkXsPHYp/WMT8q9XEsvohVM6zV2+RMKIWOCS8qg==
+
+"@vscode/iconv-lite-umd@0.7.1":
+  version "0.7.1"
+  resolved "https://registry.npmjs.org/@vscode/iconv-lite-umd/-/iconv-lite-umd-0.7.1.tgz#42b5a07bec4bb0a0e1cfab11ca36b757fe21f21c"
+  integrity sha512-tK6k0DXFHW7q5+GGuGZO+phpAqpxO4WXl+BLc/8/uOk3RsM2ssAL3CQUQDb1TGfwltjsauhN6S4ghYZzs4sPFw==
 
 "@xterm/addon-fit@0.11.0":
   version "0.11.0"
@@ -2980,6 +3500,11 @@ chokidar@^3.5.3:
     readdirp "~3.6.0"
   optionalDependencies:
     fsevents "~2.3.2"
+
+chroma-js@^3.3.0:
+  version "3.3.0"
+  resolved "https://registry.npmjs.org/chroma-js/-/chroma-js-3.3.0.tgz#2244067e37c31bfccd5648913cb38e4fc81abeb8"
+  integrity sha512-afEEP0zHO4dxwrqTllKSFWs83+u+htEsmyvSe8IPjKjrfy3qmNk+vpWAdpbA2fJa14LTgkGyemC74J6v3HSUZA==
 
 class-variance-authority@0.7.1:
   version "0.7.1"
@@ -3615,7 +4140,7 @@ dom-helpers@^5.0.1:
     "@babel/runtime" "^7.8.7"
     csstype "^3.0.2"
 
-dompurify@^3.3.3:
+dompurify@3.4.17, dompurify@^3.3.3:
   version "3.4.17"
   resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.4.17.tgz#074bbb24eaa419535ac19ffe7f663104b0e1543d"
   integrity sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==
@@ -3776,6 +4301,38 @@ es6-promise-pool@2.5.0:
   version "2.5.0"
   resolved "https://registry.yarnpkg.com/es6-promise-pool/-/es6-promise-pool-2.5.0.tgz#147c612b36b47f105027f9d2bf54a598a99d9ccb"
   integrity sha512-VHErXfzR/6r/+yyzPKeBvO0lgjfC5cbDCQWjWwMZWSb6YU39TGIl51OUmCfWCq4ylMdJSB8zkz2vIuIeIxXApA==
+
+esbuild@^0.25.0:
+  version "0.25.12"
+  resolved "https://registry.npmjs.org/esbuild/-/esbuild-0.25.12.tgz#97a1d041f4ab00c2fce2f838d2b9969a2d2a97a5"
+  integrity sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==
+  optionalDependencies:
+    "@esbuild/aix-ppc64" "0.25.12"
+    "@esbuild/android-arm" "0.25.12"
+    "@esbuild/android-arm64" "0.25.12"
+    "@esbuild/android-x64" "0.25.12"
+    "@esbuild/darwin-arm64" "0.25.12"
+    "@esbuild/darwin-x64" "0.25.12"
+    "@esbuild/freebsd-arm64" "0.25.12"
+    "@esbuild/freebsd-x64" "0.25.12"
+    "@esbuild/linux-arm" "0.25.12"
+    "@esbuild/linux-arm64" "0.25.12"
+    "@esbuild/linux-ia32" "0.25.12"
+    "@esbuild/linux-loong64" "0.25.12"
+    "@esbuild/linux-mips64el" "0.25.12"
+    "@esbuild/linux-ppc64" "0.25.12"
+    "@esbuild/linux-riscv64" "0.25.12"
+    "@esbuild/linux-s390x" "0.25.12"
+    "@esbuild/linux-x64" "0.25.12"
+    "@esbuild/netbsd-arm64" "0.25.12"
+    "@esbuild/netbsd-x64" "0.25.12"
+    "@esbuild/openbsd-arm64" "0.25.12"
+    "@esbuild/openbsd-x64" "0.25.12"
+    "@esbuild/openharmony-arm64" "0.25.12"
+    "@esbuild/sunos-x64" "0.25.12"
+    "@esbuild/win32-arm64" "0.25.12"
+    "@esbuild/win32-ia32" "0.25.12"
+    "@esbuild/win32-x64" "0.25.12"
 
 escalade@^3.1.1:
   version "3.1.1"
@@ -4042,6 +4599,11 @@ fastq@^1.6.0:
   dependencies:
     reusify "^1.0.4"
 
+fdir@^6.4.4, fdir@^6.5.0:
+  version "6.5.0"
+  resolved "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz#ed2ab967a331ade62f18d077dae192684d50d350"
+  integrity sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==
+
 fflate@0.8.2:
   version "0.8.2"
   resolved "https://registry.npmjs.org/fflate/-/fflate-0.8.2.tgz#fc8631f5347812ad6028bbe4a2308b2792aa1dea"
@@ -4185,6 +4747,11 @@ fsevents@~2.3.2:
   version "2.3.2"
   resolved "https://registry.yarnpkg.com/fsevents/-/fsevents-2.3.2.tgz#8a526f78b8fdf4623b709e0b975c52c24c02fd1a"
   integrity sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==
+
+fsevents@~2.3.3:
+  version "2.3.3"
+  resolved "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz#cac6407785d03675a2a5e1a5305c697b347d90d6"
+  integrity sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==
 
 function-bind@^1.1.1:
   version "1.1.1"
@@ -4808,6 +5375,11 @@ js-yaml@^4.1.0:
   dependencies:
     argparse "^2.0.1"
 
+jschardet@3.1.4:
+  version "3.1.4"
+  resolved "https://registry.npmjs.org/jschardet/-/jschardet-3.1.4.tgz#fff6e3c4b7867b361c2acc3870c42ea25d4f675b"
+  integrity sha512-/kmVISmrwVwtyYU40iQUOp3SUPk2dhNCMsZBQX0R1/jZ8maaXJ/oZIzUOiyOqcgtLnETFKYChbJ5iDC/eWmFHg==
+
 jsesc@^2.5.1:
   version "2.5.2"
   resolved "https://registry.yarnpkg.com/jsesc/-/jsesc-2.5.2.tgz#80564d2e483dacf6e8ef209650a67df3f0c283a4"
@@ -4877,7 +5449,7 @@ jsonpointer@^5.0.0:
     array-includes "^3.1.5"
     object.assign "^4.1.3"
 
-katex@^0.16.47:
+katex@0.16.47, katex@^0.16.47:
   version "0.16.47"
   resolved "https://registry.yarnpkg.com/katex/-/katex-0.16.47.tgz#0a13a42c2deb4f74e61f162d440b9165a548030f"
   integrity sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==
@@ -5048,10 +5620,22 @@ make-dir@^3.0.2, make-dir@^3.1.0:
   dependencies:
     semver "^6.0.0"
 
+marked@14.0.0:
+  version "14.0.0"
+  resolved "https://registry.npmjs.org/marked/-/marked-14.0.0.tgz#79a1477358a59e0660276f8fec76de2c33f35d83"
+  integrity sha512-uIj4+faQ+MgHgwUW1l2PsPglZLOLOT1uErt06dAPtx2kjteLAkbsd/0FiYg/MGS+i7ZKLb7w2WClxHkzOOuryQ==
+
 marked@^16.3.0:
   version "16.4.2"
   resolved "https://registry.yarnpkg.com/marked/-/marked-16.4.2.tgz#4959a64be6c486f0db7467ead7ce288de54290a3"
   integrity sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA==
+
+material-icon-theme@5.41.0:
+  version "5.41.0"
+  resolved "https://registry.npmjs.org/material-icon-theme/-/material-icon-theme-5.41.0.tgz#326d2fafcfdc2487d56a271602d4fbe839c0a270"
+  integrity sha512-IRjOqhhqX0ELmXCVMvNcnLmvE/ARlSTfTF7OtiFQWQSMcD9F0uZSZY/5og+CphDZaIbifITHpNIOldiev7/NYw==
+  dependencies:
+    chroma-js "^3.3.0"
 
 merge-stream@^2.0.0:
   version "2.0.0"
@@ -5162,6 +5746,11 @@ nanoid@4.0.2:
   version "4.0.2"
   resolved "https://registry.yarnpkg.com/nanoid/-/nanoid-4.0.2.tgz#140b3c5003959adbebf521c170f282c5e7f9fb9e"
   integrity sha512-7ZtY5KTCNheRGfEFxnedV5zFiORN1+Y1N6zvPTnHQd8ENUvfaDBeuJDZb2bN/oXwXxu3qkTXDzy57W5vAmDTBw==
+
+nanoid@^3.3.20:
+  version "3.3.20"
+  resolved "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz#dfd4444d85aa10111ef66ba85ed72e08ba0855d8"
+  integrity sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==
 
 nanoid@^3.3.4:
   version "3.3.4"
@@ -5452,10 +6041,20 @@ picocolors@^1.0.0:
   resolved "https://registry.yarnpkg.com/picocolors/-/picocolors-1.0.0.tgz#cb5bdc74ff3f51892236eaf79d68bc44564ab81c"
   integrity sha512-1fygroTLlHu66zi26VoTDv8yRgm0Fccecssto+MhsZ0D/DGW2sm8E8AjW7NU5VVTRt5GxbeZ5qBuJr+HyLYkjQ==
 
+picocolors@^1.1.1:
+  version "1.1.1"
+  resolved "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz#3d321af3eab939b083c8f929a1d12cda81c26b6b"
+  integrity sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==
+
 picomatch@^2.0.4, picomatch@^2.2.1, picomatch@^2.2.2, picomatch@^2.3.1:
   version "2.3.1"
   resolved "https://registry.yarnpkg.com/picomatch/-/picomatch-2.3.1.tgz#3ba3833733646d9d3e4995946c1365a67fb07a42"
   integrity sha512-JU3teHTNjmE2VCGFzuY8EXzCDVwEqB2a8fsIvwaStHhAWJEeVd1o1QD80CU6+ZdEXXSLbSsuLwJjkCBWqRQUVA==
+
+picomatch@^4.0.2, picomatch@^4.0.4:
+  version "4.0.7"
+  resolved "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz#6313360034ccb36b3dc61ecbdff78121f90fe21f"
+  integrity sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==
 
 pify@^2.0.0, pify@^2.3.0:
   version "2.3.0"
@@ -5585,6 +6184,15 @@ postcss@^8.0.9, postcss@^8.4.21:
     nanoid "^3.3.4"
     picocolors "^1.0.0"
     source-map-js "^1.0.2"
+
+postcss@^8.5.3:
+  version "8.5.34"
+  resolved "https://registry.npmjs.org/postcss/-/postcss-8.5.34.tgz#2c831942dc7c6896aa87e891e6e38c8f56f02c3f"
+  integrity sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==
+  dependencies:
+    nanoid "^3.3.20"
+    picocolors "^1.1.1"
+    source-map-js "^1.2.4"
 
 prelude-ls@^1.2.1:
   version "1.2.1"
@@ -5931,6 +6539,41 @@ rollup@^2.43.1:
   optionalDependencies:
     fsevents "~2.3.2"
 
+rollup@^4.34.9:
+  version "4.70.0"
+  resolved "https://registry.npmjs.org/rollup/-/rollup-4.70.0.tgz#c72e87e82b77e6b25d7bb1a078d02caa79820ae9"
+  integrity sha512-V1dVvJBzbdrXiSRLPhOYBEXsLRDFrRODkNsQSc7cK87XOAMStuDJySBaVmETdmzCHXvKaQ+8PeZ8fJ+bF3S4iw==
+  dependencies:
+    "@types/estree" "^1.0.11"
+  optionalDependencies:
+    "@rollup/rollup-android-arm-eabi" "4.70.0"
+    "@rollup/rollup-android-arm64" "4.70.0"
+    "@rollup/rollup-android-x64" "4.70.0"
+    "@rollup/rollup-darwin-arm64" "4.70.0"
+    "@rollup/rollup-darwin-x64" "4.70.0"
+    "@rollup/rollup-freebsd-arm64" "4.70.0"
+    "@rollup/rollup-freebsd-x64" "4.70.0"
+    "@rollup/rollup-linux-arm-gnueabihf" "4.70.0"
+    "@rollup/rollup-linux-arm-musleabihf" "4.70.0"
+    "@rollup/rollup-linux-arm64-gnu" "4.70.0"
+    "@rollup/rollup-linux-arm64-musl" "4.70.0"
+    "@rollup/rollup-linux-loong64-gnu" "4.70.0"
+    "@rollup/rollup-linux-loong64-musl" "4.70.0"
+    "@rollup/rollup-linux-ppc64-gnu" "4.70.0"
+    "@rollup/rollup-linux-ppc64-musl" "4.70.0"
+    "@rollup/rollup-linux-riscv64-gnu" "4.70.0"
+    "@rollup/rollup-linux-riscv64-musl" "4.70.0"
+    "@rollup/rollup-linux-s390x-gnu" "4.70.0"
+    "@rollup/rollup-linux-x64-gnu" "4.70.0"
+    "@rollup/rollup-linux-x64-musl" "4.70.0"
+    "@rollup/rollup-openbsd-x64" "4.70.0"
+    "@rollup/rollup-openharmony-arm64" "4.70.0"
+    "@rollup/rollup-win32-arm64-msvc" "4.70.0"
+    "@rollup/rollup-win32-ia32-msvc" "4.70.0"
+    "@rollup/rollup-win32-x64-gnu" "4.70.0"
+    "@rollup/rollup-win32-x64-msvc" "4.70.0"
+    fsevents "~2.3.2"
+
 roughjs@4.6.4:
   version "4.6.4"
   resolved "https://registry.yarnpkg.com/roughjs/-/roughjs-4.6.4.tgz#b6f39b44645854a6e0a4a28b078368701eb7f939"
@@ -6110,6 +6753,11 @@ source-map-js@^1.0.2:
   version "1.0.2"
   resolved "https://registry.yarnpkg.com/source-map-js/-/source-map-js-1.0.2.tgz#adbc361d9c62df380125e7f161f71c826f1e490c"
   integrity sha512-R0XvVJ9WusLiqTCEiGCmICCMplcCkIwwR11mOSD9CR5u+IXYdiseeEuXCVAjS54zqwkLcPNnmU4OeJ6tUrWhDw==
+
+source-map-js@^1.2.4:
+  version "1.3.0"
+  resolved "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz#4456112bd033ae3ed9feaa584bec4f08a409b727"
+  integrity sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==
 
 source-map-support@~0.5.20:
   version "0.5.21"
@@ -6374,6 +7022,14 @@ tinyexec@^1.3.1:
   resolved "https://registry.yarnpkg.com/tinyexec/-/tinyexec-1.3.1.tgz#16a2e3c6e23fafce72640e678e651db36145b9c6"
   integrity sha512-GCvB3aoys96IuDFBMcTB46JOR6mdMtAToqwiW8JlWhsoh1mhHi/xn9ss/Dg7N555GiJyEt2qzoG/NHCwM6h1EA==
 
+tinyglobby@^0.2.13:
+  version "0.2.17"
+  resolved "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz#562a9a6c9eb2b3b123d39719f9af5bb44fcd7631"
+  integrity sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==
+  dependencies:
+    fdir "^6.5.0"
+    picomatch "^4.0.4"
+
 tippy.js@^6.3.7:
   version "6.3.7"
   resolved "https://registry.yarnpkg.com/tippy.js/-/tippy.js-6.3.7.tgz#8ccfb651d642010ed9a32ff29b0e9e19c5b8c61c"
@@ -6606,6 +7262,20 @@ util-deprecate@^1.0.2:
   version "14.0.3"
   resolved "https://registry.yarnpkg.com/uuid/-/uuid-14.0.3.tgz#48c9b0dcf5a42d983c23162399eeb9af8b2cc617"
   integrity sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==
+
+vite@6.4.1:
+  version "6.4.1"
+  resolved "https://registry.npmjs.org/vite/-/vite-6.4.1.tgz#afbe14518cdd6887e240a4b0221ab6d0ce733f96"
+  integrity sha512-+Oxm7q9hDoLMyJOYfUYBuHQo+dkAloi33apOPP56pzj+vsdJDzr+j1NISE5pyaAuKL4A3UD34qd0lx5+kfKp2g==
+  dependencies:
+    esbuild "^0.25.0"
+    fdir "^6.4.4"
+    picomatch "^4.0.2"
+    postcss "^8.5.3"
+    rollup "^4.34.9"
+    tinyglobby "^0.2.13"
+  optionalDependencies:
+    fsevents "~2.3.3"
 
 vscode-jsonrpc@8.2.0:
   version "8.2.0"

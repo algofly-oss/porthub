@@ -279,6 +279,10 @@ impl Session {
             if let Some(source) = self.control.as_ref().context("control unavailable")?.stream_sources(&profile.server).await?.first() { plan.bind_source(*source); }
             plan
         };
+        let identity = profile
+            .tunnel_pin
+            .as_ref()
+            .and_then(|_| crate::device::current());
         for candidate in &plan.candidates {
             let config = candidate
                 .config
@@ -290,7 +294,13 @@ impl Session {
                     && config
                         .services
                         .values()
-                        .all(|service| service.token.as_deref() == Some(profile.token.as_str())),
+                        .all(|service| match (&profile.tunnel_pin, service.token.as_deref()) {
+                            (Some(pin), Some(secret)) => identity
+                                .as_ref()
+                                .is_some_and(|key| key.matches_tunnel(secret, pin)),
+                            (None, token) => token == Some(profile.token.as_str()),
+                            _ => false,
+                        }),
                 "configuration service identity does not match the enrolled machine"
             );
         }
@@ -680,7 +690,10 @@ pub async fn run_with_logs(
                 return Ok(());
             }
             Err(error) => {
-                let name = if matches!(error, Failure::Rejected(400 | 401 | 403)) {
+                let name = if matches!(error, Failure::Rejected(423)) {
+                    session.stop().await;
+                    "another-agent-active"
+                } else if matches!(error, Failure::Rejected(400 | 401 | 403)) {
                     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     if let Some(updater) = &mut updater {
                         updater.request(None);

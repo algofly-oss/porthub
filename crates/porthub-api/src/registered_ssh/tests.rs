@@ -333,6 +333,19 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
     let foreign_cookie = format!("{cookie_name}={foreign_token}");
     virtual_catalog_fixture(&app, owner, id, &http, &settings, &cookie, &foreign_cookie, &password, &expected_child_offer).await?;
     forget_credentials_fixture(&app, owner, &http, &settings, &cookie, &foreign_cookie).await?;
+    let group = http.post(format!("{base}/api/ssh-groups")).header("cookie", &cookie)
+        .json(&json!({"name":"Before SSH setup"})).send().await?.error_for_status()?.json::<Value>().await?;
+    let machine_group = group["id"].as_str().context("registered machine group")?;
+    let registered_url = format!("{settings}/registered:{id}/group");
+    let move_registered = |auth: &str, group: Value| http.patch(&registered_url)
+        .header("cookie", auth).json(&json!({"groupId":group})).send();
+    ensure!(move_registered(&foreign_cookie, Value::Null).await?.status() == StatusCode::NOT_FOUND);
+    move_registered(&cookie, json!(machine_group)).await?.error_for_status()?;
+    let catalog = http.get(&settings).header("cookie", &cookie).send().await?.error_for_status()?.json::<Value>().await?;
+    ensure!(catalog["hosts"] == json!([]) && catalog["groups"][0]["hostCount"] == 1);
+    ensure!(catalog["machines"][0]["groupId"] == machine_group);
+    move_registered(&cookie, Value::Null).await?.error_for_status()?;
+    move_registered(&cookie, json!(machine_group)).await?.error_for_status()?;
     let mut saved: Option<String> = None;
     for method in ["password", "key", "certificate"] {
         let mut c = json!({"name":"Fixture SSH","host":"192.168.50.10","machineId":id.to_hex(),"username":"fixture","method":method,"port":22});
@@ -411,6 +424,12 @@ async fn fixture(app: Arc<App>, dir: &FsPath) -> Result<()> {
                 == StatusCode::NOT_FOUND
         );
         if method == "password" {
+            ensure!(meta["groupId"] == machine_group);
+            ensure!(move_registered(&cookie, Value::Null).await?.status() == StatusCode::CONFLICT);
+            let catalog = http.get(&settings).header("cookie", &cookie).send().await?.error_for_status()?.json::<Value>().await?;
+            ensure!(catalog["groups"][0]["hostCount"] == 1);
+            http.delete(format!("{base}/api/ssh-groups/{machine_group}")).header("cookie", &cookie).send().await?.error_for_status()?;
+            ensure!(!app.collection("machines").find_one(doc!{"_id":id}).await?.context("registered machine")?.contains_key("ssh_group_id"));
             ensure!(meta["terminalTheme"].is_null() && meta["resumeTmux"] == true);
             let edit = |v: &Value| http.put(format!("{settings}/{profile}")).header("cookie", &cookie).json(v).send();
             let mut opt = c.clone();

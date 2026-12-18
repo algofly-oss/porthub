@@ -126,6 +126,9 @@ async fn database_search_pages_totals_relevance_and_owner_scoping() -> Result<()
   let empty=case.status("GET","/api/inventory-status",&cookie,json!(null),StatusCode::OK).await?;ensure!(empty["data"].as_array().unwrap().is_empty());
   let foreign_machine=case.app.collection("machines").find_one(doc!{"user_id":foreign}).await?.unwrap().get_object_id("_id")?;
   let hidden_status=case.status("GET",&format!("/api/inventory-status?ids={foreign_machine}"),&cookie,json!(null),StatusCode::OK).await?;ensure!(hidden_status["data"].as_array().unwrap().is_empty());
+  // Preserve an existing operator index with different expiry options.
+  case.app.collection("user_sessions").create_index(
+      mongodb::IndexModel::builder().keys(doc!{"expires_at":1}).build()).await?;
   // Additive startup indexes are safe to run twice and never rewrite records.
   porthub_api::inventory_query::ensure_indexes(&case.app).await.map_err(|_|anyhow::anyhow!("Index setup failed"))?;
   porthub_api::inventory_query::ensure_indexes(&case.app).await.map_err(|_|anyhow::anyhow!("Index setup failed"))?;

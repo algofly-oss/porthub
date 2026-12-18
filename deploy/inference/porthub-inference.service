@@ -1,0 +1,14 @@
+[Unit]
+Description=PortHub inference gateway executor
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/porthub/inference.env
+ExecStart=%h/.local/share/porthub-inference/venv/bin/python %h/.local/share/porthub-inference/app/executor.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

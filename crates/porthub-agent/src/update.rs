@@ -156,10 +156,10 @@ pub async fn discover(
         "unsupported native release target"
     );
     let profile = control.profile();
-    let path = control.release_path(None);
+    let path = "machines/client/downloads/releases";
     let fetch = async {
         let reply = control
-            .request(reqwest::Method::GET, &path, None, &[])
+            .request(reqwest::Method::GET, path, None, &[])
             .await?;
         let catalog: Catalog = serde_json::from_slice(&reply.bytes)
             .map_err(|_| anyhow::anyhow!("invalid authenticated release catalog"))?;

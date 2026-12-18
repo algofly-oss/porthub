@@ -267,7 +267,11 @@ impl Hub {
             }
             Principal::Machine { id, owner, token } => {
                 match machine_client::authenticate(app, &id.to_hex(), token).await {
-                    Ok(machine) => machine.get_object_id("user_id").ok() == Some(*owner),
+                    Ok(machine) => {
+                        !machine.contains_key("device_key")
+                            && crate::device::check_session(&machine, None).is_ok()
+                            && machine.get_object_id("user_id").ok() == Some(*owner)
+                    }
                     Err(error) if error.status.is_server_error() => return Err(error),
                     Err(_) => false,
                 }
@@ -533,6 +537,10 @@ async fn authenticate_socket(
         let machine = machine_client::authenticate(app, id, token)
             .await
             .map_err(|_| reject)?;
+        // Socket.IO machine clients are legacy and cannot prove device possession.
+        if machine.contains_key("device_key") || crate::device::check_session(&machine, None).is_err() {
+            return Err(reject);
+        }
         Principal::Machine {
             id: machine.get_object_id("_id").map_err(|_| reject)?,
             owner: machine.get_object_id("user_id").map_err(|_| reject)?,

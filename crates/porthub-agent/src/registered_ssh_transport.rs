@@ -196,6 +196,7 @@ pub(crate) async fn open_gateway(control: &Control, path: &str, query: &[(&str, 
             if let Some((key, error)) = error {
                 request.headers_mut().insert(tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(key.as_bytes())?, error.parse()?);
             }
+            control.sign_upgrade(&mut request)?;
             let limits = WebSocketConfig::default()
                 .max_frame_size(Some(65536))
                 .max_message_size(Some(65536));

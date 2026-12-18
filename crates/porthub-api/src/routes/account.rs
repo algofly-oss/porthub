@@ -54,6 +54,9 @@ async fn signup(
     headers: HeaderMap,
     ApiBody(raw): ApiBody,
 ) -> ApiResult<Response> {
+    if auth::user_id(&app, &auth::token(&headers, &app)).await?.is_none() {
+        app.auth_limits.creation(&headers)?;
+    }
     let mut model = Model::new(raw)?;
     let name = model.required_string("name");
     let mut username = model.required_string("username");
@@ -84,7 +87,7 @@ async fn signup(
         if existing.is_some() {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
-                "An account already exists. Sign in to accept the invitation.",
+                "Unable to create this account. Check the details or sign in.",
             ));
         }
     } else {
@@ -102,15 +105,10 @@ async fn signup(
             return Err(ApiError::new(StatusCode::FORBIDDEN, "sign up is disabled"));
         }
     }
-    accounts::ensure_unique_usernames(&app).await?;
-    if app
-        .collection("users")
-        .find_one(doc! {"username":&username})
-        .await?
-        .is_some()
-    {
-        return Ok(Json(json!({"msg":"user already exists"})).into_response());
+    if !(12..=72).contains(&password.len()) {
+        return Err(ApiError::bad_request("Password must be between 12 and 72 bytes"));
     }
+    accounts::ensure_unique_usernames(&app).await?;
     let mut user = accounts::hash_password(password).await?;
     user.extend(doc! {"name":name,"username":username,"role":"user","created_at":DateTime::now()});
     let inserted = app
@@ -121,7 +119,7 @@ async fn signup(
             if duplicate(&error) {
                 ApiError::new(
                     StatusCode::CONFLICT,
-                    "An account already exists. Sign in to accept the invitation.",
+                    "Unable to create this account. Check the details or sign in.",
                 )
             } else {
                 error.into()
@@ -308,6 +306,20 @@ fn password_fields(raw: Value) -> ApiResult<(String, String)> {
     Ok((current, next))
 }
 
+async fn change_password(app: &App, headers: &HeaderMap, user: &Document, next: String) -> ApiResult<()> {
+    let password = accounts::hash_password(next).await?;
+    let _guard = app.account_lifecycle.write().await;
+    let current = auth::current_user(app, headers).await?;
+    let id = current.get_object_id("_id").map_err(|_|ApiError::unauthenticated())?;
+    if user.get("_id") != current.get("_id") || user.get("password") != current.get("password") {
+        return Err(ApiError::bad_request("Account credentials changed. Try again."));
+    }
+    auth::revoke_except(app,&id.to_hex(),&auth::token(headers,app)).await?;
+    app.collection("users").update_one(doc!{"_id":id,"password":user.get("password")},
+        doc!{"$set":password,"$unset":{"failed_attempts":"","soft_lock_until":""}}).await?
+        .matched_count.eq(&1).then_some(()).ok_or_else(ApiError::unauthenticated)
+}
+
 async fn update_password(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -326,10 +338,7 @@ async fn update_password(
             "Password must be at least 8 characters",
         ));
     }
-    let password = accounts::hash_password(next).await?;
-    app.collection("users")
-        .update_one(doc! {"_id":user.get("_id")}, doc! {"$set":password})
-        .await?;
+    change_password(&app, &headers, &user, next).await?;
     Ok(Json(json!({"msg":"success","has_password":true})))
 }
 
@@ -358,10 +367,7 @@ async fn strong_password(
             "New password must include uppercase, lowercase, number, and symbol",
         ));
     }
-    let password = accounts::hash_password(next).await?;
-    app.collection("users")
-        .update_one(doc! {"_id":user.get("_id")}, doc! {"$set":password})
-        .await?;
+    change_password(&app, &headers, &user, next).await?;
     Ok(Json(json!({"msg":"password updated"})))
 }
 
@@ -374,11 +380,11 @@ async fn delete_account(
     let username = model.required_string("username");
     let password = model.required_string("password");
     model.finish()?;
-    let user = app
-        .collection("users")
-        .find_one(doc! {"username":username})
-        .await?
-        .ok_or_else(|| ApiError::bad_request("Username does not exist"))?;
+    let session_required = || ApiError::new(StatusCode::UNAUTHORIZED, "Sign in to this account to confirm deletion.");
+    let user = auth::current_user(&app, &headers).await.map_err(|e| if e.status == StatusCode::BAD_REQUEST { session_required() } else { e })?;
+    if user.get_str("username").ok() != Some(&username) {
+        return Err(session_required());
+    }
     if !accounts::verify_password(&user, password).await? {
         return Err(ApiError::bad_request("Password is incorrect"));
     }

@@ -159,6 +159,15 @@ fn short_version_requested(arguments: &[OsString]) -> bool {
 
 #[derive(clap::Args, Default)]
 struct HttpPublicOptions {
+    /// Maximum accepted upload size in bytes, per file.
+    #[arg(long)]
+    max_size: Option<u64>,
+    /// Require this bearer token on upload endpoints.
+    #[arg(long)]
+    token: Option<String>,
+    /// Read the upload bearer token from a file.
+    #[arg(long, conflicts_with = "token")]
+    token_file: Option<PathBuf>,
     /// Create a temporary public mapping through the registered PortHub agent.
     #[arg(long)]
     expose: bool,
@@ -562,6 +571,11 @@ async fn run_http_command(options: HttpCommandOptions, cancel: CancellationToken
             port: port_override.unwrap_or(port),
             bind,
             root: root.unwrap_or(default_root),
+            max_size: public.max_size,
+            upload_token: match public.token_file {
+                Some(path) => Some(std::fs::read_to_string(path).context("reading upload token")?.trim_end().to_owned()),
+                None => public.token,
+            },
             accept_uploads,
         },
         porthub_agent::http_tools::Exposure { enabled: public.expose, public_port: public.public_port, subdomain: public.subdomain, registration: public.registration, user: public.user },
@@ -1390,7 +1404,7 @@ async fn run_agent() -> Result<()> {
                 })
             };
             let enrollment =
-                porthub_agent::bootstrap::fetch(&ticket, allow_insecure_http_for_tests, &cancel)
+                porthub_agent::bootstrap::fetch_for_install(&ticket, allow_insecure_http_for_tests, &cancel, layout.as_ref())
                     .await?;
             if let Some(layout) = layout {
                 let manager = porthub_agent::service::system_manager(user).await?;
@@ -1612,6 +1626,7 @@ async fn run_agent() -> Result<()> {
                 token,
                 account_email: None,
                 fallback_servers,
+                tunnel_pin: None,
                 setup_overrides: Default::default(),
                 allow_insecure_http_for_tests,
             };

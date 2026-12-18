@@ -325,6 +325,7 @@ export const themes = {
     "272822 f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f8f8f2 75715e f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f9f8f5",
   ),
 };
-export function terminalTheme(id) {
+export function terminalTheme(id, colorScheme) {
+  if (colorScheme === "light" && (id === "default" || !Object.hasOwn(themes, id))) return themes.light;
   return Object.hasOwn(themes, id) ? themes[id] : themes.default;
 }

@@ -23,6 +23,14 @@ impl Guest {
             .error_for_status()?
             .json()
             .await?;
+        let manifest: Value = http.get(url).send().await?.error_for_status()?.json().await?;
+        ensure!(body["output"] == manifest["output"] && body["stream"] == manifest["stream"]);
+        ensure!(body["instructions"].as_array().is_some_and(|steps| steps.len() >= 2));
+        if body["permission"] == "control" {
+            ensure!(body["input"] == manifest["input"]);
+        } else {
+            ensure!(body.get("input").is_none());
+        }
         Ok(Self {
             url: url.to_owned(),
             token: body["clientToken"]

@@ -1,3 +1,4 @@
+use crate::device::DeviceBody;
 use crate::{
     domain::{
         inventory,
@@ -5,7 +6,7 @@ use crate::{
         private_enrollment,
     },
     error::{ApiError, ApiResult},
-    input::{ApiBody, Model},
+    input::Model,
     store, App,
 };
 use axum::{
@@ -37,7 +38,10 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/machines/client/deletion-ack", post(deletion_ack))
 }
 
-async fn identity(State(app): State<Arc<App>>, ApiBody(body): ApiBody) -> ApiResult<Json<Value>> {
+async fn identity(
+    State(app): State<Arc<App>>,
+    DeviceBody(body, proof): DeviceBody,
+) -> ApiResult<Json<Value>> {
     let mut model = Model::new(body)?;
     let id = model.required_string("machine_id");
     model.string_length("machine_id", &id, 1, Some(64));
@@ -45,6 +49,7 @@ async fn identity(State(app): State<Arc<App>>, ApiBody(body): ApiBody) -> ApiRes
     model.string_length("token", &token, 1, None);
     model.finish()?;
     let machine = machine_client::authenticate(&app, &id, &token).await?;
+    proof.check(&app, &machine).await?;
     let owner = if let Some(user_id) = machine.get("user_id") {
         app.collection("users")
             .find_one(mongodb::bson::doc! {"_id":user_id})
@@ -69,7 +74,7 @@ async fn identity(State(app): State<Arc<App>>, ApiBody(body): ApiBody) -> ApiRes
 async fn pending_private_install(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    ApiBody(body): ApiBody,
+    DeviceBody(body, proof): DeviceBody,
 ) -> ApiResult<Response> {
     let mut model = Model::new(body)?;
     let id = model.required_string("machine_id");
@@ -78,6 +83,7 @@ async fn pending_private_install(
     model.string_length("token", &token, 1, None);
     model.finish()?;
     let machine = machine_client::authenticate(&app, &id, &token).await?;
+    proof.check(&app, &machine).await?;
     let mut empty = StatusCode::NO_CONTENT.into_response();
     empty
         .headers_mut()
@@ -208,7 +214,7 @@ async fn session(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
-    ApiBody(body): ApiBody,
+    DeviceBody(body, proof): DeviceBody,
 ) -> ApiResult<Response> {
     let legacy = uri.path() == "/api/machines/sync";
     let mut model = Model::new(body)?;
@@ -239,6 +245,7 @@ async fn session(
     } else {
         machine_client::authenticate(&app, &id, &token).await?
     };
+    proof.check(&app, &machine).await?;
     let input = machine_client::Sync {
         hostname,
         local_ip,
@@ -305,7 +312,7 @@ async fn config(
 ) -> ApiResult<Response> {
     let changes = uri.path().ends_with("/changes") || uri.path().ends_with("/changes.toml");
     let toml = uri.path().ends_with(".toml");
-    let mut model = Model::query(query.clone());
+    let mut model = Model::query(machine_client::credential_query(query.clone(), &headers, false)?);
     let id = model.required_string("machine_id");
     let token = model.required_string("token");
     model.string_length("token", &token, 1, None);
@@ -323,6 +330,10 @@ async fn config(
     };
     model.finish()?;
     let mut machine = machine_client::authenticate(&app, &id, &token).await?;
+    crate::device::Proof::get(&uri, &headers)
+        .check(&app, &machine)
+        .await?;
+    let original_binding = machine.get("device_key").cloned();
     let id = store::id(machine.get("_id"));
     let original_controls = machine_client::control_headers(&app, &machine);
     let view = View {
@@ -354,6 +365,10 @@ async fn config(
         }
         let _ = tokio::time::timeout_at(deadline, notification).await;
         machine = machine_client::authenticate(&app, &id, &token).await?;
+        crate::device::check_session(&machine, crate::device::session_id(&headers))?;
+        if machine.get("device_key") != original_binding.as_ref() {
+            return Err(ApiError::unauthenticated());
+        }
     }
     let changed = !changes || result["version"] != since;
     if !toml {
@@ -406,7 +421,7 @@ async fn config(
 
 async fn deletion_ack(
     State(app): State<Arc<App>>,
-    ApiBody(body): ApiBody,
+    DeviceBody(body, proof): DeviceBody,
 ) -> ApiResult<Json<Value>> {
     let mut model = Model::new(body)?;
     let id = model.required_string("machine_id");
@@ -414,6 +429,13 @@ async fn deletion_ack(
     model.string_length("token", &token, 1, None);
     model.finish()?;
     let oid = crate::domain::workspaces::object_id(&id, "Invalid machine id")?;
+    if let Some(machine) = app
+        .collection("machines")
+        .find_one(doc! {"_id":oid,"token":&token,"deletion_pending":true})
+        .await?
+    {
+        proof.check(&app, &machine).await?;
+    }
     let staged=app.collection("machines").update_one(
         doc! {"_id":oid,"token":&token,"deletion_pending":true,"native_deletion.phase":"committing"},
         doc! {"$set":{"native_deletion.acknowledged":true}}).await?;

@@ -66,6 +66,14 @@ impl Typing {
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Viewport {
+    Resize { cols: u16, rows: u16 },
+    UpdateViewport { cols: u16, rows: u16 },
+    ReleaseViewport,
+}
+
 impl Session {
     fn typed(&self, id: Uuid, name: &str) {
         self.typing.send_if_modified(|last| {
@@ -74,14 +82,23 @@ impl Session {
             true
         });
     }
-    fn viewport(&self, viewer: Uuid, dimensions: Option<(u16, u16)>) -> bool {
+    fn viewport(&self, viewer: Uuid, event: Viewport) -> bool {
         let mut viewports = self.viewports.lock().unwrap();
-        let previously_active = viewports.last().map(|(id, _)| *id) == Some(viewer);
-        viewports.retain(|(id, _)| *id != viewer);
-        if let Some(dimensions) = dimensions {
-            viewports.push((viewer, dimensions));
-        } else if !previously_active {
-            return true;
+        match event {
+            Viewport::Resize { cols, rows } if size(cols, rows) => {
+                viewports.retain(|(id, _)| *id != viewer);
+                viewports.push((viewer, (cols, rows)));
+            }
+            Viewport::UpdateViewport { cols, rows } if size(cols, rows) => {
+                // Keyboard and window resizes update this viewer in place. Only a claim
+                // may move a viewer to the end of the list and take control of the PTY.
+                let Some((_, dimensions)) = viewports.iter_mut().find(|(id, _)| *id == viewer) else {
+                    return true;
+                };
+                *dimensions = (cols, rows);
+            }
+            Viewport::ReleaseViewport => viewports.retain(|(id, _)| *id != viewer),
+            _ => return false,
         }
         if let Some(&(_, (cols, rows))) = viewports.last() {
             if *self.dimensions.borrow() != (cols, rows) {
@@ -402,6 +419,27 @@ pub(super) async fn paste_image(
     stage_image(&session, request).await
 }
 
+pub(super) async fn workspace(
+    State(app): State<Arc<App>>, Path(id): Path<Uuid>, headers: HeaderMap,
+    Json(operation): Json<super::workspace::Operation>,
+) -> ApiResult<Json<Value>> {
+    let owner = owner(&app, &headers).await?;
+    let session = app.registered_shells.find(owner, id)?;
+    if !session.scope.current(&app, owner).await? { return Err(missing()); }
+    static REQUESTS: Semaphore = Semaphore::const_new(32);
+    let _slot = REQUESTS.try_acquire().map_err(|_| unavailable())?;
+    let (reply, result) = tokio::sync::oneshot::channel();
+    session.input.try_send(Input::File(super::file_upload::Request {
+        actor: "owner".into(), command: super::file_upload::Command::Workspace(operation), reply,
+    })).map_err(|_| unavailable())?;
+    let result = tokio::select! {
+        _ = session.cancel.cancelled() => return Err(unavailable()),
+        result = tokio::time::timeout(Duration::from_secs(40), result) =>
+            result.map_err(|_| ApiError::bad_request("File operation timed out"))?.map_err(|_| unavailable())?,
+    };
+    result.map(Json).map_err(|message| ApiError::bad_request(&message))
+}
+
 pub(super) async fn upload_file(
     State(app): State<Arc<App>>, Path(id): Path<Uuid>, request: axum::extract::Request,
 ) -> ApiResult<Json<Value>> {
@@ -488,7 +526,7 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
     let truncated = cursor > replay.len() as u64;
     if ws
         .send(Message::Text(
-            json!({"type":"ready","participantId":viewer_id,"truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true,"cols":last_size.0,"rows":last_size.1})
+            json!({"type":"ready","participantId":viewer_id,"truncated":truncated,"replay":!replay.is_empty(),"viewportRelease":true,"viewportUpdates":true,"cols":last_size.0,"rows":last_size.1})
                 .to_string()
                 .into(),
         ))
@@ -551,32 +589,21 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
                     s.typed(viewer_id, &display_name);
                 },
                 Some(Ok(Message::Text(t))) => {
-                    #[derive(Deserialize)]
-                    #[serde(tag = "type", rename_all = "snake_case")]
-                    enum Viewport {
-                        Resize { cols: u16, rows: u16 },
-                        ReleaseViewport,
-                    }
-                    let dimensions = match serde_json::from_str::<Viewport>(&t) {
-                        Ok(Viewport::Resize { cols, rows }) if size(cols, rows) => Some((cols, rows)),
-                        Ok(Viewport::ReleaseViewport) => None,
-                        _ => break,
-                    };
-                    if !s.viewport(viewer_id, dimensions) { break; }
+                    let Ok(event) = serde_json::from_str(&t) else { break; };
+                    if !s.viewport(viewer_id, event) { break; }
                 }
                 Some(Ok(Message::Ping(_)|Message::Pong(_)))=>{},_=>break
             }
         }
     }
-    s.viewport(viewer_id, None);
+    s.viewport(viewer_id, Viewport::ReleaseViewport);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn replay_retains_exact_order_at_and_beyond_the_byte_limit() {
-        let (input, _) = mpsc::channel(1);
+    fn test_session() -> (Session, mpsc::Receiver<Input>) {
+        let (input, rx) = mpsc::channel(16);
         let (changed, _) = watch::channel(0);
         let session = Session {
             image_slot: Semaphore::new(1),
@@ -607,6 +634,32 @@ mod tests {
             changed,
             typing: watch::channel(None).0,
         };
+        (session, rx)
+    }
+
+    #[test]
+    fn keyboard_resize_follows_active_viewer_without_reclaiming_the_pty() {
+        use Viewport::*;
+        let (session, mut sizes) = test_session();
+        let phone = Uuid::new_v4();
+        let desktop = Uuid::new_v4();
+        assert!(session.viewport(phone, Resize { cols: 40, rows: 35 }));
+        assert!(session.viewport(phone, UpdateViewport { cols: 40, rows: 16 }));
+        assert!(session.viewport(phone, UpdateViewport { cols: 40, rows: 35 }));
+        assert!(session.viewport(desktop, Resize { cols: 120, rows: 50 }));
+        assert!(session.viewport(phone, UpdateViewport { cols: 40, rows: 20 }));
+        assert!(session.viewport(desktop, ReleaseViewport));
+        assert!(session.viewport(phone, ReleaseViewport));
+        assert!(session.viewport(phone, UpdateViewport { cols: 40, rows: 10 }));
+        for expected in [(40,35), (40,16), (40,35), (120,50), (40,20)] {
+            assert!(matches!(sizes.try_recv(), Ok(Input::Resize(c,r)) if (c,r) == expected));
+        }
+        assert!(sizes.try_recv().is_err());
+    }
+
+    #[test]
+    fn replay_retains_exact_order_at_and_beyond_the_byte_limit() {
+        let (session, _rx) = test_session();
         let mut notices = session.typing.subscribe();
         let author = Uuid::new_v4();
         session.typed(author, "Sam");

@@ -165,6 +165,7 @@ async fn refresh_token(
 ) -> ApiResult<Json<Value>> {
     let mut model = Model::new(raw)?;
     let id = model.required_string("data_id");
+    let replace_device = model.optional_bool("replace_device").unwrap_or(false);
     model.finish()?;
     let user = auth::current_user(&app, &headers).await?;
     crate::private_continuity::write(&app, None, async {
@@ -186,7 +187,18 @@ async fn refresh_token(
         let token = new_token(&app).await?;
         let now = DateTime::now();
         let tokens = previous_log_tokens(&previous);
-        let set = doc! {"token":&token,"log_tokens":&tokens,"updated_at":now};
+        let mut set = doc! {"token":&token,"log_tokens":&tokens,"updated_at":now};
+        if previous.contains_key("agent_session") {
+            set.insert("agent_session_until", DateTime::from_millis(0));
+        }
+        if replace_device || previous.contains_key("device_key"){
+            set.insert("tunnel_secret",crate::domain::private_enrollment::token()?);
+        }
+        if replace_device {
+            // A pending registration never falls back to token-only access.
+            set.insert("device_key","pending");
+            set.insert("device_rejected_at",Bson::Null);
+        }
         app.collection("machines")
             .update_one(filter.clone(), doc! {"$set":&set})
             .await?;
@@ -206,8 +218,19 @@ async fn refresh_token(
             return Err(error);
         }
         app.realtime.disconnect_machine(&id.to_hex());
+        if replace_device {
+            let filter=doc!{"machine_id":id,"owner_id":user.get("_id"),"virtual_parent":{"$exists":false}};
+            let peers=app.collection("private_peers").distinct("_id",filter.clone()).await?;
+            let ids:Vec<String>=peers.iter().filter_map(|v|v.as_str().map(str::to_owned)).collect();
+            app.private_relay.retire_identities(&ids);
+            app.collection("private_peers").update_many(filter,doc!{
+                "$unset":{"credential_hash":"","credential_created_at":"","instance":"","fingerprint":"","last_seen_at":""},
+                "$set":{"updated_at":now,"enrollment_generation":uuid::Uuid::new_v4().to_string()},
+                "$inc":{"revision":1_i64}
+            }).await?;
+        }
         let mut updated = previous;
-        updated.insert("token", token);
+        updated.extend(set);
         updated.insert("log_tokens", tokens);
         updated.insert("updated_at", now);
         app.notify_config(&id.to_hex()).await;

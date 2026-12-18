@@ -3,7 +3,7 @@
 use crate::{
     domain::machine_client,
     error::{ApiError, ApiResult},
-    input::ApiBody,
+    device::DeviceBody,
     App,
 };
 use axum::{
@@ -65,7 +65,7 @@ async fn indexes(app: &App) -> ApiResult<()> {
         .await?;
     Ok(())
 }
-async fn upload(State(app): State<Arc<App>>, ApiBody(body): ApiBody) -> ApiResult<Json<Value>> {
+async fn upload(State(app): State<Arc<App>>, DeviceBody(body, proof): DeviceBody) -> ApiResult<Json<Value>> {
     // Do not echo deserialization errors: they can contain supplied credentials.
     let upload: Upload = serde_json::from_value(body)
         .map_err(|_| ApiError::bad_request("Invalid terminal traffic report"))?;
@@ -75,6 +75,7 @@ async fn upload(State(app): State<Arc<App>>, ApiBody(body): ApiBody) -> ApiResul
     let _lifecycle = app.account_lifecycle.read().await;
     let _connections = app.connection_lock.lock().await;
     let machine = machine_client::authenticate(&app, &upload.machine_id, &upload.token).await?;
+    proof.check(&app, &machine).await?;
     let owner = machine
         .get_object_id("user_id")
         .map_err(|_| ApiError::bad_request("Machine has no account owner"))?;

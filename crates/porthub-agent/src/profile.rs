@@ -17,6 +17,9 @@ pub struct Profile {
     pub server: String,
     pub machine_id: String,
     pub token: String,
+    /// Binds cached tunnel configuration to the installation's signing identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel_pin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_email: Option<String>,
     #[serde(default)]

@@ -32,6 +32,7 @@ fn profile(server: String) -> Profile {
         machine_id: ID.into(),
         token: TOKEN.into(),
         account_email: None,
+        tunnel_pin: None,
         setup_overrides: Default::default(),
         fallback_servers: vec![],
         allow_insecure_http_for_tests: true,
