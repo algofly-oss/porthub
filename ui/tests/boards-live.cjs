@@ -158,8 +158,6 @@ assert(base&&cookie,'Isolated server and test session are required');
   const preview=await viewer.newPage();await preview.goto(base+'/home?demo=1&view=transfers');await preview.getByText('to view transfer commands.',{exact:false}).waitFor();assert((await preview.getByRole('button',{name:/Copy .* command/}).count())===0,'Public demo does not expose the signed-in transfer recipes');
   assert.deepEqual(errors,[],'No browser errors');
   assert.deepEqual(external,[],'Editor assets and fonts come only from PortHub');
-  for(const script of ['hosted-images.cjs','image-rooms.cjs','image-bulk-delete.cjs','transfers.cjs','browser-share.cjs']){const result=await execute(process.execPath,[path.join(__dirname,script)],{env:process.env,timeout:90000});console.log(result.stdout);}
-  if(process.env.PORTHUB_TEST_PAIRDROP_UPSTREAM){const result=await execute(process.execPath,[path.join(__dirname,'pairdrop-browser.cjs')],{env:process.env,timeout:90000});console.log(result.stdout);}
   console.log('PASS: real saved boards, anonymous editing/view-only access, live drawing, private images, reload durability, share rotation, rename/delete and mobile transfer instructions.');
  }catch(error){console.error(error);throw error;}finally{if(transferProcess)try{process.kill(-transferProcess.pid,'SIGTERM');}catch{}if(transferFolder)await fs.rm(transferFolder,{recursive:true,force:true});await browser.close();}
 })().catch(()=>process.exit(1));

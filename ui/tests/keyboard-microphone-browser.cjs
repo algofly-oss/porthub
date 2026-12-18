@@ -4,8 +4,7 @@ const{createKeyboardFixture}=require('./keyboard-local-fixture.cjs');
 (async()=>{
  const browser=await launchBrowser(),engine=process.env.REVIEW_BROWSER||'chromium',out=process.env.REVIEW_SCREENSHOT_DIR||'/tmp/porthub-vkeyboard-microphone';fs.mkdirSync(out,{recursive:true});
  try{await verifySlowInitialSettings(browser,engine);for(const layout of ['portrait','auto'])await verifyMicrophoneLandscape(browser,engine,out,layout);for(const viewport of[{width:402,height:874},{width:320,height:760}]){
-  const fixture=await createKeyboardFixture(browser,viewport,{reducedMotion:viewport.width===320?'reduce':'no-preference'}),{page}=fixture,label=`${engine}-${viewport.width}x${viewport.height}-microphone`;
-  await fixture.context.addInitScript(()=>{localStorage.setItem('porthub.keyboard.layout','portrait');localStorage.setItem('porthub.keyboard.preferences',JSON.stringify({touchpad:false,mouseButtons:true,functionKeys:false,reverseScroll:false}));});
+  const fixture=await createKeyboardFixture(browser,viewport,{microphoneLayout:'portrait',reducedMotion:viewport.width===320?'reduce':'no-preference'}),{page}=fixture,label=`${engine}-${viewport.width}x${viewport.height}-microphone`;
   try{
    await page.goto(`${process.env.REVIEW_ORIGIN||'http://127.0.0.1:8323'}/home?view=keyboard`);
    const start=page.getByRole('button',{name:'Start dictation',exact:true});await start.waitFor();await waitForWorkspaceLayout(page);
@@ -58,8 +57,7 @@ async function verifySlowInitialSettings(browser,engine){
 }
 
 async function verifyMicrophoneLandscape(browser,engine,out,layout){
- const fixture=await createKeyboardFixture(browser,{width:874,height:402}),{page}=fixture,label=`${engine}-874x402-microphone-${layout}`;
- await fixture.context.addInitScript(layout=>{localStorage.setItem('porthub.keyboard.layout',layout);localStorage.setItem('porthub.keyboard.preferences',JSON.stringify({touchpad:false}));},layout);
+ const fixture=await createKeyboardFixture(browser,{width:874,height:402},{microphoneLayout:layout}),{page}=fixture,label=`${engine}-874x402-microphone-${layout}`;
  const geometry=async()=>page.evaluate(()=>({height:innerHeight,width:innerWidth,scrollWidth:document.documentElement.scrollWidth,keys:[...document.querySelectorAll('.vk')].filter(e=>e.getBoundingClientRect().width).map(e=>({top:e.getBoundingClientRect().top,bottom:e.getBoundingClientRect().bottom}))}));
  const fits=async phase=>{const g=await geometry();assert.ok(g.keys.length>20&&g.keys.every(k=>k.top>=0&&k.bottom<=g.height+1)&&g.scrollWidth<=g.width+1,phase+': '+JSON.stringify(g));return g;};
  try{
