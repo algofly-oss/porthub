@@ -68,5 +68,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>SharedKeychain</key>
+	<string>$(AppIdentifierPrefix)dev.porthub.mobile.shared</string>
 </dict>
 </plist>

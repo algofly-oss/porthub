@@ -5761,12 +5761,18 @@ dependencies = [
 name = "porthub-mobile"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hickory-proto",
  "porthub-mesh",
  "porthub-network",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "url",
  "zeroize",
 ]

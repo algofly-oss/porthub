@@ -1,0 +1,35 @@
+name: Phone client
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'crates/porthub-mobile/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Flutter
+        run: |
+          git clone --depth=1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Compile native library
+        run: mobile/ios-core.sh
+      - name: Check app and embedded tunnel
+        working-directory: mobile/app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+          flutter build ios --release --no-codesign
+          test -f build/ios/iphoneos/Runner.app/PlugIns/Tunnel.appex/Tunnel

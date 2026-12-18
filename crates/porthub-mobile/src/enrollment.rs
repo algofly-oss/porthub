@@ -51,6 +51,9 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub(crate) fn token(&self) -> &str {
+        &self.credentials.token
+    }
     pub fn server(&self) -> &str {
         &self.server
     }
