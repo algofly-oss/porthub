@@ -175,7 +175,7 @@ async fn enroll(
         let (machines, peers) = enrollment::names(&app, owner).await?;
         let names = private_names::assign(&machines, &peers);
         Ok(Json(
-            json!({"peer_id":id,"ip":address,"hostname":format!("{}.{suffix}",names.primary[&id]),"ticket":ticket,"expires_in":600,
+            json!({"peer_id":id,"ip":address,"hostname":format!("{}.{suffix}",names.primary[&id]),"ticket":ticket,"install_url":uri,"expires_in":600,
             "command":format!("curl -fsSL {} | bash",enrollment_ticket::shell_quote(&uri)),"native_command":format!("porthub enroll --ticket {}",enrollment_ticket::shell_quote(&uri))}),
         ))
     }).await
