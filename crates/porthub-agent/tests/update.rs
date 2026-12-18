@@ -3,7 +3,7 @@ mod common;
 use anyhow::{ensure, Result};
 use axum::{
     extract::State,
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -65,7 +65,12 @@ fn catalog(bytes: &[u8]) -> Value {
         "url":"http://unconfigured.invalid/credentials-must-never-go-here"
     }]})
 }
-async fn asset(State(state): State<Arc<Fixture>>) -> Response {
+fn check_credentials(headers: &HeaderMap) {
+    assert_eq!(headers["x-porthub-machine-id"], ID);
+    assert_eq!(headers["x-porthub-machine-token"], TOKEN);
+}
+async fn asset(State(state): State<Arc<Fixture>>, headers: HeaderMap) -> Response {
+    check_credentials(&headers);
     state.calls.fetch_add(1, Ordering::SeqCst);
     let mode = *state.mode.lock().unwrap();
     match mode {
@@ -122,13 +127,14 @@ async fn fixture() -> Result<(
     });
     let router = Router::new()
         .route(
-            &format!("/api/machines/{ID}/{TOKEN}/downloads/releases"),
-            get(|State(state): State<Arc<Fixture>>| async move {
+            "/api/machines/client/downloads/releases",
+            get(|State(state): State<Arc<Fixture>>, headers: HeaderMap| async move {
+                check_credentials(&headers);
                 Json(state.catalog.lock().unwrap().clone())
             }),
         )
         .route(
-            &format!("/api/machines/{ID}/{TOKEN}/downloads/agent/{TARGET}"),
+            &format!("/api/machines/client/downloads/agent/{TARGET}"),
             get(asset),
         )
         .with_state(state.clone());

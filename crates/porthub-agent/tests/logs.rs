@@ -77,9 +77,12 @@ impl Drop for Mock {
 async fn status(
     State(state): State<Arc<StateData>>,
     Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Response {
-    assert_eq!(query["machine_id"], ID);
-    assert_eq!(query["token"], TOKEN);
+    assert!(!query.contains_key("machine_id"));
+    assert!(!query.contains_key("token"));
+    assert_eq!(headers["x-porthub-machine-id"], ID);
+    assert_eq!(headers["x-porthub-machine-token"], TOKEN);
     state.polls.fetch_add(1, Ordering::SeqCst);
     if state.gone.load(Ordering::SeqCst) {
         return StatusCode::GONE.into_response();
