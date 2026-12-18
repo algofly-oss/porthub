@@ -112,9 +112,12 @@ async fn sync(State(state): State<Arc<Control>>, Json(body): Json<Value>) -> Res
 async fn changes(
     State(state): State<Arc<Control>>,
     Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> Response {
-    assert_eq!(query.get("machine_id").map(String::as_str), Some(MACHINE));
-    assert_eq!(query.get("token").map(String::as_str), Some(TOKEN));
+    assert!(!query.contains_key("machine_id"));
+    assert!(!query.contains_key("token"));
+    assert_eq!(headers["x-porthub-machine-id"], MACHINE);
+    assert_eq!(headers["x-porthub-machine-token"], TOKEN);
     tokio::time::sleep(Duration::from_millis(50)).await;
     let snapshot = state.snapshot.lock().unwrap().clone();
     if snapshot.deleted {
