@@ -57,24 +57,18 @@ class _EnrollmentState extends State<Enrollment> {
     });
     try {
       if (!await confirm(
-            'Review server',
-            'Continue only if you recognize this PortHub server.\n\n${link.authority}',
-            'Continue',
+            'Add this phone?',
+            'Only join a PortHub server you recognize.\n\n${link.authority}',
+            'Add phone',
           ) ||
           !mounted) {
         return;
       }
-      final peer = await widget.tunnel.preview(link.toString());
-      if (!mounted) return;
-      if (!await confirm(
-        'Add this phone?',
-        '${link.authority}\n\nWorkspace ending in ${peer.substring(18, 24)}\nDevice ending in ${peer.substring(43)}',
-        'Add phone',
-      )) {
+      await widget.tunnel.preview(link.toString());
+      if (!mounted) {
         await widget.tunnel.run('cancelEnrollment');
         return;
       }
-      if (!mounted) return;
       await widget.tunnel.run('enroll');
       if (mounted) widget.onEnrolled();
     } catch (e) {
@@ -110,7 +104,7 @@ class _EnrollmentState extends State<Enrollment> {
         Text('Add this phone', style: t.textTheme.headlineLarge),
         const SizedBox(height: 10),
         Text(
-          'Scan the device QR code in PortHub or paste your private enrollment link.',
+          'In PortHub, open Machines and create a machine for this phone. Scan its QR code or paste the device link.',
           style: t.textTheme.bodyLarge?.copyWith(
             color: t.colorScheme.onSurfaceVariant,
           ),

@@ -39,7 +39,7 @@ class MainActivity : FlutterActivity() {
                                 PhoneVpn.state = mapOf("state" to "disconnected")
                                 null
                             }
-                            "disconnect" -> { stopService(Intent(this, PhoneVpn::class.java)); null }
+                            "disconnect" -> { PhoneVpn.disconnect(); null }
                             "status" -> null
                             else -> throw IllegalArgumentException()
                         }

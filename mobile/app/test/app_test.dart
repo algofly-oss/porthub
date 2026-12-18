@@ -58,9 +58,6 @@ void main() {
     expect(device.commands, ['status']);
     expect(find.textContaining('gateway.example'), findsOneWidget);
     expect(find.textContaining(code), findsNothing);
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
-    expect(device.commands.last, 'preview');
     await tester.tap(find.text('Add phone'));
     await tester.pumpAndSettle();
     expect(device.commands, ['status', 'preview', 'enroll', 'status']);

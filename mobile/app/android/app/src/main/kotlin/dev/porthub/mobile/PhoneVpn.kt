@@ -12,6 +12,11 @@ class PhoneVpn : VpnService() {
     companion object {
         @Volatile var state = mapOf("state" to "disconnected")
         @Volatile var running = false
+        fun disconnect() {
+            // Android binds the VPN service until the TUN descriptor is closed.
+            running = false
+            state = mapOf("state" to "disconnected")
+        }
     }
     private var pump: Thread? = null
     @Volatile private var changed = true
@@ -24,6 +29,7 @@ class PhoneVpn : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         if (running) return START_NOT_STICKY
+        pump?.join(500)
         running = true
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("vpn", "Private network", NotificationManager.IMPORTANCE_LOW))
@@ -37,6 +43,10 @@ class PhoneVpn : VpnService() {
                 if (running) state = mapOf("state" to "disconnected","error" to "unavailable")
             } finally {
                 Core.call("stop")
+                running = false
+                if (state["state"] != "revoked" && state["state"] != "disconnected") {
+                    state = mapOf("state" to "disconnected")
+                }
                 stopSelfResult(id)
             }
         }
@@ -110,6 +120,8 @@ class PhoneVpn : VpnService() {
             }
         } finally { tunnel?.close() }
     }
+
+    override fun onRevoke() { disconnect() }
 
     override fun onDestroy() {
         running = false

@@ -2727,7 +2727,7 @@ export default function HostConfigPopup({
                             <div className="mb-3 space-y-3">
                               <div>
                                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">Operating system</p>
-                                <StatusTabs label="Install operating system" value={setupOs} onChange={setSetupOs} options={[{value:"linux",label:"Linux"},{value:"macos",label:"macOS"},{value:"windows",label:"Windows"},{value:"android",label:"Android"},{value:"ios",label:"iOS"}]} />
+                                <StatusTabs className="max-w-full overflow-x-auto" label="Install operating system" value={setupOs} onChange={setSetupOs} options={[{value:"linux",label:"Linux"},{value:"macos",label:"macOS"},{value:"windows",label:"Windows"},{value:"android",label:"Android"},{value:"ios",label:"iOS"}]} />
                               </div>
                               {setupOs === "windows" && <div className="space-y-2">
                                 <label className="block text-xs font-medium">Windows shell

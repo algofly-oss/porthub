@@ -13,7 +13,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var generation = 0
 
     override func startTunnel(options: [String:NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        queue.async {
+        queue.async { [self] in
             self.startReply = completionHandler
             let monitor = NWPathMonitor()
             self.monitor = monitor
@@ -101,7 +101,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.queue.async {
                 guard self.generation == id else { return }
                 if self.status["state"] as? String == "connected" {
-                    for var packet in packets where !packet.isEmpty {
+                    for packet in packets where !packet.isEmpty {
                         packet.withUnsafeBytes { bytes in ph_send(bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count) }
                     }
                 }

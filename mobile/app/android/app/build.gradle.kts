@@ -16,6 +16,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.porthub.mobile"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26
@@ -38,4 +39,15 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Refuse to package a Flutter shell with a missing native VPN implementation.
+tasks.named("preBuild") {
+    doFirst {
+        for (abi in listOf("arm64-v8a", "x86_64")) {
+            check(file("src/main/jniLibs/$abi/libphone.so").isFile) {
+                "Run mobile/android-core.sh from the repository root before building the app."
+            }
+        }
+    }
 }
