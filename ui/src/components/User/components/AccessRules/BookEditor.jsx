@@ -104,7 +104,7 @@ function LoadedBookEditor({
                   />
                 </label>
                 <label className="text-sm font-medium">
-                  Organising group <span className="text-muted-foreground">(optional)</span>
+                  Organising group
                   <InventorySelect
                     kind="access-groups"
                     className="mt-2"
