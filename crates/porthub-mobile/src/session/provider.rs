@@ -35,7 +35,23 @@ impl Lan {
         let ip = u32::from(target);
         ip & mask == u32::from(self.address) & mask && ip & !mask != 0 && ip & !mask != !mask
     }
-    #[cfg(target_os = "android")]
+    #[cfg(not(test))]
+    fn socket_ip(ip: Ipv4Addr) -> Ipv4Addr {
+        ip
+    }
+
+    // Unit tests must never contact LAN devices.
+    #[cfg(test)]
+    fn socket_ip(_: Ipv4Addr) -> Ipv4Addr {
+        Ipv4Addr::LOCALHOST
+    }
+
+    #[cfg(test)]
+    fn pin<T>(self, _: &T) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(all(not(test), target_os = "android"))]
     fn pin(self, socket: &impl std::os::fd::AsRawFd) -> Result<()> {
         #[link(name = "android")]
         unsafe extern "C" {
@@ -47,7 +63,7 @@ impl Lan {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(test), not(target_os = "android")))]
     fn pin<T>(self, _: &T) -> Result<()> {
         anyhow::bail!("Wi-Fi binding unavailable")
     }
@@ -55,8 +71,12 @@ impl Lan {
         ensure!(self.allows(target));
         let sock = TcpSocket::new_v4()?;
         self.pin(&sock)?;
-        sock.bind(SocketAddr::new(self.address.into(), 0))?;
-        let stream = timeout(Duration::from_secs(4), sock.connect((target, port).into())).await??;
+        sock.bind(SocketAddr::new(Self::socket_ip(self.address).into(), 0))?;
+        let stream = timeout(
+            Duration::from_secs(4),
+            sock.connect((Self::socket_ip(target), port).into()),
+        )
+        .await??;
         stream.set_nodelay(true)?;
         Ok(stream)
     }
@@ -155,11 +175,22 @@ fn policy(mut s: Snapshot, profile: &Profile) -> Result<(Snapshot, Vec<u8>)> {
 
 async fn serve(child: Control, lan: Lan, target: Ipv4Addr) -> Result<()> {
     let initial = child.sync(false, None).await?.snapshot;
+    let ws = child.socket().await?;
+    relay(child, lan, target, initial, ws).await
+}
+
+async fn relay<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    child: Control,
+    lan: Lan,
+    target: Ipv4Addr,
+    initial: Snapshot,
+    mut ws: tokio_tungstenite::WebSocketStream<S>,
+) -> Result<()> {
     let (initial, key) = policy(initial, &child.profile)?;
     let peers: HashMap<_, _> = initial.peers.iter().map(|p| (p.ip, p.clone())).collect();
     let mut engine = Engine::default();
     engine.apply(initial)?;
-    let mut ws = child.socket().await?;
+
     let (stack, mut tcp, runner) = tcp_stream::stack()?;
     let mut jobs = JoinSet::new();
     jobs.spawn(async move {
@@ -254,9 +285,10 @@ async fn forward_udp(
     tx: mpsc::Sender<Bytes>,
 ) -> Result<()> {
     ensure!(lan.allows(target));
-    let sock = UdpSocket::bind((lan.address, 0)).await?;
+    let sock = UdpSocket::bind((Lan::socket_ip(lan.address), 0)).await?;
     lan.pin(&sock)?;
-    sock.connect((target, flow.destination.port())).await?;
+    sock.connect((Lan::socket_ip(target), flow.destination.port()))
+        .await?;
     let mut data = [0; 1353];
     loop {
         tokio::select! {
@@ -331,3 +363,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod relay_tests;
