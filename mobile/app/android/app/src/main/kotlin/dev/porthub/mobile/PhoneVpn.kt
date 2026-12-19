@@ -102,6 +102,7 @@ class PhoneVpn : VpnService() {
                         previous = config.toString()
                     }
                     state = listOf("state","hostname","address","error").filter(config::has).associateWith(config::getString)
+                    if (phase == "revoked") Restart(this).wanted = false
                     if (phase == "revoked" || phase == "disconnected") return
                 }
                 val fd = tunnel?.fileDescriptor
@@ -121,7 +122,7 @@ class PhoneVpn : VpnService() {
         } finally { tunnel?.close() }
     }
 
-    override fun onRevoke() { disconnect() }
+    override fun onRevoke() { Restart(this).wanted = false; disconnect() }
 
     override fun onDestroy() {
         running = false

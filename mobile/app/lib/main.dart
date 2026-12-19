@@ -217,6 +217,8 @@ class _HomeState extends State<Home> {
                   ? Enrollment(tunnel: widget.tunnel, onEnrolled: refresh)
                   : _Connection(
                       status: current,
+                      onRestart: (enabled) =>
+                          run(enabled ? 'enableRestart' : 'disableRestart'),
                       busy: busy,
                       error: error,
                       onAction: current.state == TunnelState.revoked
@@ -236,11 +238,13 @@ class _HomeState extends State<Home> {
 class _Connection extends StatelessWidget {
   const _Connection({
     required this.status,
+    required this.onRestart,
     required this.busy,
     required this.error,
     required this.onAction,
   });
   final TunnelStatus status;
+  final ValueChanged<bool> onRestart;
   final bool busy;
   final String? error;
   final VoidCallback onAction;
@@ -346,6 +350,18 @@ class _Connection extends StatelessWidget {
             onPressed: busy ? null : onAction,
             child: Text(revoked ? 'Remove network' : 'Connect'),
           ),
+        if (!revoked) ...[
+          const SizedBox(height: 20),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Reconnect after restart'),
+            subtitle: const Text(
+              'Resume after unlock if you left PortHub connected.',
+            ),
+            value: status.restart,
+            onChanged: busy || pending ? null : onRestart,
+          ),
+        ],
       ],
     );
   }

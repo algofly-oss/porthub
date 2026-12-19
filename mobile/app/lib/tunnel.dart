@@ -14,12 +14,14 @@ enum TunnelState {
 
 class TunnelStatus {
   final TunnelState state;
+  final bool restart;
   final String? server;
   final String? hostname;
   final String? address;
   final String? error;
   const TunnelStatus(
     this.state, {
+    this.restart = false,
     this.server,
     this.hostname,
     this.address,
@@ -30,6 +32,7 @@ class TunnelStatus {
     final state = TunnelState.values.byName(data['state'] as String);
     return TunnelStatus(
       state,
+      restart: data['restart'] == true,
       server: data['server'],
       hostname: data['hostname'],
       address: data['address'],

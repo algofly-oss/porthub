@@ -6,6 +6,7 @@ import 'package:porthub/tunnel.dart';
 class Device extends Tunnel {
   TunnelState state;
   Device(this.state);
+  bool restart = false;
   final commands = <String>[];
   @override
   Future<String> preview(String link) async {
@@ -16,6 +17,8 @@ class Device extends Tunnel {
   @override
   Future<TunnelStatus> run(String command) async {
     commands.add(command);
+    if (command == "enableRestart") restart = true;
+    if (command == "disableRestart") restart = false;
     state = switch (command) {
       'connect' => TunnelState.connecting,
       'disconnect' || 'enroll' => TunnelState.disconnected,
@@ -23,6 +26,7 @@ class Device extends Tunnel {
     };
     return TunnelStatus(
       state,
+      restart: restart,
       server: 'https://gateway.example',
       hostname: 'phone.phub',
       address: '10.20.0.2',
@@ -64,6 +68,24 @@ void main() {
     expect(find.text('Connect'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'restoring the VPN is opt-in and never connects a stopped phone',
+    (tester) async {
+      final device = Device(TunnelState.disconnected);
+      await tester.pumpWidget(PortHub(tunnel: device));
+      await tester.pumpAndSettle();
+      expect(device.restart, isFalse);
+      await tester.ensureVisible(find.text('Reconnect after restart'));
+      await tester.tap(find.text('Reconnect after restart'));
+      await tester.pumpAndSettle();
+      expect(device.restart, isTrue);
+      expect(device.state, TunnelState.disconnected);
+      await tester.tap(find.text('Reconnect after restart'));
+      await tester.pumpAndSettle();
+      expect(device.restart, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('connect never claims success ahead of the platform', (
     tester,
   ) async {
