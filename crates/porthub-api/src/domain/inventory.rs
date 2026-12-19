@@ -59,6 +59,14 @@ pub fn status_at(app: &App, machine: &Document, now: DateTime) -> &'static str {
         .get_datetime("last_seen_at")
         .map(|date| date.timestamp_millis())
         .unwrap_or(i64::MIN);
+    if machine.get_bool("private_presence") == Ok(true) {
+        return if machine.get_bool("private_owner_revoked") == Ok(true)
+            || now.timestamp_millis().saturating_sub(seen) >= 30_000 {
+            "offline"
+        } else {
+            "online"
+        };
+    }
     if seen
         < now
             .timestamp_millis()
@@ -108,9 +116,14 @@ pub fn status_expression(native_cutoff: DateTime) -> Document {
             ],"default":"unknown"}
         }}
     }}};
+    let private_status = doc! {"$cond":[{"$or":[
+        {"$eq":["$private_owner_revoked",true]},
+        {"$lte":[{"$ifNull":["$last_seen_at",DateTime::from_millis(0)]},provider_cutoff]}
+    ]},"offline","online"]};
     doc!{"$cond":[{"$eq":["$enabled",false]},"disabled",{"$cond":[{"$eq":["$kind","virtual_host"]},virtual_status,
+        {"$cond":[{"$eq":["$private_presence",true]},private_status,
         {"$cond":[{"$lt":[{"$ifNull":["$last_seen_at",DateTime::from_millis(0)]},native_cutoff]},"offline",{"$cond":[{"$eq":["$auth_required",true]},"auth_required","online"]}]}
-    ]}]}
+    ]}]}]}
 }
 
 pub fn target_health(record: &Document) -> Value {

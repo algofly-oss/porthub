@@ -501,6 +501,12 @@ export default function HostConfigPopup({
     return () => clearTimeout(timer);
   }, [machineGrant]);
   const [setupOs, setSetupOs] = useState("linux");
+  const phoneSetup = setupOs === "android" || setupOs === "ios";
+  useEffect(() => {
+    if (!opened) return;
+    setSetupOs(/Android/i.test(navigator.userAgent) ? "android" :
+      /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "linux");
+  }, [opened, host?.id]);
   const machineCommandPreviewsRef = useRef({ identity: "", commands: new Map() });
   const [isLoadingMachineCommand, setIsLoadingMachineCommand] = useState(false);
   const [showClientSetupAdvanced, setShowClientSetupAdvanced] = useState(false);
@@ -992,7 +998,7 @@ export default function HostConfigPopup({
   }, [opened, selectedRule?.dataId, selectedRule?.localId, showRuleAdvanced]);
 
   useEffect(() => {
-    if (!opened || !host?.id || secretsLocked) {
+    if (!opened || !host?.id || secretsLocked || phoneSetup) {
       machineCommandPreviewsRef.current = {identity:"", commands:new Map()};
       setMachineCommand("");
       setBootstrapUrl("");
@@ -1054,7 +1060,7 @@ export default function HostConfigPopup({
       isActive = false;
       controller.abort();
     };
-  }, [opened, host?.id, machineGrant, secretsLocked]);
+  }, [opened, host?.id, machineGrant, secretsLocked, phoneSetup]);
 
   useEffect(() => {
     if (!opened || !host?.id || secretsLocked || !showClientSetupAdvanced) {
@@ -2656,7 +2662,15 @@ export default function HostConfigPopup({
                   <div hidden={machineSection !== "credentials"}>
                     <h2 className="px-4 py-3 text-base font-semibold">Client Setup</h2>
 
-                    {host && host.kind !== "virtual_host" && (
+                    <div className="px-4 pb-4">
+                      <p className="mb-1.5 text-sm font-medium">Choose your device</p>
+                      <StatusTabs className="h-auto max-w-full flex-wrap" label="Install operating system"
+                        value={setupOs} onChange={setSetupOs} options={[
+                          {value:"linux",label:"Linux"}, {value:"macos",label:"macOS"},
+                          {value:"windows",label:"Windows"}, {value:"android",label:"Android"}, {value:"ios",label:"iOS"}
+                        ]} />
+                    </div>
+                    {!phoneSetup && host && host.kind !== "virtual_host" && (
                       <div className="mx-4 mb-4 border-b border-border pb-3 text-sm">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium">
@@ -2684,9 +2698,14 @@ export default function HostConfigPopup({
                     )}
                     {secretsLocked ? <div className="space-y-3 px-4 pb-4">
                       <p className="text-sm text-muted-foreground">This machine has registered before. Verify your identity to reveal its installation credentials.</p>
-                      {askSecretProof ? <SecretAccess scope={`machine:${host.id}`} onCancel={() => setAskSecretProof(false)} onVerified={grant => { setCredentialLocked(true); setSecretGrant({...grant,scope:`machine:${host.id}`}); setAskSecretProof(false); }}/> : <WorkspaceButton type="button" size="sm" onClick={() => setAskSecretProof(true)}>Reveal bootstrap command</WorkspaceButton>}
+                      {askSecretProof ? <SecretAccess scope={`machine:${host.id}`} onCancel={() => setAskSecretProof(false)} onVerified={grant => { setCredentialLocked(true); setSecretGrant({...grant,scope:`machine:${host.id}`}); setAskSecretProof(false); }}/> : <WorkspaceButton type="button" size="sm" onClick={() => setAskSecretProof(true)}>{phoneSetup ? "Verify for phone setup" : "Reveal bootstrap command"}</WorkspaceButton>}
                     </div> : <>
                     {machineGrant && <div className="px-4 pb-2"><WorkspaceButton type="button" size="sm" variant="ghost" onClick={() => setSecretGrant(null)}>Lock credentials</WorkspaceButton><span className="text-xs text-muted-foreground">Visible for up to five minutes.</span></div>}
+                    {phoneSetup ? (
+                      <div className="px-4 pb-4">
+                        <PhoneSetup key={host.id + setupOs} host={host} os={setupOs} grant={machineGrant} />
+                      </div>
+                    ) : (
                     <div>
                       <div className="space-y-1 px-4 pb-2 pt-1.5">
                         <div>
@@ -2725,10 +2744,6 @@ export default function HostConfigPopup({
                           </div>
                           <div className="mt-2">
                             <div className="mb-3 space-y-3">
-                              <div>
-                                <p className="mb-1.5 text-xs font-medium text-muted-foreground">Operating system</p>
-                                <StatusTabs className="max-w-full overflow-x-auto" label="Install operating system" value={setupOs} onChange={setSetupOs} options={[{value:"linux",label:"Linux"},{value:"macos",label:"macOS"},{value:"windows",label:"Windows"},{value:"android",label:"Android"},{value:"ios",label:"iOS"}]} />
-                              </div>
                               {setupOs === "windows" && <div className="space-y-2">
                                 <label className="block text-xs font-medium">Windows shell
                                   <SearchDropdown aria-label="Windows shell" value={windowsShell} onChange={event => setWindowsShell(event.target.value)} className="mt-1 block w-full rounded-md border border-border bg-control px-2 py-2 text-sm">
@@ -2740,8 +2755,6 @@ export default function HostConfigPopup({
                                 <p className="text-xs text-muted-foreground">Or download and run the .bat file. To use the .ps1 file, run it from PowerShell under your administrator’s script policy.</p>
                               </div>}
                             </div>
-                            {["android","ios"].includes(setupOs) ?
-                              <PhoneSetup key={host.id + setupOs} host={host} os={setupOs} grant={machineGrant} /> : <>
                             <div
                               className={`relative rounded-lg ${
                                 isDark ? "bg-control" : "bg-control"
@@ -2883,7 +2896,7 @@ export default function HostConfigPopup({
                                 </div>
                               </div>
                             </div>
-                            </>}
+
                             <div className="mt-1.5 flex items-center gap-1.5">
                               <p
                                 className={`text-xs ${
@@ -2955,6 +2968,7 @@ export default function HostConfigPopup({
                         </div>
                       </div>
                     </div>
+                    )}
                     </>}
                   </div>
 

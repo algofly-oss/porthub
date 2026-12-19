@@ -55,7 +55,7 @@ async function pick(page, editor, label, search, option) {
         sessionStorage.setItem("porthub-demo-v1", JSON.stringify(seed));
       }, provider._id);
       await page.reload();
-      await panel.getByText(/Update the agent on luna/).waitFor();
+      await panel.getByText(/luna is connected, but its current client cannot forward traffic/).waitFor();
       await panel.getByRole("heading", { name: "miro-via-luna" }).waitFor();
       const configTabs = page.getByRole("group", { name: "Machine configuration sections" });
       const virtualTab = configTabs.getByRole("button", { name: "Virtual Host", exact: true });

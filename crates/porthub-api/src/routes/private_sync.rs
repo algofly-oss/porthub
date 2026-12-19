@@ -118,7 +118,7 @@ pub(crate) async fn active_matching(
         .filter_map(|p| p.get("machine_id").cloned())
         .collect();
     let machines:Vec<Document>=app.collection("machines").find(doc!{"_id":{"$in":ids},"enabled":{"$ne":false},"deletion_pending":{"$ne":true},"private_owner_revoked":{"$ne":true}})
-        .projection(doc!{"user_id":1,"private_owner_id":1,"private_owner_revoked":1,"kind":1,"name":1,"hostname":1,"enabled":1,"group_ids":1,"group_id":1}).await?.try_collect().await?;
+        .projection(doc!{"user_id":1,"private_owner_id":1,"private_owner_revoked":1,"kind":1,"name":1,"hostname":1,"enabled":1,"client_version":1,"group_ids":1,"group_id":1}).await?.try_collect().await?;
     let member_filter = if selected.is_some() {
         let owners: Vec<_> = peers.iter().filter_map(|p|p.get("owner_id").cloned()).collect();
         let owners = crate::account_delete::identity_aliases(&owners);
@@ -356,6 +356,25 @@ async fn sync_admitted(app:&Arc<App>,input:&private_sync::Sync,peer:Document,has
             .ok_or_else(||ApiError::new(StatusCode::CONFLICT,"Private identity changed during sync; retry"))
     };
     let updated=if changed {crate::private_continuity::write(app,Some(owner),heartbeat).await?}else{heartbeat.await?};
+    // Private-only installations (including phones) never send desktop agent syncs.
+    // Use the authenticated peer's owner, which can differ from the workspace owner.
+    // The atomic guard gives native sync precedence even if both race on first use.
+    if !peer.contains_key("virtual_parent")
+        && inventory.get(&store::id(peer.get("machine_id")))
+            .is_some_and(|m| store::string(m, "client_version").is_empty())
+    {
+        let presence = app.collection("machines").update_one(doc! {
+            "_id": peer.get("machine_id"), "user_id": peer.get("owner_id"),
+            "kind": {"$ne": "virtual_host"}, "enabled": true,
+            "private_owner_revoked": {"$ne": true}, "deletion_pending": {"$ne": true},
+            "client_version": {"$in": ["", mongodb::bson::Bson::Null]},
+            "device_key": mongodb::bson::Bson::Null,
+            "$or": [{"last_seen_at": mongodb::bson::Bson::Null}, {"private_presence": true}],
+        }, doc! {"$max": {"last_seen_at": now}, "$set": {"private_presence": true}}).await;
+        if presence.is_err() {
+            tracing::warn!("Could not publish private client presence");
+        }
+    }
     if !health.is_empty() {
         app.collection("machines").update_one(doc!{
             "_id":peer.get("machine_id"), "user_id":owner,

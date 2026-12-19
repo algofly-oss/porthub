@@ -79,6 +79,20 @@ async fn native_private_enrollment_preserves_address_claims_once_and_syncs_issue
         case.status("GET",&link,"",json!(null),StatusCode::FORBIDDEN).await?;
         let response=case.status("POST","/api/access/private/sync","",json!({"peer_id":peer,"token":credentials["token"],"fingerprint":vec!["AB";32].join(":"),"instance":"native-instance-0123456789"}),StatusCode::OK).await?;
         ensure!(response["snapshot"]["peers"].as_array().unwrap().len()==1);
+        let machines = case.app.collection("machines");
+        let filter = doc! {"_id":ObjectId::parse_str(id)?};
+        let live = machines.find_one(filter.clone()).await?.unwrap();
+        let seen = *live.get_datetime("last_seen_at")?;
+        use porthub_api::domain::inventory;
+        ensure!(inventory::status_at(&case.app,&live,seen)=="online");
+        ensure!(inventory::status_at(&case.app,&live,DateTime::from_millis(seen.timestamp_millis()+30_000))=="offline");
+        let expr = inventory::status_expression(DateTime::from_millis(0));
+        ensure!(machines.find_one(doc!{"$expr":{"$eq":[expr,"online"]}}).await?.is_some());
+        // A private heartbeat must never revive a stale native installation.
+        let past = DateTime::from_millis(1);
+        machines.update_one(filter.clone(),doc!{"$set":{"last_seen_at":past,"client_version":"1.0.0","private_presence":false}}).await?;
+        case.status("POST","/api/access/private/sync","",json!({"peer_id":peer,"token":credentials["token"],"fingerprint":vec!["AB";32].join(":"),"instance":"native-instance-0123456789"}),StatusCode::OK).await?;
+        ensure!(machines.find_one(filter).await?.unwrap().get_datetime("last_seen_at")?==&past);
         case.status("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),StatusCode::FORBIDDEN).await?;
         let grant=case.status("POST","/api/auth/secret-access",&cookie,json!({"scope":format!("machine:{id}"),"proof":"Original-Password1!"}),StatusCode::OK).await?;
         let (status,_,_)=case.call("POST","/api/access/private/peers",&cookie,json!({"machine_id":id}),&[("x-porthub-secret-access",grant["token"].as_str().unwrap())]).await?;
