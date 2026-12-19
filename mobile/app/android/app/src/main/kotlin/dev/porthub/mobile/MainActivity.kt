@@ -35,17 +35,22 @@ class MainActivity : FlutterActivity() {
                             }
                             "forget" -> {
                                 check(!PhoneVpn.running)
+                                Restart(this).clear()
                                 vault.clear()
                                 PhoneVpn.state = mapOf("state" to "disconnected")
                                 null
                             }
-                            "disconnect" -> { PhoneVpn.disconnect(); null }
+                            "disconnect" -> { Restart(this).wanted = false; PhoneVpn.disconnect(); null }
+                            "enableRestart", "disableRestart" -> {
+                                Restart(this).enabled = call.method == "enableRestart"
+                                null
+                            }
                             "status" -> null
                             else -> throw IllegalArgumentException()
                         }
                         val error = answer?.optString("error").orEmpty()
                         val payload = if (call.method == "preview") answer?.optString("peer")
-                            else vault.read()?.let { mapOf("server" to JSONObject(it).getString("server")) + PhoneVpn.state }
+                            else vault.read()?.let { mapOf("server" to JSONObject(it).getString("server")) + PhoneVpn.state + ("restart" to Restart(this).enabled) }
                                 ?: mapOf("state" to "unregistered")
                         runOnUiThread {
                             if (error.isNotEmpty()) result.error(error, null, null)
@@ -60,7 +65,8 @@ class MainActivity : FlutterActivity() {
         try {
             PhoneVpn.state = mapOf("state" to "connecting")
             startForegroundService(Intent(this, PhoneVpn::class.java))
-            result.success(PhoneVpn.state)
+            Restart(this).wanted = true
+            result.success(PhoneVpn.state + ("restart" to Restart(this).enabled))
         } catch (_: Exception) {
             PhoneVpn.state = mapOf("state" to "disconnected")
             result.error("permission", null, null)

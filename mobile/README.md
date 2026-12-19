@@ -12,6 +12,12 @@ The Flutter app registers a phone as a private network client. Apps on the phone
 
 Tap **Disconnect** to stop private access. Removal clears the local credential. Revoke the old peer in PortHub before replacing a phone. Use a new machine for a different device. Never reuse a desktop installer link or share a QR screenshot.
 
+## Reconnect after restart
+
+Turn on **Reconnect after restart** on the network screen. Connect once and approve VPN access. After reboot, unlock the phone and wait for network access. Android starts the VPN service in the background. iOS uses VPN On Demand and decides when to reconnect. Neither platform needs the foreground app to open.
+
+Tap **Disconnect** in PortHub to stay disconnected across restarts. The switch stays on for the next manual connection. Removing the network clears this preference. Force-stopping the Android app, removing VPN permission or restricting background launches can prevent automatic recovery.
+
 ## Connection and storage
 
 The app uses the existing private installer and bootstrap exchange over HTTPS. The server must advertise the same HTTPS origin as the installer. The mobile UI receives only public status fields and the peer identifier. Android stores the profile encrypted with an Android Keystore key in no-backup storage. The iOS app and packet tunnel share a device-only Keychain item.
