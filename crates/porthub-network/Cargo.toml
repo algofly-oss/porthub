@@ -6,7 +6,8 @@ publish.workspace = true
 
 [features]
 default = []
-private-stream = ["dep:smoltcp", "porthub-mesh/direct"]
+packet-stack = ["dep:smoltcp"]
+private-stream = ["packet-stack", "porthub-mesh/direct"]
 netns-tests = []
 
 [dependencies]

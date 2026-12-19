@@ -5,7 +5,7 @@ pub mod exit_plan;
 pub mod exit_selection;
 pub mod paths;
 pub mod policy;
-#[cfg(feature = "private-stream")]
+#[cfg(feature = "packet-stack")]
 pub mod tcp_stream;
 
 pub mod capture_routes;

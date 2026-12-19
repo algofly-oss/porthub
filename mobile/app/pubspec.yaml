@@ -1,7 +1,7 @@
 name: porthub
 description: "PortHub private network client for Android and iOS."
 publish_to: 'none'
-version: 0.1.1+2
+version: 0.1.2+3
 
 environment:
   sdk: ^3.14.3

@@ -15,6 +15,7 @@ enum TunnelState {
 class TunnelStatus {
   final TunnelState state;
   final bool restart;
+  final bool? hosting;
   final String? server;
   final String? hostname;
   final String? address;
@@ -22,6 +23,7 @@ class TunnelStatus {
   const TunnelStatus(
     this.state, {
     this.restart = false,
+    this.hosting,
     this.server,
     this.hostname,
     this.address,
@@ -33,6 +35,7 @@ class TunnelStatus {
     return TunnelStatus(
       state,
       restart: data['restart'] == true,
+      hosting: data['hosting'] as bool?,
       server: data['server'],
       hostname: data['hostname'],
       address: data['address'],
@@ -79,6 +82,7 @@ Uri? installer(String raw) {
 }
 
 String problem(String? code) => switch (code) {
+  'wifi' => 'Connect to Wi-Fi with a private IPv4 address and try again.',
   'invalid' => 'Use the private device link from PortHub.',
   'expired' => 'This link expired or was used. Create a new device link.',
   'permission' => 'Allow the VPN connection in the system prompt to continue.',

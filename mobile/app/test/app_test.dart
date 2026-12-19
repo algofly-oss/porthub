@@ -7,6 +7,7 @@ class Device extends Tunnel {
   TunnelState state;
   Device(this.state);
   bool restart = false;
+  bool hosting = false;
   final commands = <String>[];
   @override
   Future<String> preview(String link) async {
@@ -19,6 +20,8 @@ class Device extends Tunnel {
     commands.add(command);
     if (command == "enableRestart") restart = true;
     if (command == "disableRestart") restart = false;
+    if (command == 'enableHosting') hosting = true;
+    if (command == 'disableHosting') hosting = false;
     state = switch (command) {
       'connect' => TunnelState.connecting,
       'disconnect' || 'enroll' => TunnelState.disconnected,
@@ -27,6 +30,7 @@ class Device extends Tunnel {
     return TunnelStatus(
       state,
       restart: restart,
+      hosting: hosting,
       server: 'https://gateway.example',
       hostname: 'phone.phub',
       address: '10.20.0.2',
@@ -96,11 +100,23 @@ void main() {
     await tester.tap(find.text('Connect'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.text('Serve virtual hosts'), findsNothing);
     expect(find.text('Connected'), findsNothing);
     device.state = TunnelState.connected;
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     expect(find.text('Connected'), findsOneWidget);
+    expect(device.hosting, isFalse);
+    final toggle = find.text('Serve virtual hosts');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(device.hosting, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(device.hosting, isFalse);
+    expect(device.state, TunnelState.connected);
+    await tester.ensureVisible(find.text('Disconnect'));
     await tester.tap(find.text('Disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);

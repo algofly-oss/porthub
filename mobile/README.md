@@ -18,6 +18,12 @@ Turn on **Reconnect after restart** on the network screen. Connect once and appr
 
 Tap **Disconnect** in PortHub to stay disconnected across restarts. The switch stays on for the next manual connection. Removing the network clears this preference. Force-stopping the Android app, removing VPN permission or restricting background launches can prevent automatic recovery.
 
+## Serve virtual hosts on Android (experimental, 0.1.2)
+
+Connect on trusted Wi-Fi, then turn on **Serve virtual hosts**. In Machines, open the phone’s **Virtual Host** tab after the next refresh. Add a fixed private IPv4 target on the same Wi-Fi subnet. Give other machines access to that virtual host and the required TCP or UDP ports in Access Rules. Use the virtual host’s own private DNS name from an authorized machine.
+
+Up to four targets can run at once. Each uses a separate relay identity and sockets bound to the selected Wi-Fi network. The phone itself, broadcast addresses and off-subnet targets are excluded. The reachability check uses TCP port 443. A target that silently drops probes may appear offline. Disconnecting or leaving the network clears the switch. Enable it again after reconnecting. iOS can access authorized virtual hosts but cannot serve them in this release.
+
 ## Connection and storage
 
 The app uses the existing private installer and bootstrap exchange over HTTPS. The server must advertise the same HTTPS origin as the installer. The mobile UI receives only public status fields and the peer identifier. Android stores the profile encrypted with an Android Keystore key in no-backup storage. The iOS app and packet tunnel share a device-only Keychain item.
@@ -67,6 +73,6 @@ For simulators, run `mobile/ios-core.sh iphonesimulator` from the repository roo
 
 - Rust tests exercise origin and peer validation, credential storage format, virtual aliases, private misses, allowed ports, denied flows and revocation.
 - The server's private enrollment test uses isolated MongoDB and checks that the returned phone URL and native installer point to the same ticket. Concurrent redemption permits only one success.
-- Flutter tests cover link validation, confirmation and the connecting state. The Machines browser test exercises Android and iOS code issuance for fresh and verification-protected credentials.
+- Flutter tests cover link validation, confirmation, connection state and opt-in controls. Both Android release APKs passed signature and alignment checks. An Android emulator upgraded from 0.1.1 to 0.1.2 and launched successfully. Physical Wi-Fi forwarding still needs verification. The Machines browser test exercises Android and iOS code issuance for fresh and verification-protected credentials.
 - Android 15 x86-64 emulator testing used a temporary isolated build trusting a local test CA. With a disposable PortHub API and MongoDB, a phone used a private link, completed VPN consent, resolved a peer and received three ping replies via the real relay. A denied TCP connection sent no traffic to the test peer. A separate simulated gateway exercised virtual aliases, negative DNS, public connectivity, Wi-Fi changes, reconnect, disconnect and revocation. No lab trust roots are bundled.
 - Before distribution, test production TLS, a real virtual host, physical camera scanning, background operation, sleep, Wi-Fi to cellular and back, revocation and removal on both platforms. Verify the private route table disappears on disconnect and that ordinary internet traffic keeps its original route.

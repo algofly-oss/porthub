@@ -607,7 +607,9 @@ mod exit_admission_tests {
 }
 
 /// Experimental origin-tagged native DATA/ACK foundation; no default runtime hookup.
+#[cfg(feature = "private-stream")]
 pub mod tagged;
+pub mod datagram;
 
 #[cfg(test)]
 mod half_close_tests {

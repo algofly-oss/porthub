@@ -217,6 +217,8 @@ class _HomeState extends State<Home> {
                   ? Enrollment(tunnel: widget.tunnel, onEnrolled: refresh)
                   : _Connection(
                       status: current,
+                      onHosting: (enabled) =>
+                          run(enabled ? 'enableHosting' : 'disableHosting'),
                       onRestart: (enabled) =>
                           run(enabled ? 'enableRestart' : 'disableRestart'),
                       busy: busy,
@@ -238,12 +240,14 @@ class _HomeState extends State<Home> {
 class _Connection extends StatelessWidget {
   const _Connection({
     required this.status,
+    required this.onHosting,
     required this.onRestart,
     required this.busy,
     required this.error,
     required this.onAction,
   });
   final TunnelStatus status;
+  final ValueChanged<bool> onHosting;
   final ValueChanged<bool> onRestart;
   final bool busy;
   final String? error;
@@ -349,6 +353,16 @@ class _Connection extends StatelessWidget {
           FilledButton(
             onPressed: busy ? null : onAction,
             child: Text(revoked ? 'Remove network' : 'Connect'),
+          ),
+        if (active && status.hosting != null)
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Serve virtual hosts'),
+            subtitle: const Text(
+              'Allow authorized access to configured devices on this Wi-Fi until you disconnect or switch networks.',
+            ),
+            value: status.hosting!,
+            onChanged: busy ? null : onHosting,
           ),
         if (!revoked) ...[
           const SizedBox(height: 20),

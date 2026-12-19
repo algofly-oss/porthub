@@ -45,12 +45,17 @@ class MainActivity : FlutterActivity() {
                                 Restart(this).enabled = call.method == "enableRestart"
                                 null
                             }
+                            "enableHosting", "disableHosting" -> {
+                                val networks = getSystemService(android.net.ConnectivityManager::class.java)
+                                if (PhoneVpn.setHosting(networks, call.method == "enableHosting")) null
+                                else JSONObject().put("error", "wifi")
+                            }
                             "status" -> null
                             else -> throw IllegalArgumentException()
                         }
                         val error = answer?.optString("error").orEmpty()
                         val payload = if (call.method == "preview") answer?.optString("peer")
-                            else vault.read()?.let { mapOf("server" to JSONObject(it).getString("server")) + PhoneVpn.state + ("restart" to Restart(this).enabled) }
+                            else vault.read()?.let { mapOf("server" to JSONObject(it).getString("server")) + PhoneVpn.state + ("restart" to Restart(this).enabled) + ("hosting" to (PhoneVpn.hosting != null)) }
                                 ?: mapOf("state" to "unregistered")
                         runOnUiThread {
                             if (error.isNotEmpty()) result.error(error, null, null)
