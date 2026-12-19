@@ -13,7 +13,7 @@ export default function PhoneSetup({ host, os, grant }) {
   const request = useRef(null);
   const toast = useToast();
   const url = os === "android"
-    ? process.env.NEXT_PUBLIC_PORTHUB_ANDROID_URL || "https://github.com/algofly-oss/porthub/releases/download/mobile-v0.1.1/PortHub-0.1.1-arm64-v8a.apk"
+    ? process.env.NEXT_PUBLIC_PORTHUB_ANDROID_URL || "https://github.com/algofly-oss/porthub/releases/download/mobile-v0.1.2/PortHub-0.1.2-arm64-v8a.apk"
     : process.env.NEXT_PUBLIC_PORTHUB_IOS_URL;
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {

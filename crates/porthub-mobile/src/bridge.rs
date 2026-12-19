@@ -23,6 +23,7 @@ static RT: LazyLock<Runtime> = LazyLock::new(|| {
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 struct Live {
+    lan: watch::Sender<Option<session::Lan>>,
     task: tokio::task::JoinHandle<()>,
     input: mpsc::Sender<Vec<u8>>,
     output: mpsc::Receiver<Vec<u8>>,
@@ -51,13 +52,23 @@ fn command(op: &str, data: &str) -> Result<Value, Error> {
             let profile = RT.block_on(pending.enroll())?;
             Ok(json!({"profile":profile}))
         }
+        "hosting" => {
+            let value = serde_json::from_str::<Option<session::Lan>>(data)
+                .map_err(|_| Error::InvalidResponse)?;
+            let guard = LIVE.lock().unwrap();
+            let live = guard.as_ref().ok_or(Error::InvalidResponse)?;
+            live.lan.send(value).map_err(|_| Error::InvalidResponse)?;
+            Ok(json!({}))
+        }
         "start" => {
             let (dns, raw) = data.split_once('\n').ok_or(Error::InvalidResponse)?;
             let profile = Profile::decode(raw.as_bytes())?;
             let (input, rx) = mpsc::channel(256);
             let (tx, output) = mpsc::channel(256);
             let (status, state) = watch::channel(json!({"state":"connecting"}));
+            let (lan, changes) = watch::channel(None);
             let io = session::Io {
+                lan: changes,
                 input: rx,
                 output: tx,
                 status: status.clone(),
@@ -71,6 +82,7 @@ fn command(op: &str, data: &str) -> Result<Value, Error> {
                 }
             });
             *guard = Some(Live {
+                lan,
                 input,
                 output,
                 task,

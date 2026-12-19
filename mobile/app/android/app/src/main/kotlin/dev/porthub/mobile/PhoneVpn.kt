@@ -12,7 +12,32 @@ class PhoneVpn : VpnService() {
     companion object {
         @Volatile var state = mapOf("state" to "disconnected")
         @Volatile var running = false
+        @Volatile var hosting: Network? = null
+            private set
+
+        @Synchronized fun setHosting(manager: ConnectivityManager, enabled: Boolean): Boolean {
+            val network = manager.activeNetwork
+            if (!enabled) {
+                hosting = null
+                Core.call("hosting", "null")
+                return true
+            }
+            if (!running || state["state"] != "connected" || network == null) return false
+            val caps = manager.getNetworkCapabilities(network) ?: return false
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+            val local = manager.getLinkProperties(network)?.linkAddresses?.singleOrNull {
+                it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 8..30
+            } ?: return false
+            val config = JSONObject().put("handle", network.networkHandle)
+                .put("address", local.address.hostAddress).put("prefix", local.prefixLength)
+            if (Core.call("hosting", config.toString()).has("error")) return false
+            hosting = network
+            return true
+        }
+
         fun disconnect() {
+            hosting = null
             // Android binds the VPN service until the TUN descriptor is closed.
             running = false
             state = mapOf("state" to "disconnected")
@@ -23,7 +48,10 @@ class PhoneVpn : VpnService() {
     private val networks by lazy { getSystemService(ConnectivityManager::class.java) }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { changed = true }
-        override fun onLost(network: Network) { changed = true }
+        override fun onLost(network: Network) {
+            if (hosting == network) setHosting(networks, false)
+            changed = true
+        }
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { changed = true }
     }
 
@@ -42,6 +70,7 @@ class PhoneVpn : VpnService() {
             try { runTunnel() } catch (_: Exception) {
                 if (running) state = mapOf("state" to "disconnected","error" to "unavailable")
             } finally {
+                hosting = null
                 Core.call("stop")
                 running = false
                 if (state["state"] != "revoked" && state["state"] != "disconnected") {
@@ -80,6 +109,7 @@ class PhoneVpn : VpnService() {
                     changed = false
                     next = now + 300
                     val network = networks.activeNetwork
+                    if (hosting != null && hosting != network) setHosting(networks, false)
                     val resolver = networks.getLinkProperties(network)?.dnsServers?.firstOrNull()?.hostAddress
                     if (network == null || resolver == null || resolver == "192.0.2.53") {
                         if (source.isNotEmpty()) { Core.call("stop"); source = "" }
@@ -88,6 +118,7 @@ class PhoneVpn : VpnService() {
                         continue
                     }
                     if ("$network/$resolver" != source) {
+                        hosting = null
                         source = "$network/$resolver"
                         setUnderlyingNetworks(arrayOf(network))
                         Core.call("start", resolver + "\n" + profile)

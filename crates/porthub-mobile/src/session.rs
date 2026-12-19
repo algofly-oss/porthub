@@ -25,6 +25,9 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, Message},
 };
 
+mod provider;
+pub(crate) use provider::Lan;
+
 struct Plane {
     engine: Engine,
     peers: HashMap<Ipv4Addr, PeerInfo>,
@@ -107,6 +110,8 @@ impl Plane {
 #[derive(Deserialize)]
 struct Lease {
     snapshot: Snapshot,
+    #[serde(default)]
+    virtual_hosts: Vec<provider::Assignment>,
 }
 struct Control {
     profile: Profile,
@@ -115,9 +120,21 @@ struct Control {
     fingerprint: String,
 }
 impl Control {
-    async fn sync(&self) -> Result<Snapshot> {
-        let mut response=self.http.post(format!("{}/api/access/private/sync",self.profile.server()))
-            .timeout(Duration::from_secs(7)).json(&json!({"peer_id":self.profile.peer(),"token":self.profile.token(),"instance":self.instance,"fingerprint":self.fingerprint,"pinned_relay":true,"signals":[],"acks":[],"paths":{},"stream_transport":"","lan_networks":[]})).send().await?;
+    async fn sync(&self, advertise: bool, health: Option<bool>) -> Result<Lease> {
+        let mut request = json!({"peer_id":self.profile.peer(),"token":self.profile.token(),"instance":self.instance,"fingerprint":self.fingerprint,"pinned_relay":true,"signals":[],"acks":[],"paths":{},"stream_transport":"","lan_networks":[]});
+        if advertise {
+            request["virtual_host_provider"] = json!(1);
+        }
+        if let Some(reachable) = health {
+            request["virtual_target_health"] = json!({"reachable":reachable,"age_ms":0});
+        }
+        let mut response = self
+            .http
+            .post(format!("{}/api/access/private/sync", self.profile.server()))
+            .timeout(Duration::from_secs(7))
+            .json(&request)
+            .send()
+            .await?;
         match response.status().as_u16() {
             401 | 403 => anyhow::bail!("revoked"),
             409 => anyhow::bail!("conflict"),
@@ -132,11 +149,16 @@ impl Control {
             );
             body.extend_from_slice(&chunk);
         }
-        Ok(serde_json::from_slice::<Lease>(&body)?.snapshot)
+        Ok(serde_json::from_slice::<Lease>(&body)?)
     }
 
-    async fn serve(&self, io: &mut Io) -> Result<()> {
-        let mut plane = Plane::apply(&self.profile, self.sync().await?, Engine::default())?;
+    async fn socket(
+        &self,
+    ) -> Result<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    > {
         let mut url = url::Url::parse(self.profile.server())?;
         url.set_scheme("wss")
             .map_err(|_| anyhow::anyhow!("scheme"))?;
@@ -150,13 +172,24 @@ impl Control {
             "authorization",
             format!("Bearer {}", self.profile.token()).parse()?,
         );
-        let (mut ws, _) = timeout(Duration::from_secs(7), connect_async(req)).await??;
+        Ok(timeout(Duration::from_secs(7), connect_async(req))
+            .await??
+            .0)
+    }
+
+    async fn serve(&self, io: &mut Io) -> Result<()> {
+        let mut children = provider::Children::default();
+        let initial = self.sync(false, None).await?;
+        let mut plane = Plane::apply(&self.profile, initial.snapshot, Engine::default())?;
+        let mut ws = self.socket().await?;
         ensure!(plane.engine.valid_lease(), "expired");
         while io.input.try_recv().is_ok() {}
         io.status.send_replace(plane.config.clone());
+        let lan = io.lan.clone();
         let refresh = async || {
             sleep(Duration::from_secs(4)).await;
-            self.sync().await
+            let active = *lan.borrow();
+            Ok::<_, anyhow::Error>((active, self.sync(active.is_some(), None).await?))
         };
         let mut next = Box::pin(refresh());
         let mut lookups = tokio::task::JoinSet::new();
@@ -168,8 +201,13 @@ impl Control {
             ensure!(plane.engine.valid_lease(), "expired");
             tokio::select! {
                 _=tokio::time::sleep_until(deadline.into())=>anyhow::bail!("expired"),
+                _=io.lan.changed()=>{children=provider::Children::default();},
                 lease=&mut next=>{
-                    plane=Plane::apply(&self.profile,lease?,plane.engine)?;
+                    let (active,lease)=lease?;
+                    plane=Plane::apply(&self.profile,lease.snapshot,plane.engine)?;
+                    if active==*io.lan.borrow() {
+                        children.update(self,active,lease.virtual_hosts);
+                    }
                     lookups.abort_all();
                     io.status.send_replace(plane.config.clone());
                     timeout(Duration::from_secs(2),ws.send(Message::Ping(Default::default()))).await??;
@@ -227,12 +265,13 @@ async fn external(packet: Vec<u8>, ip: IpAddr) -> Option<Vec<u8>> {
 }
 
 pub struct Io {
+    pub(crate) lan: watch::Receiver<Option<Lan>>,
     pub input: mpsc::Receiver<Vec<u8>>,
     pub output: mpsc::Sender<Vec<u8>>,
     pub status: watch::Sender<Value>,
     pub upstream: Option<IpAddr>,
 }
-pub async fn run(profile: Profile, mut io: Io) -> Result<()> {
+fn control(profile: Profile) -> Result<Control> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("entropy"))?;
     let control = Control {
@@ -250,6 +289,11 @@ pub async fn run(profile: Profile, mut io: Io) -> Result<()> {
         .collect::<Vec<_>>()
         .join(":"),
     };
+    Ok(control)
+}
+
+pub async fn run(profile: Profile, mut io: Io) -> Result<()> {
+    let control = control(profile)?;
     loop {
         let err = control
             .serve(&mut io)

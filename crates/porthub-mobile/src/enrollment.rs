@@ -51,6 +51,20 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub(crate) fn child(&self, id: &str, token: &str) -> Result<Self, Error> {
+        let (owner, machine) = id.split_once(':').ok_or(Error::WrongDevice)?;
+        if owner != self.workspace() || !oid(machine) || !secret(token) || id == self.peer() {
+            return Err(Error::WrongDevice);
+        }
+        Ok(Self {
+            server: self.server.clone(),
+            credentials: Credentials {
+                peer_id: id.to_owned(),
+                workspace: owner.to_owned(),
+                token: token.to_owned(),
+            },
+        })
+    }
     pub(crate) fn token(&self) -> &str {
         &self.credentials.token
     }
