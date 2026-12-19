@@ -31,7 +31,7 @@ function ProviderNotice({ name, online, supported }) {
   if (online === false) {
     message = `${name}’s private connection is offline. Connections through this agent require it to reconnect. You can save virtual hosts now.`;
   } else if (online === true && supported === false) {
-    message = `Update the agent on ${name} to enable connections to its virtual hosts. You can configure them now.`;
+    message = `${name} is connected, but its current client cannot forward traffic to virtual hosts. Choose a machine running a supported desktop or server agent.`;
   }
   return message ? <p role="status" className="text-sm text-amber-700 dark:text-amber-400">{message}</p> : null;
 }
