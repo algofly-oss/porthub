@@ -677,7 +677,22 @@ async fn sync_admitted(app:&Arc<App>,input:&private_sync::Sync,peer:Document,has
     let signals:Vec<_>=incoming.iter().filter(|s|by_id.get(store::string(s,"from")).is_some_and(|p|
         s.get("source_instance")==p.get("instance") && s.get("fingerprint")==p.get("fingerprint")))
         .map(|s|json!({"id":store::field(s,"_id"),"from":store::field(s,"from"),"session":store::field(s,"session"),"description":store::field(s,"description")})).collect();
-    let wire_peers:Vec<_>=peers.iter().filter(|p|by_id.contains_key(store::string(p,"_id"))).map(wire_peer).collect();
+    // Full-snapshot mobile clients validate the same gateway incarnation as
+    // sparse peers. Never deliver a credential hash or trust client metadata.
+    let wire_peers: Vec<_> = peers.iter()
+        .filter(|p| by_id.contains_key(store::string(p, "_id")))
+        .map(|p| {
+            let mut wire = wire_peer(p);
+            if input.pinned_relay && input.sparse.is_none() && wire["online"] == true {
+                if let Ok(mut peer) = serde_json::from_value::<porthub_network::policy::PeerInfo>(wire.clone()) {
+                    app.private_relay.project_origin(&mut peer, store::string(p, "credential_hash"));
+                    if let Some(stamp) = peer.relay_origin {
+                        wire["relay_origin"] = json!(stamp);
+                    }
+                }
+            }
+            wire
+        }).collect();
     let current = app
         .collection("private_peers")
         .find_one(filter)

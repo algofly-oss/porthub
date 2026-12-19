@@ -10,6 +10,7 @@ import { DEFAULT_FONT_SIZE } from "./layout.mjs";
 import { themes } from "./themes.mjs";
 import { attachTerminalClipboard, writeTerminalClipboard } from "./clipboard.mjs";
 import { attachTerminalInput } from "./input.mjs";
+import { attachTypeahead } from "./typeahead.mjs";
 import { terminalOutput } from "./output.mjs";
 import { retryDelay } from "./retry.mjs";
 import { attachImagePaste, isPasteKey } from "./image-paste.mjs";
@@ -311,6 +312,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
         paste: pasteFilePath,
       });
       const presence = attachTypingPresence(term, element.current, controller.signal);
+      const reconcileEcho = attachTypeahead(term, controller.signal);
       const writeOutput = terminalOutput(term, () => disposed);
       const sendTmuxKey = attachTerminalInput(term, sendInput, mirrorInput);
       socket.onmessage = ({ data }) => {
@@ -324,6 +326,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
           const gesture = scrollGesture;
           writeOutput(new Uint8Array(data), replay, () => {
             if (disposed) return;
+            reconcileEcho();
             if (replay && (truncatedReplay || term.buffer.active.type === "alternate")) {
               awaitingRepaint = true;
               scheduleMeasure();

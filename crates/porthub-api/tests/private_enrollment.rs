@@ -88,6 +88,10 @@ async fn native_private_enrollment_preserves_address_claims_once_and_syncs_issue
         ensure!(inventory::status_at(&case.app,&live,DateTime::from_millis(seen.timestamp_millis()+30_000))=="offline");
         let expr = inventory::status_expression(DateTime::from_millis(0));
         ensure!(machines.find_one(doc!{"$expr":{"$eq":[expr,"online"]}}).await?.is_some());
+        let renewed=case.status("POST","/api/access/private/sync","",json!({"peer_id":peer,"token":credentials["token"],"fingerprint":vec!["AB";32].join(":"),"instance":"native-instance-0123456789","pinned_relay":true}),StatusCode::OK).await?;
+        let wire = &renewed["snapshot"]["peers"][0];
+        ensure!(wire["relay_origin"].as_str().is_some_and(|s| s.len()==32));
+        ensure!(wire.get("credential_hash").is_none());
         // A private heartbeat must never revive a stale native installation.
         let past = DateTime::from_millis(1);
         machines.update_one(filter.clone(),doc!{"$set":{"last_seen_at":past,"client_version":"1.0.0","private_presence":false}}).await?;
