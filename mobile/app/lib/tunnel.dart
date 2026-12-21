@@ -16,6 +16,7 @@ class TunnelStatus {
   final TunnelState state;
   final bool restart;
   final bool? hosting;
+  final bool hostingActive;
   final String? server;
   final String? hostname;
   final String? address;
@@ -24,6 +25,7 @@ class TunnelStatus {
     this.state, {
     this.restart = false,
     this.hosting,
+    this.hostingActive = false,
     this.server,
     this.hostname,
     this.address,
@@ -36,6 +38,7 @@ class TunnelStatus {
       state,
       restart: data['restart'] == true,
       hosting: data['hosting'] as bool?,
+      hostingActive: data['hostingActive'] == true,
       server: data['server'],
       hostname: data['hostname'],
       address: data['address'],

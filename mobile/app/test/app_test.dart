@@ -31,6 +31,7 @@ class Device extends Tunnel {
       state,
       restart: restart,
       hosting: hosting,
+      hostingActive: hosting && state == TunnelState.connected,
       server: 'https://gateway.example',
       hostname: 'phone.phub',
       address: '10.20.0.2',
@@ -80,7 +81,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(device.restart, isFalse);
       expect(find.text('Reconnect after restart'), findsNothing);
-      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.tap(find.byTooltip('Open settings'));
       await tester.pumpAndSettle();
       expect(find.text('Settings'), findsOneWidget);
       await tester.tap(find.text('Reconnect after restart'));
@@ -112,7 +113,7 @@ void main() {
     expect(device.hosting, isFalse);
     final toggle = find.text('Serve virtual hosts');
     expect(toggle, findsNothing);
-    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.tap(find.byTooltip('Open settings'));
     await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -121,12 +122,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(device.hosting, isFalse);
     expect(device.state, TunnelState.connected);
-    Navigator.of(tester.element(toggle)).pop();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(toggle, findsNothing);
     await tester.tap(find.text('Disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Open settings'));
+    await tester.pumpAndSettle();
+    expect(device.hosting, isTrue);
+    expect(find.text('Paused. Resumes on eligible Wi-Fi.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -14,6 +14,10 @@ class Restart(context: Context) {
     var wanted: Boolean
         get() = prefs.getBoolean("wanted", false)
         set(value) { prefs.edit().putBoolean("wanted", value).apply() }
+    var serveVirtualHosts: Boolean
+        get() = prefs.getBoolean("serve_virtual_hosts", true)
+        set(value) { prefs.edit().putBoolean("serve_virtual_hosts", value).apply() }
+
     fun clear() { prefs.edit().clear().apply() }
 }
 
