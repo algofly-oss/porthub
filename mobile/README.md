@@ -14,13 +14,13 @@ Tap **Disconnect** to stop private access. Removal clears the local credential. 
 
 ## Reconnect after restart
 
-Turn on **Reconnect after restart** on the network screen. Connect once and approve VPN access. After reboot, unlock the phone and wait for network access. Android starts the VPN service in the background. iOS uses VPN On Demand and decides when to reconnect. Neither platform needs the foreground app to open.
+Open the side menu and turn on **Reconnect after restart** under **Settings**. Connect once and approve VPN access. After reboot, unlock the phone and wait for network access. Android starts the VPN service in the background. iOS uses VPN On Demand and decides when to reconnect. Neither platform needs the foreground app to open.
 
 Tap **Disconnect** in PortHub to stay disconnected across restarts. The switch stays on for the next manual connection. Removing the network clears this preference. Force-stopping the Android app, removing VPN permission or restricting background launches can prevent automatic recovery.
 
 ## Serve virtual hosts on Android (experimental, 0.1.2)
 
-Connect on trusted Wi-Fi, then turn on **Serve virtual hosts**. In Machines, open the phone’s **Virtual Host** tab after the next refresh. Add a fixed private IPv4 target on the same Wi-Fi subnet. Give other machines access to that virtual host and the required TCP or UDP ports in Access Rules. Use the virtual host’s own private DNS name from an authorized machine.
+Connect on trusted Wi-Fi, then open the side menu and turn on **Serve virtual hosts** under **Settings**. In Machines, open the phone’s **Virtual Host** tab after the next refresh. Add a fixed private IPv4 target on the same Wi-Fi subnet. Give other machines access to that virtual host and the required TCP or UDP ports in Access Rules. Use the virtual host’s own private DNS name from an authorized machine.
 
 Up to four targets can run at once. Each uses a separate relay identity and sockets bound to the selected Wi-Fi network. The phone itself, broadcast addresses and off-subnet targets are excluded. The reachability check uses TCP port 443. A target that silently drops probes may appear offline. Disconnecting or leaving the network clears the switch. Enable it again after reconnecting. iOS can access authorized virtual hosts but cannot serve them in this release.
 
@@ -55,6 +55,8 @@ flutter build apk --release --target-platform android-arm64,android-x64 --split-
 ```
 
 Debug builds are for local tests. Sign and verify the release APKs with the organization’s Android release key outside the checkout before distribution. Retain the same signing identity for updates. Distribute only the signed artifact and publish its SHA-256 digest.
+
+Keep the latest signed APKs and `SHA256SUMS` on the `android` GitHub release. Client Setup uses the stable asset name `PortHub-arm64-v8a.apk`. Keep `PortHub-x86_64.apk` for emulators and record the source commit and version in the release notes.
 
 ### iPhone
 

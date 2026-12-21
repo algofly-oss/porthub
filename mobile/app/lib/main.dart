@@ -161,6 +161,65 @@ class _HomeState extends State<Home> {
     final enrolled =
         current != null && current.state != TunnelState.unregistered;
     return Scaffold(
+      drawer: enrolled && current.state != TunnelState.revoked
+          ? Drawer(
+              child: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  children: [
+                    const ListTile(title: Text('Settings')),
+                    SwitchListTile.adaptive(
+                      title: const Text('Reconnect after restart'),
+                      subtitle: const Text(
+                        'Resume after unlock if you left PortHub connected.',
+                      ),
+                      value: current.restart,
+                      onChanged:
+                          busy ||
+                              current.state == TunnelState.connecting ||
+                              current.state == TunnelState.reconnecting
+                          ? null
+                          : (enabled) => run(
+                              enabled ? 'enableRestart' : 'disableRestart',
+                            ),
+                    ),
+                    if (current.state == TunnelState.connected &&
+                        current.hosting != null)
+                      SwitchListTile.adaptive(
+                        title: const Text('Serve virtual hosts'),
+                        subtitle: const Text(
+                          'Allow authorized access to configured devices on this Wi-Fi until you disconnect or switch networks.',
+                        ),
+                        value: current.hosting!,
+                        onChanged: busy
+                            ? null
+                            : (enabled) => run(
+                                enabled ? 'enableHosting' : 'disableHosting',
+                              ),
+                      ),
+                    if (error != null)
+                      ListTile(
+                        title: Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    if (current.state == TunnelState.disconnected) ...[
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.delete_outline),
+                        title: const Text('Remove network'),
+                        enabled: !busy,
+                        onTap: busy ? null : remove,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            )
+          : null,
       appBar: AppBar(
         centerTitle: false,
         titleSpacing: 22,
@@ -180,19 +239,6 @@ class _HomeState extends State<Home> {
             ),
           ],
         ),
-        actions: [
-          if (enrolled && current.state == TunnelState.disconnected)
-            PopupMenuButton<String>(
-              tooltip: 'Network settings',
-              onSelected: (_) => remove(),
-              itemBuilder: (_) => [
-                const PopupMenuItem(
-                  value: 'forget',
-                  child: Text('Remove network'),
-                ),
-              ],
-            ),
-        ],
       ),
       body: SafeArea(
         child: Center(
@@ -217,10 +263,6 @@ class _HomeState extends State<Home> {
                   ? Enrollment(tunnel: widget.tunnel, onEnrolled: refresh)
                   : _Connection(
                       status: current,
-                      onHosting: (enabled) =>
-                          run(enabled ? 'enableHosting' : 'disableHosting'),
-                      onRestart: (enabled) =>
-                          run(enabled ? 'enableRestart' : 'disableRestart'),
                       busy: busy,
                       error: error,
                       onAction: current.state == TunnelState.revoked
@@ -240,15 +282,11 @@ class _HomeState extends State<Home> {
 class _Connection extends StatelessWidget {
   const _Connection({
     required this.status,
-    required this.onHosting,
-    required this.onRestart,
     required this.busy,
     required this.error,
     required this.onAction,
   });
   final TunnelStatus status;
-  final ValueChanged<bool> onHosting;
-  final ValueChanged<bool> onRestart;
   final bool busy;
   final String? error;
   final VoidCallback onAction;
@@ -354,28 +392,6 @@ class _Connection extends StatelessWidget {
             onPressed: busy ? null : onAction,
             child: Text(revoked ? 'Remove network' : 'Connect'),
           ),
-        if (active && status.hosting != null)
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Serve virtual hosts'),
-            subtitle: const Text(
-              'Allow authorized access to configured devices on this Wi-Fi until you disconnect or switch networks.',
-            ),
-            value: status.hosting!,
-            onChanged: busy ? null : onHosting,
-          ),
-        if (!revoked) ...[
-          const SizedBox(height: 20),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Reconnect after restart'),
-            subtitle: const Text(
-              'Resume after unlock if you left PortHub connected.',
-            ),
-            value: status.restart,
-            onChanged: busy || pending ? null : onRestart,
-          ),
-        ],
       ],
     );
   }
