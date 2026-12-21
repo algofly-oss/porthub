@@ -79,7 +79,10 @@ void main() {
       await tester.pumpWidget(PortHub(tunnel: device));
       await tester.pumpAndSettle();
       expect(device.restart, isFalse);
-      await tester.ensureVisible(find.text('Reconnect after restart'));
+      expect(find.text('Reconnect after restart'), findsNothing);
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
       await tester.tap(find.text('Reconnect after restart'));
       await tester.pumpAndSettle();
       expect(device.restart, isTrue);
@@ -108,7 +111,9 @@ void main() {
     expect(find.text('Connected'), findsOneWidget);
     expect(device.hosting, isFalse);
     final toggle = find.text('Serve virtual hosts');
-    await tester.ensureVisible(toggle);
+    expect(toggle, findsNothing);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(device.hosting, isTrue);
@@ -116,7 +121,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(device.hosting, isFalse);
     expect(device.state, TunnelState.connected);
-    await tester.ensureVisible(find.text('Disconnect'));
+    Navigator.of(tester.element(toggle)).pop();
+    await tester.pumpAndSettle();
+    expect(toggle, findsNothing);
     await tester.tap(find.text('Disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Disconnected'), findsOneWidget);
