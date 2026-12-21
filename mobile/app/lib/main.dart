@@ -61,6 +61,7 @@ class _HomeState extends State<Home> {
   late final AppLifecycleListener lifecycle;
   TunnelStatus? status;
   bool busy = false;
+  bool showSettings = false;
   String? error;
   int generation = 0;
 
@@ -100,6 +101,10 @@ class _HomeState extends State<Home> {
       if (!mounted || request != generation) return;
       setState(() {
         status = next;
+        if (next.state == TunnelState.unregistered ||
+            next.state == TunnelState.revoked) {
+          showSettings = false;
+        }
         if (command != 'status' || next.state.running) error = null;
       });
     } catch (e) {
@@ -160,118 +165,223 @@ class _HomeState extends State<Home> {
     final current = status;
     final enrolled =
         current != null && current.state != TunnelState.unregistered;
-    return Scaffold(
-      drawer: enrolled && current.state != TunnelState.revoked
-          ? Drawer(
-              child: SafeArea(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+    return PopScope(
+      canPop: !showSettings,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && showSettings) setState(() => showSettings = false);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          centerTitle: false,
+          titleSpacing: 22,
+          leading: showSettings
+              ? BackButton(
+                  onPressed: () => setState(() => showSettings = false),
+                )
+              : enrolled && current.state != TunnelState.revoked
+              ? IconButton(
+                  tooltip: 'Open settings',
+                  icon: const Icon(Icons.menu),
+                  onPressed: () => setState(() => showSettings = true),
+                )
+              : null,
+          title: showSettings
+              ? const Text(
+                  'Settings',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                )
+              : Row(
                   children: [
-                    const ListTile(title: Text('Settings')),
-                    SwitchListTile.adaptive(
-                      title: const Text('Reconnect after restart'),
-                      subtitle: const Text(
-                        'Resume after unlock if you left PortHub connected.',
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.asset(
+                        'assets/porthub.png',
+                        width: 32,
+                        height: 32,
                       ),
-                      value: current.restart,
-                      onChanged:
-                          busy ||
-                              current.state == TunnelState.connecting ||
-                              current.state == TunnelState.reconnecting
-                          ? null
-                          : (enabled) => run(
-                              enabled ? 'enableRestart' : 'disableRestart',
+                    ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      'PortHub',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.6,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        body: showSettings && enrolled
+            ? _Settings(
+                status: current,
+                busy: busy,
+                error: error,
+                onRestart: (enabled) =>
+                    run(enabled ? 'enableRestart' : 'disableRestart'),
+                onHosting: (enabled) =>
+                    run(enabled ? 'enableHosting' : 'disableHosting'),
+                onRemove: remove,
+              )
+            : SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: current == null
+                          ? (error == null
+                                ? const CircularProgressIndicator()
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(error!),
+                                      TextButton(
+                                        onPressed: refresh,
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ))
+                          : !enrolled
+                          ? Enrollment(
+                              tunnel: widget.tunnel,
+                              onEnrolled: refresh,
+                            )
+                          : _Connection(
+                              status: current,
+                              busy: busy,
+                              error: error,
+                              onAction: current.state == TunnelState.revoked
+                                  ? remove
+                                  : () => run(
+                                      current.state.running
+                                          ? 'disconnect'
+                                          : 'connect',
+                                    ),
                             ),
                     ),
-                    if (current.state == TunnelState.connected &&
-                        current.hosting != null)
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _Settings extends StatelessWidget {
+  const _Settings({
+    required this.status,
+    required this.busy,
+    required this.error,
+    required this.onRestart,
+    required this.onHosting,
+    required this.onRemove,
+  });
+
+  final TunnelStatus status;
+  final bool busy;
+  final String? error;
+  final ValueChanged<bool> onRestart;
+  final ValueChanged<bool> onHosting;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final labelStyle = theme.textTheme.titleMedium?.copyWith(
+      fontSize: 16,
+      fontWeight: FontWeight.w600,
+    );
+    final descriptionStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 13,
+      height: 1.35,
+      color: colors.onSurfaceVariant,
+    );
+    final starting =
+        status.state == TunnelState.connecting ||
+        status.state == TunnelState.reconnecting;
+    return SafeArea(
+      top: false,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  'Connection',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Material(
+                color: colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    SwitchListTile.adaptive(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      title: Text('Reconnect after restart', style: labelStyle),
+                      subtitle: Text(
+                        'Resume the VPN after you unlock your phone.',
+                        style: descriptionStyle,
+                      ),
+                      value: status.restart,
+                      onChanged: busy || starting ? null : onRestart,
+                    ),
+                    if (status.hosting != null) ...[
+                      const Divider(height: 1, indent: 16, endIndent: 16),
                       SwitchListTile.adaptive(
-                        title: const Text('Serve virtual hosts'),
-                        subtitle: const Text(
-                          'Allow authorized access to configured devices on this Wi-Fi until you disconnect or switch networks.',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
                         ),
-                        value: current.hosting!,
-                        onChanged: busy
-                            ? null
-                            : (enabled) => run(
-                                enabled ? 'enableHosting' : 'disableHosting',
-                              ),
-                      ),
-                    if (error != null)
-                      ListTile(
-                        title: Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
+                        title: Text('Serve virtual hosts', style: labelStyle),
+                        subtitle: Text(
+                          status.hosting! && !status.hostingActive
+                              ? 'Paused. Resumes on eligible Wi-Fi.'
+                              : 'Forward configured virtual hosts over Wi-Fi.',
+                          style: descriptionStyle,
                         ),
-                      ),
-                    if (current.state == TunnelState.disconnected) ...[
-                      const Divider(),
-                      ListTile(
-                        leading: const Icon(Icons.delete_outline),
-                        title: const Text('Remove network'),
-                        enabled: !busy,
-                        onTap: busy ? null : remove,
+                        value: status.hosting!,
+                        onChanged: busy ? null : onHosting,
                       ),
                     ],
                   ],
                 ),
               ),
-            )
-          : null,
-      appBar: AppBar(
-        centerTitle: false,
-        titleSpacing: 22,
-        title: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/porthub.png', width: 32, height: 32),
-            ),
-            const SizedBox(width: 10),
-            const Text(
-              'PortHub',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.6,
-              ),
-            ),
-          ],
-        ),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: current == null
-                  ? (error == null
-                        ? const CircularProgressIndicator()
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(error!),
-                              TextButton(
-                                onPressed: refresh,
-                                child: const Text('Retry'),
-                              ),
-                            ],
-                          ))
-                  : !enrolled
-                  ? Enrollment(tunnel: widget.tunnel, onEnrolled: refresh)
-                  : _Connection(
-                      status: current,
-                      busy: busy,
-                      error: error,
-                      onAction: current.state == TunnelState.revoked
-                          ? remove
-                          : () => run(
-                              current.state.running ? 'disconnect' : 'connect',
-                            ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Text(
+                    error!,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.error,
                     ),
-            ),
+                  ),
+                ),
+              if (status.state == TunnelState.disconnected) ...[
+                const SizedBox(height: 24),
+                ListTile(
+                  leading: Icon(Icons.delete_outline, color: colors.error),
+                  title: Text(
+                    'Remove network',
+                    style: TextStyle(color: colors.error),
+                  ),
+                  enabled: !busy,
+                  onTap: busy ? null : onRemove,
+                ),
+              ],
+            ],
           ),
         ),
       ),

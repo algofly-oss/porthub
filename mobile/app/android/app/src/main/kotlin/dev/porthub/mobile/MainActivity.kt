@@ -46,16 +46,23 @@ class MainActivity : FlutterActivity() {
                                 null
                             }
                             "enableHosting", "disableHosting" -> {
-                                val networks = getSystemService(android.net.ConnectivityManager::class.java)
-                                if (PhoneVpn.setHosting(networks, call.method == "enableHosting")) null
-                                else JSONObject().put("error", "wifi")
+                                Restart(this).serveVirtualHosts = call.method == "enableHosting"
+                                null
                             }
                             "status" -> null
                             else -> throw IllegalArgumentException()
                         }
                         val error = answer?.optString("error").orEmpty()
                         val payload = if (call.method == "preview") answer?.optString("peer")
-                            else vault.read()?.let { mapOf("server" to JSONObject(it).getString("server")) + PhoneVpn.state + ("restart" to Restart(this).enabled) + ("hosting" to (PhoneVpn.hosting != null)) }
+                            else vault.read()?.let {
+                                val preferences = Restart(this)
+                                mapOf(
+                                    "server" to JSONObject(it).getString("server"),
+                                    "restart" to preferences.enabled,
+                                    "hosting" to preferences.serveVirtualHosts,
+                                    "hostingActive" to PhoneVpn.hostingActive,
+                                ) + PhoneVpn.state
+                            }
                                 ?: mapOf("state" to "unregistered")
                         runOnUiThread {
                             if (error.isNotEmpty()) result.error(error, null, null)
@@ -70,8 +77,13 @@ class MainActivity : FlutterActivity() {
         try {
             PhoneVpn.state = mapOf("state" to "connecting")
             startForegroundService(Intent(this, PhoneVpn::class.java))
-            Restart(this).wanted = true
-            result.success(PhoneVpn.state + ("restart" to Restart(this).enabled))
+            val preferences = Restart(this)
+            preferences.wanted = true
+            result.success(PhoneVpn.state + mapOf(
+                "restart" to preferences.enabled,
+                "hosting" to preferences.serveVirtualHosts,
+                "hostingActive" to false,
+            ))
         } catch (_: Exception) {
             PhoneVpn.state = mapOf("state" to "disconnected")
             result.error("permission", null, null)

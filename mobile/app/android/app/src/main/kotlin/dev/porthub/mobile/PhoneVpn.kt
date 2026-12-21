@@ -12,44 +12,49 @@ class PhoneVpn : VpnService() {
     companion object {
         @Volatile var state = mapOf("state" to "disconnected")
         @Volatile var running = false
-        @Volatile var hosting: Network? = null
+        @Volatile var hostingActive = false
             private set
 
-        @Synchronized fun setHosting(manager: ConnectivityManager, enabled: Boolean): Boolean {
-            val network = manager.activeNetwork
-            if (!enabled) {
-                hosting = null
-                Core.call("hosting", "null")
-                return true
-            }
-            if (!running || state["state"] != "connected" || network == null) return false
-            val caps = manager.getNetworkCapabilities(network) ?: return false
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
-            val local = manager.getLinkProperties(network)?.linkAddresses?.singleOrNull {
-                it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 8..30
-            } ?: return false
-            val config = JSONObject().put("handle", network.networkHandle)
-                .put("address", local.address.hostAddress).put("prefix", local.prefixLength)
-            if (Core.call("hosting", config.toString()).has("error")) return false
-            hosting = network
-            return true
-        }
-
         fun disconnect() {
-            hosting = null
+            hostingActive = false
             // Android binds the VPN service until the TUN descriptor is closed.
             running = false
             state = mapOf("state" to "disconnected")
         }
     }
     private var pump: Thread? = null
-    @Volatile private var changed = true
+    private var hostingConfig: String? = null
+    private val preferences by lazy { Restart(this) }
     private val networks by lazy { getSystemService(ConnectivityManager::class.java) }
+
+    private fun updateHosting(network: Network?, connected: Boolean) {
+        val config = if (connected && preferences.serveVirtualHosts) wifiConfig(network) else null
+        if (config == hostingConfig) return
+        val applied = !Core.call("hosting", config ?: "null").has("error")
+        hostingConfig = if (applied) config else null
+        hostingActive = applied && config != null
+    }
+
+    private fun wifiConfig(network: Network?): String? {
+        if (network == null) return null
+        val capabilities = networks.getNetworkCapabilities(network) ?: return null
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
+        val local = networks.getLinkProperties(network)?.linkAddresses?.singleOrNull {
+            it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 8..30
+        } ?: return null
+        return JSONObject()
+            .put("handle", network.networkHandle)
+            .put("address", local.address.hostAddress)
+            .put("prefix", local.prefixLength)
+            .toString()
+    }
+
+    @Volatile private var changed = true
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { changed = true }
-        override fun onLost(network: Network) {
-            if (hosting == network) setHosting(networks, false)
+        override fun onLost(network: Network) { changed = true }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             changed = true
         }
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { changed = true }
@@ -70,7 +75,8 @@ class PhoneVpn : VpnService() {
             try { runTunnel() } catch (_: Exception) {
                 if (running) state = mapOf("state" to "disconnected","error" to "unavailable")
             } finally {
-                hosting = null
+                hostingActive = false
+                hostingConfig = null
                 Core.call("stop")
                 running = false
                 if (state["state"] != "revoked" && state["state"] != "disconnected") {
@@ -109,16 +115,17 @@ class PhoneVpn : VpnService() {
                     changed = false
                     next = now + 300
                     val network = networks.activeNetwork
-                    if (hosting != null && hosting != network) setHosting(networks, false)
                     val resolver = networks.getLinkProperties(network)?.dnsServers?.firstOrNull()?.hostAddress
                     if (network == null || resolver == null || resolver == "192.0.2.53") {
+                        updateHosting(null, false)
                         if (source.isNotEmpty()) { Core.call("stop"); source = "" }
                         state = mapOf("state" to "reconnecting")
                         Thread.sleep(250)
                         continue
                     }
                     if ("$network/$resolver" != source) {
-                        hosting = null
+                        hostingActive = false
+                        hostingConfig = null
                         source = "$network/$resolver"
                         setUnderlyingNetworks(arrayOf(network))
                         Core.call("start", resolver + "\n" + profile)
@@ -132,6 +139,7 @@ class PhoneVpn : VpnService() {
                         poll.fd = fresh.fileDescriptor
                         previous = config.toString()
                     }
+                    updateHosting(network, phase == "connected")
                     state = listOf("state","hostname","address","error").filter(config::has).associateWith(config::getString)
                     if (phase == "revoked") Restart(this).wanted = false
                     if (phase == "revoked" || phase == "disconnected") return
