@@ -4,17 +4,25 @@ The PortHub administrator manages gateways under **AI Gateways**. Each gateway o
 
 ## Executor
 
-Run the executor once on a trusted Linux machine that can reach the workers. Install Python 3.11 or later, the dependencies in `requirements.txt`, and `setfacl` if using socket ACLs. Place the Python modules under `~/.local/share/porthub-inference/app` and the virtual environment under `~/.local/share/porthub-inference/venv`. Install the supplied systemd user service. Configure these environment variables in `~/.config/porthub/inference.env`:
+The PortHub Core image contains the Rust executor. Core's process supervisor starts it alongside the API and MongoDB. The executor stores gateways, keys, encrypted credentials, groups, and usage in Core's MongoDB database. To configure AI Gateways, place the executor's environment in `deploy/inference/.env` or set `PORTHUB_INFERENCE_ENV_FILE` to its location. The deployment script prepares the socket directory for Core's UID 10001. The encryption key stays in `volumes/porthub/data/inference` on the host. Worker socket and key directories are mounted read-only. Give UID 10001 permission to connect to the worker sockets and read the registered credential files.
+
+```sh
+docker compose build core
+./deploy.sh
+```
+
+The main Dockerfile builds the executor from the locked Rust workspace and copies it into Core. On its first startup against MongoDB, the executor imports a legacy `gateways.db` from the inference state directory. Stop the previous writer before the production import. The migration reads SQLite without writing to it and records completion in the `inference_metadata` collection after checking counts. After checking that marker and confirming an existing gateway key works, remove `gateways.db` and any `gateways.db-wal` or `gateways.db-shm` files. Keep `provider.key` with the inference state and back it up separately from MongoDB.
 
 | Variable | Purpose |
 | --- | --- |
-| PH_INFERENCE_STATE | Private persistent directory for the SQLite database and provider encryption key. Back up both with restricted access. |
-| PH_INFERENCE_SOCKET | Absolute path to the trusted executor socket. Mount its parent read-only in Core at `/run/porthub-inference`. The filename there must be `executor.sock`. |
-| PH_SOCKET_ACL_UID | Optional Core user ID allowed to connect to the socket. Grant directory traversal separately. |
-| PH_PRIVATE_BIND, PH_PRIVATE_PORT, PH_PRIVATE_BASE | Private interface address, port, and client-facing origin. Bind to the encrypted network interface or a loopback listener behind private TLS. |
+| MONGO_DATABASE_URI, MONGO_DATABASE_NAME | Core's existing MongoDB connection and database. Inference uses collections with the `inference_` prefix. |
+| PH_INFERENCE_STATE | Private directory for the provider encryption key and legacy import file. Defaults to `/data/inference`. |
+| PH_INFERENCE_SOCKET | Trusted executor socket. Defaults to `/run/porthub-inference/executor.sock`, the path Core uses for forwarding. |
+| PH_PEER_SOCKET, PH_SOCKET_ACL_UID, PH_PEER_SOCKET_ACL_UID | Optional peer socket and optional additional user IDs allowed to connect to the primary and peer sockets. Grant directory traversal separately. |
+| PH_PRIVATE_BIND, PH_PRIVATE_PORT, PH_PRIVATE_BASE | Optional bearer-authenticated TCP listener and its client-facing origin. Set a bind address to enable it. |
 | PH_PUBLIC_ORIGIN, PH_PEER_PUBLIC_ORIGIN | Optional canonical HTTPS origins displayed for public gateways on the primary and peer sites. |
-| PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to local credential file paths. An empty string allows unauthenticated workers. |
-| PH_WORKER_SOCKETS | Optional JSON mapping from exact registered private worker base URLs to local Unix sockets forwarded to those workers over SSH. Worker authentication and model paths use the registered provider configuration. |
+| PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to credential files mounted under `/run/porthub-inference-keys`. An empty string allows unauthenticated workers. |
+| PH_WORKER_SOCKETS | Optional JSON mapping from exact registered private worker base URLs to SSH-forwarded Unix sockets mounted under `/run/porthub-inference-workers`. |
 | PH_PRIVATE_CIDRS | Optional comma-separated private network ranges. Authorized administrators can add worker URLs by literal IP within those ranges in the UI. Other private hostnames require an exact operator registration. |
 | PH_DEEP_URL, PH_DEEP_OWNERS | Optional existing Deep router URL and comma-separated administrator account IDs entitled to the private registry. These accounts receive the initial private Deep gateway. |
 
@@ -36,7 +44,7 @@ In **Models & routing**, add one provider per worker. Under each provider, selec
 | Output tokens/s per shared slot | 53 | 114 |
 | Startup seconds | 0.47 | 0.30 |
 
-These rates reproduce the original reference scheduler and can be updated independently as worker performance changes. The executor estimates queue time across parallel slots, prefill, overlapping and solo decode, then selects the earliest eligible finish. It adjusts solo decode estimates from completed, non-overlapping streams. Recent rolling prompt hashes can favor a worker with a warm prefix for two minutes. A change of client key, model alias, gateway revision or relevant prompt settings isolates affinity hints. Each worker enforces its tokenizer's exact context limit.
+The executor combines queue, prefill, and decode estimates. It prefers a faster idle profiled worker when the estimate would choose a slower profiled worker. Solo decode speed uses the median of up to five successful non-overlapping streams from the last five minutes, with the configured rate as the fallback. Recent prompt prefixes inform finish estimates for two minutes. A change of client key, model alias, gateway revision or relevant prompt settings isolates affinity hints. Each worker enforces its tokenizer's exact context limit.
 
 For example, point OpenCode at `https://hub.example.org/api/inference/coding/v1` with a scoped client key. Run the executor on the PortHub host, with separate private connections to the workers. Keep selection and usage accounting in the executor.
 

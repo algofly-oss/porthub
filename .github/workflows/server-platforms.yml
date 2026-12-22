@@ -96,6 +96,7 @@ jobs:
           cargo test --locked -p porthub-terminal --lib
           cargo test --locked -p porthub-runtime --lib web_activity::tests
           cargo test --locked -p porthub-runtime --test upstreams
+          cargo test --locked -p porthub-inference -- --include-ignored
           cargo test --locked -p porthub-api --lib web_activity::tests
           cargo test --locked -p porthub-api --lib domain::machine_client::auto_update_tests
           cargo test --locked -p porthub-api --test machine_client session_sync_and_files_preserve_updates_overrides_authentication_and_deletion -- --include-ignored
@@ -365,7 +366,7 @@ jobs:
           target='${{ matrix.target }}'
           sh scripts/build-server-linux.sh "$target"
           mkdir -p server-artifacts
-          for binary in porthub-api porthub-edge porthub-runtime porthub-firewall; do
+          for binary in porthub-api porthub-edge porthub-runtime porthub-firewall porthub-inference; do
             source="target/$target/release/$binary"
             readelf -l "$source" > "$RUNNER_TEMP/$binary.elf"
             if grep -q INTERP "$RUNNER_TEMP/$binary.elf" || readelf -d "$source" | grep -q NEEDED; then
@@ -444,6 +445,7 @@ jobs:
             test "$(docker image inspect --format '{{.Config.User}}' "$image")" = "$expected_user"
             docker run --rm --network none --cap-drop ALL --entrypoint "$binary" "$image" --help
             docker run --rm --network none --cap-drop ALL --entrypoint porthub-runtime "$image" --help
+            if [ "$role" = core ]; then docker run --rm --network none --cap-drop ALL --entrypoint porthub-inference "$image" --help; fi
             docker save "$image" | gzip -1 > "server-images/$role.tar.gz"
           done
           printf '%s\n' "$SOURCE_REVISION" > server-images/source-revision

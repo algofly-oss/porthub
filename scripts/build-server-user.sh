@@ -10,8 +10,8 @@ set -eu
     fi
     # Explicit values replace old CMake cache entries as well as defaults.
     export TRANSCRIBE_CMAKE_ARGS="$(sh scripts/speech-cpu-policy.sh "$PORTHUB_SERVER_TARGET")"
-    cargo build --locked --release -p porthub-api -p porthub-edge -p porthub-runtime -p porthub-firewall --target "$PORTHUB_SERVER_TARGET" --timings
-    for binary in porthub-api porthub-edge porthub-runtime porthub-firewall; do
+    cargo build --locked --release -p porthub-api -p porthub-edge -p porthub-runtime -p porthub-firewall -p porthub-inference --target "$PORTHUB_SERVER_TARGET" --timings
+    for binary in porthub-api porthub-edge porthub-runtime porthub-firewall porthub-inference; do
       artifact="target/$PORTHUB_SERVER_TARGET/release/$binary"
       if readelf -l "$artifact" | grep -q INTERP || readelf -d "$artifact" | grep -q NEEDED; then
         echo "$binary must be fully static, including its C++ runtime" >&2
