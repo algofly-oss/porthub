@@ -27,7 +27,7 @@ TARGETS = {
     'aarch64-unknown-linux-musl': {'arch': 'arm64', 'os': 'ubuntu-24.04-arm', 'machine': 'aarch64', 'elf': 183},
     'x86_64-unknown-linux-musl': {'arch': 'x86_64', 'os': 'ubuntu-24.04', 'machine': 'x86_64', 'elf': 62},
 }
-ROLES = ('porthub-api', 'porthub-edge', 'porthub-runtime', 'porthub-firewall')
+ROLES = ('porthub-api', 'porthub-edge', 'porthub-runtime', 'porthub-firewall', 'porthub-inference')
 MAX_ARCHIVE = 512 * 1024**2
 MAX_EXPANDED = 1024**3
 RECIPE = ('scripts/build-server-linux.sh', 'scripts/build-server-user.sh',

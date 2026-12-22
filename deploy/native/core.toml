@@ -5,6 +5,10 @@ program = "mongod"
 args = ["--bind_ip", "127.0.0.1", "--port", "47017", "--dbpath", "/data/mongo", "--auth", "--quiet"]
 
 [[process]]
+name = "inference"
+program = "porthub-inference"
+
+[[process]]
 name = "api"
 program = "porthub-api"
 after = "127.0.0.1:47017"

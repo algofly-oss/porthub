@@ -60,6 +60,12 @@ docker run --rm --user 0:0 --mount "type=bind,src=$PORTHUB_VOLUME_ROOT,dst=/port
     mkdir -p /porthub-volumes/data/mongo
     chown 10001:10001 /porthub-volumes/data/mongo
     chmod 0750 /porthub-volumes/data/mongo
+    if [ ! -d /porthub-volumes/inference-socket ]; then
+      install -d -o 10001 -g 10001 -m 0750 /porthub-volumes/inference-socket
+    elif [ "$(stat -c %u /porthub-volumes/inference-socket)" = 0 ]; then
+      chown 10001:10001 /porthub-volumes/inference-socket
+    fi
+    mkdir -p /porthub-volumes/inference-worker-sockets /porthub-volumes/inference-worker-keys
   '
 if [ "$PORTHUB_MODE" = dev ]; then
   docker compose --project-name porthub up -d --wait core edge firewall

@@ -15,10 +15,10 @@ ARG PORTHUB_SOURCE_REVISION=unknown
 ENV PORTHUB_SOURCE_REVISION=$PORTHUB_SOURCE_REVISION
 ENV PORTHUB_VERSION=$PORTHUB_VERSION RUST_MIN_STACK=33554432 CARGO_BUILD_JOBS=$PORTHUB_BUILD_JOBS
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
-    cargo build --locked --release -p porthub-api -p porthub-edge -p porthub-firewall -p porthub-runtime && mkdir -p /out && \
+    cargo build --locked --release -p porthub-api -p porthub-edge -p porthub-firewall -p porthub-runtime -p porthub-inference && mkdir -p /out && \
     cp target/release/porthub-api target/release/porthub-edge \
-       target/release/porthub-firewall target/release/porthub-runtime /out/ && \
-    cp /out/porthub-api /out/porthub-runtime /usr/local/bin/
+       target/release/porthub-firewall target/release/porthub-runtime target/release/porthub-inference /out/ && \
+    cp /out/porthub-api /out/porthub-runtime /out/porthub-inference /usr/local/bin/
 
 # Agents run on hosts with different libc versions. Native musl builds provide
 # one self-contained Linux executable without a distribution-specific loader.
@@ -67,8 +67,8 @@ FROM scratch AS prebuilt-ui
 COPY deploy/native/ui-bin/ui/ /out/ui/
 
 FROM scratch AS prebuilt-server
-COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime /usr/local/bin/
-COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime deploy/native/server-bin/porthub-edge deploy/native/server-bin/porthub-firewall /out/
+COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime deploy/native/server-bin/porthub-inference /usr/local/bin/
+COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime deploy/native/server-bin/porthub-edge deploy/native/server-bin/porthub-firewall deploy/native/server-bin/porthub-inference /out/
 
 FROM mongo:7.0 AS database
 FROM node:22-bookworm-slim AS node-runtime
@@ -92,14 +92,14 @@ FROM ${PORTHUB_UI_ARTIFACT_SOURCE} AS ui-artifacts
 
 FROM runtime-base AS core-runtime
 LABEL io.porthub.api-preflight=v1
-RUN apt-get update && apt-get install -y --no-install-recommends libcurl4 libssl3 && \
+RUN apt-get update && apt-get install -y --no-install-recommends acl libcurl4 libssl3 && \
     rm -rf /var/lib/apt/lists/* && \
-    mkdir -p /data/mongo /run/porthub-api /run/porthub-edge /run/porthub-firewall /run/porthub-config /run/porthub-activity /app/ui && \
-    chown -R 10001:10001 /data /run/porthub-api /run/porthub-edge /run/porthub-firewall /run/porthub-config /run/porthub-activity /app && \
+    mkdir -p /data/mongo /run/porthub-api /run/porthub-edge /run/porthub-firewall /run/porthub-config /run/porthub-activity /run/porthub-inference /app/ui && \
+    chown -R 10001:10001 /data /run/porthub-api /run/porthub-edge /run/porthub-firewall /run/porthub-config /run/porthub-activity /run/porthub-inference /app && \
     chmod 0750 /run/porthub-api /run/porthub-config && chmod 0770 /run/porthub-edge /run/porthub-firewall /run/porthub-activity && \
     printf '[server.services]\n' > /run/porthub-config/gateway.toml && \
     chown 10001:10001 /run/porthub-config/gateway.toml
-COPY --from=core-artifacts /usr/local/bin/porthub-api /usr/local/bin/porthub-runtime /usr/local/bin/
+COPY --from=core-artifacts /usr/local/bin/porthub-api /usr/local/bin/porthub-runtime /usr/local/bin/porthub-inference /usr/local/bin/
 COPY --from=database /usr/bin/mongod /usr/local/bin/mongod
 COPY --from=ui-artifacts --chown=10001:10001 /out/ui /app/ui/
 COPY deploy/native/core.toml /app/core.toml
