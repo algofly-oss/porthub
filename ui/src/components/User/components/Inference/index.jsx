@@ -405,6 +405,7 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
                 </Field>
               )}
               <Field label="Base URL">
+                <small>Use a public HTTPS endpoint or an enrolled machine such as http://worker.phub:18080/v1. Private IP addresses work too.</small>
                 <input
                   list="inference-endpoints"
                   value={p.url}

@@ -28,3 +28,4 @@ pub mod traffic_report;
 pub mod relay_origin;
 pub mod peer_forward;
 pub mod device_proof;
+pub mod forward_transport;

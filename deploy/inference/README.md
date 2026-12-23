@@ -2,6 +2,17 @@
 
 The PortHub administrator manages gateways under **AI Gateways**. Each gateway owns its providers, model aliases, independent client keys, system instructions and request statistics. Copy an active client key from the gateway overview using the owning administrator session. Revealing a stored upstream provider credential requires step-up verification. Give clients the displayed base URL, an issued key and an alias. The API implements authenticated model discovery and streamed or ordinary chat completions. Keys can be scoped to explicit aliases and private providers, with concurrency, rate and expiry limits. Rotation invalidates the old key immediately. To overlap keys, issue a second key before revoking the first.
 
+## Enrolled inference workers
+
+Under **Models & routing**, enter a public HTTPS base URL or an enrolled machine's private address, for example `http://worker.phub:18080/v1` or `http://10.203.11.5:18080/v1`. Enter the worker API key if required. Clients continue to use the gateway URL and their gateway keys.
+
+Core resolves private names and IPs from the administrator's workspace and pins the machine ID when saving. Only enabled machines enrolled by that administrator qualify. A shared machine or an ordinary machine-to-machine access rule alone does not give the gateway permission. A reassigned name requires a new provider. Core verifies ownership on each request and rechecks active connections every 15 seconds.
+
+The worker needs an active PortHub agent with private networking and peer forwarding enabled. The model server must accept HTTP on its own loopback interface on the specified port (1024–65535). Core uses the agent's authenticated connection and multiplexes requests per machine and port. Only model discovery and chat completions are forwarded. The Core host needs no mesh enrollment, per-worker SSH connection or socket mapping. Public HTTPS providers use the direct public client.
+
+To migrate a registered `.phub` provider, save the gateway again and run its health check before retiring the legacy transport. Existing operator-managed credential files can remain in place. The Core-only `providers.sock` in the inference runtime directory must be accessible only to Core's service account.
+
+
 ## Executor
 
 The PortHub Core image contains the Rust executor. Core's process supervisor starts it alongside the API and MongoDB. The executor stores gateways, keys, encrypted credentials, groups, and usage in Core's MongoDB database. To configure AI Gateways, place the executor's environment in `deploy/inference/.env` or set `PORTHUB_INFERENCE_ENV_FILE` to its location. The deployment script prepares the socket directory for Core's UID 10001. The encryption key stays in `volumes/porthub/data/inference` on the host. Worker socket and key directories are mounted read-only. Give UID 10001 permission to connect to the worker sockets and read the registered credential files.
@@ -23,7 +34,7 @@ The main Dockerfile builds the executor from the locked Rust workspace and copie
 | PH_PUBLIC_ORIGIN, PH_PEER_PUBLIC_ORIGIN | Optional canonical HTTPS origins displayed for public gateways on the primary and peer sites. |
 | PH_PRIVATE_ENDPOINTS | JSON object mapping operator-approved private provider base URLs to credential files mounted under `/run/porthub-inference-keys`. An empty string allows unauthenticated workers. |
 | PH_WORKER_SOCKETS | Optional JSON mapping from exact registered private worker base URLs to SSH-forwarded Unix sockets mounted under `/run/porthub-inference-workers`. |
-| PH_PRIVATE_CIDRS | Optional comma-separated private network ranges. Authorized administrators can add worker URLs by literal IP within those ranges in the UI. Other private hostnames require an exact operator registration. |
+| PH_PRIVATE_CIDRS | Legacy ranges for existing direct private providers. New private HTTP addresses use enrollment verification unless explicitly registered as fixed endpoints. |
 | PH_DEEP_URL, PH_DEEP_OWNERS | Optional existing Deep router URL and comma-separated administrator account IDs entitled to the private registry. These accounts receive the initial private Deep gateway. |
 
 The Unix socket accepts trusted administrator identity from PortHub Core. Restrict the socket and its directory to the service account and Core. For a second installation, configure a separate PH_PEER_SOCKET and forward that socket over SSH. Its administrator IDs use a peer: prefix in PH_DEEP_OWNERS. Its management and public endpoints are isolated from the primary site. The private TCP listener exposes only bearer-authenticated inference. Public HTTPS requests use `/api/inference/<slug>/v1` on the owning PortHub site. PortHub assigns the slug once and preserves it when the display name changes. Existing ID-based client URLs continue to work. Production TLS proxies must allow the required prefill time and unbuffered SSE.

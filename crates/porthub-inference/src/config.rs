@@ -72,6 +72,8 @@ pub struct Provider {
     pub url: String,
     #[serde(default)]
     pub local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_machine: Option<String>,
     #[serde(default = "enabled")]
     pub enabled: bool,
     #[serde(default)]
@@ -182,7 +184,7 @@ impl Gateway {
             .join("\n\n")
     }
 
-    pub fn validate(&mut self, private: Option<&Private>) -> Result<()> {
+    pub async fn validate(&mut self, owner: &str, private: Option<&Private>) -> Result<()> {
         self.name = cleaned(&self.name, "gateway name", 80)?;
         if STYLES.get(&self.style).is_none() {
             return Err(Error::bad("Unknown Ultracave intensity"));
@@ -226,8 +228,18 @@ impl Gateway {
                 ));
             }
             p.local = private.is_some_and(|pvt| pvt.allows(&p.url));
+            // Never accept a client-supplied machine ID, even on an update.
+            p.peer_machine = None;
+            let enrolled_name = url
+                .host_str()
+                .is_some_and(|h| h.trim_end_matches('.').ends_with(".phub"));
+            let fixed = private.is_some_and(|policy| policy.fixed.contains_key(&p.url));
+            if enrolled_name || (!fixed && url.scheme() == "http") {
+                p.peer_machine = Some(crate::peer::resolve(owner, &url).await?);
+                p.local = true;
+            }
             if !p.local && url.scheme() != "https" {
-                return Err(Error::bad("Cloud providers require HTTPS. Private URLs must be registered on the executor."));
+                return Err(Error::bad("Cloud providers require HTTPS. Use an enrolled machine for private HTTP providers."));
             }
             if let Some(key) = p.credential.as_mut().filter(|key| !key.is_empty()) {
                 *key = cleaned(key, "credential", 8192)?;

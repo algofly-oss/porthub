@@ -51,6 +51,8 @@ sha1 = "0.11"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rand = "0.8"
 tower = { version = "0.5", features = ["util"] }
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tower-http = { version = "0.6", features = ["fs"] }
 percent-encoding = "2"
 tempfile = "3"

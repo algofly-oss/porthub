@@ -280,11 +280,17 @@ async fn connect(
         meter.reason = reservation.reason;
         meter.reservation = Some(reservation);
         meter.prices = route.input_price.zip(route.output_price);
-        let (client, key) = match meter.app.upstream(&meter.gid, &provider).await {
+        let request = match meter
+            .app
+            .upstream(&meter.gid, &provider, Method::POST, "chat/completions")
+            .await
+        {
             Ok(connection) => connection,
             Err(error) => {
                 meter.status = error.0.as_u16();
-                if strict_capacity && error.0 == StatusCode::BAD_GATEWAY {
+                if (strict_capacity || provider.peer_machine.is_some())
+                    && error.0 == StatusCode::BAD_GATEWAY
+                {
                     meter.finish_worker(true);
                     continue;
                 }
@@ -297,13 +303,7 @@ async fn connect(
         if streaming && payload.get("stream_options").is_none() {
             payload["stream_options"] = json!({"include_usage":true});
         }
-        let mut request = client
-            .post(format!("{}/chat/completions", provider.url))
-            .json(&payload);
-        if let Some(key) = key {
-            request = request.bearer_auth(key);
-        }
-        let response = match request.send().await {
+        let response = match request.json(&payload).send().await {
             Ok(response) => response,
             Err(error)
                 if error.is_connect()
@@ -322,7 +322,7 @@ async fn connect(
             }
         };
         let status = response.status();
-        if strict_capacity
+        if (strict_capacity || provider.peer_machine.is_some())
             && matches!(
                 status,
                 StatusCode::TOO_MANY_REQUESTS

@@ -219,6 +219,7 @@ async fn main() -> Result<()> {
     };
     tokio::pin!(broker);
     let result = tokio::select! {
+        result = porthub_api::peer_forward::inference::listen(realtime.clone()) => result,
         result = http => result,
         result = &mut broker => {
             result?;

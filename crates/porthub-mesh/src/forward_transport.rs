@@ -67,13 +67,12 @@ async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: Frame) -> Res
 
 async fn connection(
     id: u32,
-    stream: TcpStream,
+    stream: impl AsyncRead + AsyncWrite + Unpin,
     mut incoming: mpsc::Receiver<Frame>,
     outgoing: mpsc::Sender<Frame>,
     credits: Arc<Semaphore>,
 ) -> Result<()> {
-    stream.set_nodelay(true)?;
-    let (mut read, mut write) = stream.into_split();
+    let (mut read, mut write) = tokio::io::split(stream);
     let sent = CancellationToken::new();
     let sending = async {
         let mut bytes = vec![0; CHUNK];
@@ -130,7 +129,7 @@ async fn connection(
 
 /// The listener side accepts local sockets. The connector side dials the fixed
 /// destination selected by the authorized request, never an address from a frame.
-pub(super) async fn run<S>(
+pub async fn run<S>(
     stream: S,
     listener: Option<TcpListener>,
     destination: Option<SocketAddr>,
@@ -139,6 +138,49 @@ pub(super) async fn run<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve(stream, listener.map(Source::Tcp), destination, cancel).await
+}
+
+enum Source {
+    Tcp(TcpListener),
+    Internal(mpsc::Receiver<tokio::io::DuplexStream>),
+}
+
+trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Socket for T {}
+impl Source {
+    async fn accept(&mut self) -> Result<Box<dyn Socket>> {
+        match self {
+            Self::Tcp(listener) => {
+                let (socket, _) = listener.accept().await?;
+                socket.set_nodelay(true)?;
+                Ok(Box::new(socket))
+            }
+            Self::Internal(rx) => Ok(Box::new(rx.recv().await.context("Provider retired")?)),
+        }
+    }
+}
+
+/// Multiplex internal clients without binding a host TCP listener.
+pub async fn internal<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
+    clients: mpsc::Receiver<tokio::io::DuplexStream>,
+) -> Result<()> {
+    serve(
+        stream,
+        Some(Source::Internal(clients)),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+}
+
+async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
+    mut listener: Option<Source>,
+    destination: Option<SocketAddr>,
+    cancel: CancellationToken,
+) -> Result<()> {
     ensure!(
         listener.is_some() != destination.is_some(),
         "Choose a listener or a destination"
@@ -165,14 +207,15 @@ where
     outgoing.send(Frame::signal(READY, 0)).await?;
     let mut ready = false;
     let mut next = 1u32;
-    let mut streams =
-        HashMap::<u32, (mpsc::Sender<Frame>, Arc<Semaphore>)>::new();
+    let mut streams = HashMap::<u32, (mpsc::Sender<Frame>, Arc<Semaphore>)>::new();
     let mut jobs = JoinSet::new();
     let mut closing = VecDeque::new();
+    let internal = matches!(listener, Some(Source::Internal(_)));
     let run_loop = async {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => return Ok(()),
+                _ = tokio::time::sleep(Duration::from_secs(300)), if internal && streams.is_empty() => return Ok(()),
                 result = &mut writer => { result??; bail!("Forward writer closed"); }
                 Some(result) = jobs.join_next(), if !jobs.is_empty() => {
                     let id = result?;
@@ -185,7 +228,7 @@ where
                 }
                 accepted = async {
                     let permit = outgoing.reserve().await?;
-                    let (socket,_) = listener.as_ref().unwrap().accept().await?;
+                    let socket = listener.as_mut().unwrap().accept().await?;
                     anyhow::Ok((socket,permit))
                 }, if listener.is_some() && ready && streams.len() < LIMIT && closing.is_empty() => {
                     let (socket,permit) = accepted?;
@@ -221,6 +264,7 @@ where
                         jobs.spawn(async move {
                             if let Ok(Ok(socket)) = tokio::time::timeout(
                                 Duration::from_secs(10), TcpStream::connect(address)).await {
+                                let _ = socket.set_nodelay(true);
                                 let _ = connection(id, socket, rx, output, credits).await;
                             }
                             id

@@ -325,7 +325,7 @@ impl Store {
     ) -> Result<GatewayRecord> {
         let mut config: Gateway = serde_json::from_value(raw.clone())
             .map_err(|_| Error::bad("Invalid gateway configuration"))?;
-        config.validate(private)?;
+        config.validate(owner, private).await?;
         let mut record = if let Some(gid) = gid {
             let mut record = self.gateway(gid, Some(owner)).await?;
             if raw["revision"].as_i64() != Some(record.revision) {
@@ -333,6 +333,19 @@ impl Store {
             }
             if raw.get("public").is_none() {
                 config.public = record.config.public;
+            }
+            for old in &record.config.providers {
+                if old.peer_machine.is_some()
+                    && config.providers.iter().any(|new| {
+                        new.id == old.id
+                            && new.url == old.url
+                            && new.peer_machine != old.peer_machine
+                    })
+                {
+                    return Err(Error::bad(
+                        "Private address now identifies another machine. Add a new provider.",
+                    ));
+                }
             }
             record.credentials.retain(|credential| {
                 record

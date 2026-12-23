@@ -2,6 +2,7 @@ mod admin;
 mod config;
 mod inference;
 mod migration;
+mod peer;
 mod scheduler;
 mod store;
 
@@ -181,14 +182,33 @@ impl App {
         })
     }
 
-    async fn upstream(&self, gid: &str, p: &Provider) -> Result<(&Client, Option<String>)> {
+    async fn upstream(
+        &self,
+        gid: &str,
+        p: &Provider,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder> {
         let gateway = self.store.gateway(gid, None).await?;
         let mut key = self.store.secret(&gateway, "providers", &p.id)?;
+        if !gateway.config.providers.iter().any(|curr| {
+            curr.id == p.id
+                && curr.url == p.url
+                && curr.peer_machine == p.peer_machine
+                && curr.local == p.local
+        }) {
+            return Err(Error::upstream("Provider changed"));
+        }
+        let send = |request: reqwest::RequestBuilder, key: Option<String>| match key {
+            Some(k) => request.bearer_auth(k),
+            None => request,
+        };
         if p.local {
-            if !self.private.allows(&p.url) {
+            let registered = self.owners.contains(&gateway.owner) && self.private.allows(&p.url);
+            if !registered && p.peer_machine.is_none() {
                 return Err(Error::upstream("Private endpoint registration removed"));
             }
-            if key.is_none() {
+            if registered && key.is_none() {
                 if let Some(path) = self.private.credential_file(&p.url) {
                     key = Some(
                         tokio::fs::read_to_string(path)
@@ -199,7 +219,18 @@ impl App {
                     );
                 }
             }
-            return Ok((self.workers.get(&p.url).unwrap_or(&self.local), key));
+            if let Some(machine) = &p.peer_machine {
+                let url =
+                    url::Url::parse(&p.url).map_err(|_| Error::upstream("Invalid provider URL"))?;
+                let request = peer::request(&gateway.owner, &url, method, &format!("/v1/{path}"))?
+                    .header("x-provider-machine", machine);
+                return Ok(send(request, key));
+            }
+            let client = self.workers.get(&p.url).unwrap_or(&self.local);
+            return Ok(send(
+                client.request(method, format!("{}/{path}", p.url)),
+                key,
+            ));
         }
         let url = url::Url::parse(&p.url).map_err(|_| Error::upstream("Invalid provider URL"))?;
         if url.scheme() != "https"
@@ -212,7 +243,10 @@ impl App {
         {
             return Err(Error::upstream("Cloud provider address is not public"));
         }
-        Ok((&self.cloud, key))
+        Ok(send(
+            self.cloud.request(method, format!("{}/{path}", p.url)),
+            key,
+        ))
     }
 
     fn traffic(&self, gid: &str, incoming: usize, outgoing: usize) {

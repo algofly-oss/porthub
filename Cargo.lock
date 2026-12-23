@@ -5570,6 +5570,8 @@ dependencies = [
  "hashbrown 0.17.1",
  "hmac 0.13.0",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "image",
  "libc",
  "mongodb",

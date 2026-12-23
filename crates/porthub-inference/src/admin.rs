@@ -72,13 +72,12 @@ pub async fn manage(
         let values = join_all(gateway.providers.iter().map(|provider| async {
             let mut status = 503;
             let mut models = Vec::new();
-            if let Ok((client, key)) = site.app.upstream(gid, provider).await {
-                let mut request = client
-                    .get(format!("{}/models", provider.url))
-                    .timeout(std::time::Duration::from_secs(8));
-                if let Some(key) = key {
-                    request = request.bearer_auth(key);
-                }
+            if let Ok(request) = site
+                .app
+                .upstream(gid, provider, Method::GET, "models")
+                .await
+            {
+                let request = request.timeout(std::time::Duration::from_secs(8));
                 if let Ok(response) = request.send().await {
                     status = response.status().as_u16();
                     if status == 200 {
@@ -288,8 +287,12 @@ async fn describe(site: &Site, record: &GatewayRecord) -> Result<Value> {
             .iter()
             .any(|credential| credential.provider == p.id);
         output["revealable"] = json!(revealable);
-        output["authenticated"] =
-            json!(revealable || (p.local && site.app.private.credential_file(&p.url).is_some()));
+        output["authenticated"] = json!(
+            revealable
+                || (p.local
+                    && site.app.owners.contains(&record.owner)
+                    && site.app.private.credential_file(&p.url).is_some())
+        );
         output["health"] = json!(runtime.health.get(&(gid.clone(), p.url.clone())));
         output["upstream_style"] = json!(site.app.deep_url.as_deref() == Some(&p.url));
     }

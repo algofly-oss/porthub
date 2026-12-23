@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 mod endpoint;
 mod client;
-mod transport;
+use porthub_mesh::forward_transport as transport;
 pub(crate) mod gateway;
 /// Consumes authenticated control offers for an embedded agent runtime.
 pub use gateway::Workers as Receiver;

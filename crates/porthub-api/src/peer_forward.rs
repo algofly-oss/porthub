@@ -1,6 +1,7 @@
 //! Machine-authenticated, ephemeral TCP forwarding through the existing gateway.
 //! A ticket is scoped to a fixed peer and endpoint, and can only be claimed once.
 mod policy;
+pub mod inference;
 
 use crate::{
     domain::machine_client,
