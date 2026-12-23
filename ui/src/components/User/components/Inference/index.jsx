@@ -16,9 +16,15 @@ import css from "./inference.module.css";
 
 const api = "/api/inference/admin/gateways";
 const tabs = ["Overview", "Models & routing", "API keys", "Usage"];
+const balances = {
+  performance: "Fastest response",
+  round_robin: "Round robin",
+  priority: "Provider priority",
+};
 const empty = () => ({
   name: "",
   public: true,
+  balance: "performance",
   ultracave: false,
   style: "standard",
   providers: [],
@@ -246,7 +252,9 @@ function AliasRoutes({ routes, providers }) {
           <dd>{routes.filter(r => r.alias === alias).map(r => {
             const provider = providers.find(p => p.id === r.provider);
             return <span key={JSON.stringify([r.provider, r.model, routes.indexOf(r)])}>
-              {provider?.name || "Unnamed provider"} · {r.model || "Choose a model"}{provider?.enabled === false && " · Disabled"}
+              {provider?.name || "Unnamed provider"} · {r.model || "Choose a model"}
+              {provider?.fallback && ` · Fallback ${provider.priority ?? 100}`}
+              {provider?.enabled === false && " · Disabled"}
             </span>;
           })}</dd>
         </div>
@@ -350,7 +358,13 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
       </div>
       <section>
         <h3>Providers and models</h3>
-        <small>Choose the model each provider runs. Use the same client alias on multiple providers to balance requests between them.</small>
+        <small>Use the same client alias on multiple providers to share requests between them.</small>
+        <Field label="Primary balancing">
+          <select value={draft.balance || "performance"} onChange={e => update("balance", e.target.value)}>
+            {Object.entries(balances).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+          </select>
+        </Field>
+        <small>Fallbacks handle requests when every eligible primary is busy or unavailable. Lower priority numbers are tried first.</small>
         <datalist id="gateway-aliases">
           {[...new Set(draft.routes.map(r => r.alias).filter(Boolean))].map(alias => <option key={alias} value={alias} />)}
         </datalist>
@@ -377,6 +391,19 @@ function Editor({ draft, setDraft, privateUrls, notify, styles, library }) {
                   }
                 />
               </Field>
+              <Field label="Routing role">
+                <select value={p.fallback ? "fallback" : "primary"}
+                  onChange={e => edit("providers", i, { fallback: e.target.value === "fallback" })}>
+                  <option value="primary">Primary</option>
+                  <option value="fallback">Fallback</option>
+                </select>
+              </Field>
+              {(p.fallback || draft.balance === "priority") && (
+                <Field label={p.fallback ? "Fallback priority" : "Primary priority"}>
+                  <input type="number" min={1} max={1000} value={p.priority ?? 100}
+                    onChange={e => edit("providers", i, { priority: Number(e.target.value) })} />
+                </Field>
+              )}
               <Field label="Base URL">
                 <input
                   list="inference-endpoints"
@@ -948,10 +975,11 @@ export default function Inference() {
                     <IconRefresh size={16} /> Check providers
                   </Button>
                 </div>
+                <small>Primary balancing · {balances[gateway.balance] || balances.performance}</small>
                 {gateway.providers.map(p => {
                   const status = health?.find(result => result.id === p.id)?.status;
                   return <div className={css.item} key={p.id}>
-                    <div><b>{p.name}</b>{status != null && <small>{status === 200
+                    <div><b>{p.name}</b>{p.fallback && <small>Fallback · Priority {p.priority ?? 100}</small>}{status != null && <small>{status === 200
                       ? "Reachable" : status === 401 ? "Credential rejected" : `Unavailable (${status})`}</small>}</div>
                     <ProviderSwitch provider={p} change={enabled => setProviderEnabled(p, enabled)} />
                   </div>;

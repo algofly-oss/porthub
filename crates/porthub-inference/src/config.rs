@@ -25,11 +25,26 @@ fn slots() -> usize {
     4
 }
 
+fn priority() -> u16 {
+    100
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Balance {
+    #[default]
+    Performance,
+    RoundRobin,
+    Priority,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Gateway {
     pub name: String,
     #[serde(default = "enabled")]
     pub public: bool,
+    #[serde(default)]
+    pub balance: Balance,
     #[serde(default = "standard")]
     pub style: String,
     #[serde(default)]
@@ -59,6 +74,10 @@ pub struct Provider {
     pub local: bool,
     #[serde(default = "enabled")]
     pub enabled: bool,
+    #[serde(default)]
+    pub fallback: bool,
+    #[serde(default = "priority")]
+    pub priority: u16,
     #[serde(default, skip_serializing)]
     pub credential: Option<String>,
     #[serde(default, skip_serializing)]
@@ -179,6 +198,9 @@ impl Gateway {
         let mut providers = HashMap::new();
         for p in &mut self.providers {
             p.name = cleaned(&p.name, "provider name", 80)?;
+            if !(1..=1000).contains(&p.priority) {
+                return Err(Error::bad("Provider priority must be between 1 and 1000"));
+            }
             p.id = cleaned(&p.id, "provider identifier", 64)?;
             if !p
                 .id

@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use tokio::time::Instant;
 
 use crate::{
-    config::{attach_prompt, Gateway, Provider, Route},
-    scheduler::{prefixes, Candidate, Reservation},
+    config::{attach_prompt, Balance, Gateway, Provider, Route},
+    scheduler::{prefixes, Candidate, Reservation, Routing},
     store::{digest, id, site_of, stamp, Credential, Usage},
     App, Error, Result, Site, MAX_BODY,
 };
@@ -198,6 +198,7 @@ pub async fn invoke(
         let response = connect(
             &mut meter,
             candidates,
+            gateway.balance,
             body,
             text_bytes,
             max_output.unwrap_or(16384).min(expected),
@@ -218,6 +219,7 @@ pub async fn invoke(
         let result = connect(
             &mut meter,
             candidates,
+            gateway.balance,
             body,
             text_bytes,
             max_output.unwrap_or(16384).min(expected),
@@ -246,16 +248,25 @@ fn unavailable_address() -> Error {
 async fn connect(
     meter: &mut Meter,
     mut routes: Vec<(Route, Provider)>,
+    balance: Balance,
     body: Value,
     text_bytes: usize,
     output: u64,
 ) -> Result<reqwest::Response> {
+    let strict_capacity = !matches!(balance, Balance::Performance)
+        || routes.iter().any(|(_, provider)| provider.fallback);
     while !routes.is_empty() {
         let candidate = routes
             .iter()
-            .map(|(route, p)| Candidate { route, url: &p.url })
+            .map(|(route, provider)| Candidate { route, provider })
             .collect::<Vec<_>>();
         let reservation = meter.app.runtime.lock().unwrap().scheduler.reserve(
+            &Routing {
+                gateway: &meter.gid,
+                alias: &meter.alias,
+                balance,
+                strict_capacity,
+            },
             &candidate,
             (text_bytes / 4).max(1),
             output,
@@ -273,6 +284,10 @@ async fn connect(
             Ok(connection) => connection,
             Err(error) => {
                 meter.status = error.0.as_u16();
+                if strict_capacity && error.0 == StatusCode::BAD_GATEWAY {
+                    meter.finish_worker(true);
+                    continue;
+                }
                 return Err(error);
             }
         };
@@ -290,9 +305,15 @@ async fn connect(
         }
         let response = match request.send().await {
             Ok(response) => response,
-            Err(error) if error.is_connect() => {
+            Err(error)
+                if error.is_connect()
+                    || (strict_capacity
+                        && provider.local
+                        && error.is_request()
+                        && !error.is_timeout()) =>
+            {
                 meter.finish_worker(true);
-                meter.reason = "Connection failed before submission";
+                meter.reason = "Provider connection failed before response";
                 continue;
             }
             Err(_) => {
@@ -301,6 +322,18 @@ async fn connect(
             }
         };
         let status = response.status();
+        if strict_capacity
+            && matches!(
+                status,
+                StatusCode::TOO_MANY_REQUESTS
+                    | StatusCode::BAD_GATEWAY
+                    | StatusCode::SERVICE_UNAVAILABLE
+                    | StatusCode::GATEWAY_TIMEOUT
+            )
+        {
+            meter.finish_worker(true);
+            continue;
+        }
         if status != StatusCode::OK {
             let status = if status.is_server_error() || status.is_client_error() {
                 status
@@ -331,9 +364,7 @@ async fn connect(
         return Ok(response);
     }
     meter.status = 503;
-    if meter.reservation.is_none() && meter.provider.is_empty() {
-        meter.reason = "All eligible targets busy or cooling down";
-    }
+    meter.reason = "All eligible providers are busy or unavailable";
     Err(Error(StatusCode::SERVICE_UNAVAILABLE, meter.reason.into()))
 }
 

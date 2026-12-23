@@ -5,17 +5,25 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::config::{Performance, Route};
+use crate::config::{Balance, Performance, Provider, Route};
 
 const SAMPLE_WINDOW: Duration = Duration::from_secs(300);
 const PREFIX_WINDOW: Duration = Duration::from_secs(120);
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Target(pub String, pub String);
 
 pub struct Candidate<'a> {
     pub route: &'a Route,
-    pub url: &'a str,
+    pub provider: &'a Provider,
+}
+
+#[derive(Default)]
+pub struct Routing<'a> {
+    pub gateway: &'a str,
+    pub alias: &'a str,
+    pub balance: Balance,
+    pub strict_capacity: bool,
 }
 
 #[derive(Default)]
@@ -24,6 +32,7 @@ pub struct Scheduler {
     cooldown: HashMap<Target, Instant>,
     cache: HashMap<(Target, [u8; 32]), Instant>,
     rates: HashMap<Target, VecDeque<(Instant, f64)>>,
+    last_primary: HashMap<(String, String), Target>,
     sequence: u64,
 }
 
@@ -71,6 +80,7 @@ impl Scheduler {
 
     pub fn reserve(
         &mut self,
+        routing: &Routing<'_>,
         candidates: &[Candidate<'_>],
         prompt: usize,
         output: u64,
@@ -80,13 +90,13 @@ impl Scheduler {
         let mut estimates = Vec::with_capacity(candidates.len());
         for (index, candidate) in candidates.iter().enumerate() {
             let route = candidate.route;
-            let target = Target(candidate.url.into(), route.model.clone());
+            let target = Target(candidate.provider.url.clone(), route.model.clone());
             if self.cooldown.get(&target).is_some_and(|until| *until > now) {
                 continue;
             }
             let jobs = self.active.get(&target).map_or(&[][..], Vec::as_slice);
             let profiled = route.performance.is_some();
-            if !profiled && jobs.len() >= route.slots {
+            if (routing.strict_capacity || !profiled) && jobs.len() >= route.slots {
                 continue;
             }
             let mut lanes = vec![0.0f64; route.slots.min(jobs.len() + 1)];
@@ -132,23 +142,26 @@ impl Scheduler {
                 seconds,
             });
         }
-        let earliest = estimates
-            .iter()
-            .min_by(|a, b| a.finish.total_cmp(&b.finish))?;
-        let faster_idle = estimates
-            .iter()
-            .filter(|candidate| {
-                earliest.profiled
-                    && candidate.profiled
-                    && candidate.idle
-                    && candidate.solo > earliest.solo
-            })
-            .min_by(|a, b| {
-                b.solo
-                    .total_cmp(&a.solo)
-                    .then_with(|| a.finish.total_cmp(&b.finish))
-            });
-        let selected = faster_idle.unwrap_or(earliest);
+        let provider = |estimate: &Estimate| candidates[estimate.index].provider;
+        let primary = estimates.iter().filter(|item| !provider(item).fallback);
+        let priority = |item: &&Estimate| (provider(item).priority, item.index);
+        let (selected, reason) = if primary.clone().next().is_none() {
+            (estimates.iter().min_by_key(priority)?, "Fallback provider")
+        } else {
+            match routing.balance {
+                Balance::Performance => select_by_performance(primary)?,
+                Balance::Priority => (primary.min_by_key(priority)?, "Provider priority"),
+                Balance::RoundRobin => {
+                    let scope = (routing.gateway.to_owned(), routing.alias.to_owned());
+                    let last = self.last_primary.get(&scope);
+                    let next = primary.min_by_key(|item| {
+                        (last.is_some_and(|last| &item.target <= last), &item.target)
+                    })?;
+                    self.last_primary.insert(scope, next.target.clone());
+                    (next, "Round robin")
+                }
+            }
+        };
         let jobs = self.active.entry(selected.target.clone()).or_default();
         let learn = jobs.is_empty() && prompt <= 32768;
         for job in jobs.iter_mut() {
@@ -161,13 +174,6 @@ impl Scheduler {
             seconds: selected.seconds,
             learn,
         });
-        let reason = if faster_idle.is_some() {
-            "Faster idle worker"
-        } else if selected.warm {
-            "Warm prefix"
-        } else {
-            "Earliest estimated finish"
-        };
         Some(Reservation {
             target: selected.target.clone(),
             id: self.sequence,
@@ -226,6 +232,33 @@ impl Scheduler {
     }
 }
 
+fn select_by_performance<'a>(
+    primary: impl Iterator<Item = &'a Estimate> + Clone,
+) -> Option<(&'a Estimate, &'static str)> {
+    let earliest = primary
+        .clone()
+        .min_by(|a, b| a.finish.total_cmp(&b.finish))?;
+    let faster_idle = primary
+        .filter(|candidate| {
+            earliest.profiled
+                && candidate.profiled
+                && candidate.idle
+                && candidate.solo > earliest.solo
+        })
+        .min_by(|a, b| {
+            b.solo
+                .total_cmp(&a.solo)
+                .then_with(|| a.finish.total_cmp(&b.finish))
+        });
+    Some(if let Some(faster) = faster_idle {
+        (faster, "Faster idle worker")
+    } else if earliest.warm {
+        (earliest, "Warm prefix")
+    } else {
+        (earliest, "Earliest estimated finish")
+    })
+}
+
 pub fn prefixes(
     body: &serde_json::Value,
     gateway: &str,
@@ -267,6 +300,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn provider(name: &str, fallback: bool, priority: u16) -> Provider {
+        serde_json::from_value(json!({
+            "id":name,"name":name,"url":name,"fallback":fallback,"priority":priority
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn recent_solo_median_prefers_the_faster_idle_worker() {
         let route = |name, decode| {
@@ -278,14 +318,16 @@ mod tests {
         };
         let deep = route("deep", 100);
         let clear = route("clear", 90);
+        let deep_provider = provider("deep", false, 100);
+        let clear_provider = provider("clear", false, 100);
         let candidates = [
             Candidate {
                 route: &deep,
-                url: "deep",
+                provider: &deep_provider,
             },
             Candidate {
                 route: &clear,
-                url: "clear",
+                provider: &clear_provider,
             },
         ];
         let target = Target("clear".into(), "physical".into());
@@ -304,17 +346,23 @@ mod tests {
         assert_eq!(scheduler.rate(&target, &Performance::default(), now), 118.0);
         let deep_warm = [(Sha256::digest("warm").into(), 16000)];
         let initial = scheduler
-            .reserve(&candidates[..1], 16000, 512, &deep_warm)
+            .reserve(
+                &Routing::default(),
+                &candidates[..1],
+                16000,
+                512,
+                &deep_warm,
+            )
             .unwrap();
         scheduler.finish(initial, &deep_warm, true, false, None);
 
         let first = scheduler
-            .reserve(&candidates, 16000, 512, &deep_warm)
+            .reserve(&Routing::default(), &candidates, 16000, 512, &deep_warm)
             .unwrap();
         assert_eq!(first.index, 1);
         assert_eq!(first.reason, "Faster idle worker");
         let second = scheduler
-            .reserve(&candidates, 16000, 512, &deep_warm)
+            .reserve(&Routing::default(), &candidates, 16000, 512, &deep_warm)
             .unwrap();
         assert_eq!(second.index, 0);
         assert_eq!(second.reason, "Warm prefix");
@@ -328,5 +376,96 @@ mod tests {
             ),
             90.0
         );
+    }
+
+    #[test]
+    fn round_robin_distributes_requests_and_uses_fallbacks_in_order() {
+        let providers = [
+            provider("deep-0", false, 100),
+            provider("deep-1", false, 100),
+            provider("clear", false, 100),
+            provider("second", true, 20),
+            provider("spark", true, 10),
+        ];
+        let routes = providers.each_ref().map(|provider| {
+            serde_json::from_value::<Route>(json!({
+                "alias":"model","model":"physical","provider":provider.id,"slots":1,
+                "performance":{"decode_tps":200}
+            }))
+            .unwrap()
+        });
+        let candidates = std::array::from_fn::<_, 5, _>(|index| Candidate {
+            route: &routes[index],
+            provider: &providers[index],
+        });
+        let routing = Routing {
+            gateway: "gateway",
+            alias: "model",
+            balance: Balance::RoundRobin,
+            strict_capacity: true,
+        };
+        let mut scheduler = Scheduler::default();
+        for expected in [2, 0, 1, 2, 0, 1] {
+            let job = scheduler
+                .reserve(&routing, &candidates, 64, 512, &[])
+                .unwrap();
+            assert_eq!(job.index, expected);
+            scheduler.finish(job, &[], true, false, None);
+        }
+
+        let mut jobs = Vec::new();
+        for expected in [2, 0, 1, 4, 3] {
+            let job = scheduler
+                .reserve(&routing, &candidates, 64, 512, &[])
+                .unwrap();
+            assert_eq!(job.index, expected);
+            jobs.push(job);
+        }
+        assert!(scheduler
+            .reserve(&routing, &candidates, 64, 512, &[])
+            .is_none());
+
+        scheduler.finish(jobs.swap_remove(0), &[], false, true, None);
+        assert!(scheduler
+            .reserve(&routing, &candidates, 64, 512, &[])
+            .is_none());
+        scheduler.finish(jobs.swap_remove(1), &[], true, false, None);
+        assert_eq!(
+            scheduler
+                .reserve(&routing, &candidates, 64, 512, &[])
+                .unwrap()
+                .index,
+            0
+        );
+    }
+
+    #[test]
+    fn priority_prefers_highest_ranked_available_primary() {
+        let primary = provider("primary", false, 2);
+        let earlier = provider("earlier", false, 1);
+        let fallback = provider("fallback", true, 1);
+        let route: Route = serde_json::from_value(json!({
+            "alias":"model","model":"physical","provider":"primary","slots":1
+        }))
+        .unwrap();
+        let candidates = [&primary, &fallback, &earlier].map(|provider| Candidate {
+            route: &route,
+            provider,
+        });
+        let routing = Routing {
+            balance: Balance::Priority,
+            strict_capacity: true,
+            ..Routing::default()
+        };
+        let mut scheduler = Scheduler::default();
+        for expected in [2, 0, 1] {
+            assert_eq!(
+                scheduler
+                    .reserve(&routing, &candidates, 64, 512, &[])
+                    .unwrap()
+                    .index,
+                expected
+            );
+        }
     }
 }

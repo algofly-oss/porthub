@@ -445,3 +445,121 @@ async fn sqlite_import_is_repeatable_and_preserves_existing_credentials() {
     assert!(!path.exists());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB"]
+async fn fallback_receives_requests_only_when_primaries_are_unavailable_or_full() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (offline, offline_task) = listen(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    ))
+    .await;
+    let (primary, primary_task) = listen(Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let (entered, release) = (entered.clone(), release.clone());
+            move || async move {
+                entered.notify_one();
+                release.notified().await;
+                Json(json!({"choices":[{"message":{"content":"primary"}}]}))
+            }
+        }),
+    ))
+    .await;
+    let (fallback, fallback_task) = listen(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async { Json(json!({"choices":[{"message":{"content":"fallback"}}]})) }),
+    ))
+    .await;
+    let urls = [offline, primary, fallback].map(|base| format!("{base}/v1"));
+    let db = test_database().await;
+    let temp = tempfile::tempdir().unwrap();
+    let owner = "b".repeat(24);
+    let app = Arc::new(
+        App::new(
+            &db,
+            temp.path(),
+            Private {
+                fixed: urls
+                    .iter()
+                    .map(|url| (url.clone(), String::new()))
+                    .collect(),
+                ..Private::default()
+            },
+            HashSet::from([owner.clone()]),
+            None,
+            String::new(),
+        )
+        .await
+        .unwrap(),
+    );
+    let providers = ["offline", "primary", "fallback"];
+    let record = app.store.save(&owner, None, json!({
+        "name":"Routing fixture",
+        "balance":"priority",
+        "providers":providers.iter().enumerate().map(|(index, name)| json!({
+            "id":name,"name":name,"url":urls[index],"priority":index+1,"fallback":index==2
+        })).collect::<Vec<_>>(),
+        "routes":providers.map(|provider| json!({
+            "alias":"model","model":"physical","provider":provider,"slots":1,"performance":{}
+        }))
+    }), Some(&app.private)).await.unwrap();
+    let key = app
+        .store
+        .issue(record, &json!({"name":"fixture","aliases":["model"]}), None)
+        .await
+        .unwrap();
+    let (gateway, gateway_task) = listen(
+        Site {
+            app,
+            namespace: "",
+            origin: None,
+            control: true,
+            started: stamp(),
+        }
+        .router(),
+    )
+    .await;
+    let client = Client::new();
+    let request = || {
+        client
+            .post(format!(
+                "{gateway}/named/routing-fixture/v1/chat/completions"
+            ))
+            .bearer_auth(&key)
+            .json(&json!({"model":"model","messages":[{"role":"user","content":"test"}]}))
+    };
+    let first = tokio::spawn(request().send());
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    let response: Value = request()
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["choices"][0]["message"]["content"], "fallback");
+    release.notify_one();
+    let response: Value = first
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["choices"][0]["message"]["content"], "primary");
+
+    for task in [offline_task, primary_task, fallback_task, gateway_task] {
+        task.abort();
+    }
+    db.drop().await.unwrap();
+}
