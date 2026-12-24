@@ -31,6 +31,61 @@ pub struct Process {
     pub cancel: CancellationToken,
     pub exited: Arc<AtomicBool>,
 }
+#[derive(Clone, Copy)]
+enum DeviceAttributesKind {
+    Primary,
+    Secondary,
+}
+
+#[derive(Default)]
+struct DeviceAttributes {
+    prefix: [u8; 5],
+    length: usize,
+    pending: [bool; 2],
+}
+
+impl DeviceAttributes {
+    const QUERIES: [(&'static [u8], DeviceAttributesKind); 5] = [
+        (b"\x1b[c", DeviceAttributesKind::Primary),
+        (b"\x1b[0c", DeviceAttributesKind::Primary),
+        (b"\x1bZ", DeviceAttributesKind::Primary),
+        (b"\x1b[>c", DeviceAttributesKind::Secondary),
+        (b"\x1b[>0c", DeviceAttributesKind::Secondary),
+    ];
+
+    fn observe(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if byte == 0x1b {
+                self.prefix[0] = byte;
+                self.length = 1;
+            } else if self.length != 0 {
+                self.prefix[self.length] = byte;
+                self.length += 1;
+                let current = &self.prefix[..self.length];
+                if let Some((_, kind)) = Self::QUERIES.iter().find(|(query, _)| *query == current) {
+                    self.pending[*kind as usize] = true;
+                    self.length = 0;
+                } else if !Self::QUERIES.iter().any(|(query, _)| query.starts_with(current)) {
+                    self.length = 0;
+                }
+            }
+        }
+    }
+
+    fn reply(bytes: &[u8]) -> Option<DeviceAttributesKind> {
+        let body = bytes.strip_prefix(b"\x1b[")?.strip_suffix(b"c")?;
+        let (&marker, parameters) = body.split_first()?;
+        if parameters.is_empty() || !parameters.iter().all(|b| b.is_ascii_digit() || *b == b';') {
+            return None;
+        }
+        match marker {
+            b'?' => Some(DeviceAttributesKind::Primary),
+            b'>' => Some(DeviceAttributesKind::Secondary),
+            _ => None,
+        }
+    }
+}
+
 struct Session {
     id: Uuid,
     owner: ObjectId,
@@ -46,6 +101,7 @@ struct Session {
     share: Mutex<Option<Arc<sharing::Share>>>,
     dimensions: watch::Sender<(u16,u16)>,
     viewports: Mutex<Vec<(Uuid, (u16, u16))>>,
+    device_attributes: Mutex<DeviceAttributes>,
     input: mpsc::Sender<Input>,
     cancel: CancellationToken,
     image_slot: Semaphore,
@@ -136,8 +192,24 @@ impl Session {
     fn info(&self) -> Value {
         json!({"id":self.id,"workspaceId":self.workspace,"hostId":self.profile.to_hex(),"machineId":self.machine.map(|i|i.to_hex()),"username":self.name,"name":self.machine_name,"machineName":self.machine_name,"kind":"ssh","createdAt":store::datetime(self.created)})
     }
+    fn viewer_input(&self, bytes: &[u8]) -> Result<bool, mpsc::error::TrySendError<Input>> {
+        if let Some(kind) = DeviceAttributes::reply(bytes) {
+            // All viewers see the same query. tmux consumes one reply, and
+            // subsequent replies would become input in the attached pane.
+            let mut attributes = self.device_attributes.lock().unwrap();
+            let pending = &mut attributes.pending[kind as usize];
+            if *pending {
+                self.input.try_send(Input::Bytes(bytes.to_vec()))?;
+                *pending = false;
+            }
+            return Ok(false);
+        }
+        self.input.try_send(Input::Bytes(bytes.to_vec()))?;
+        Ok(true)
+    }
     fn append(&self, bytes: &[u8]) {
         let mut h = self.history.lock().unwrap();
+        self.device_attributes.lock().unwrap().observe(bytes);
         h.0 = h.0.saturating_add(bytes.len() as u64);
         let tail = &bytes[bytes.len().saturating_sub(REPLAY)..];
         let discard = (h.1.len() + tail.len()).saturating_sub(REPLAY);
@@ -297,6 +369,7 @@ pub(super) async fn start(
         login_token: login_token.clone(),
         share: Mutex::default(),
         viewports: Mutex::default(),
+        device_attributes: Mutex::default(),
         dimensions: watch::channel((cols,rows)).0,
         input: process.input,
         cancel: process.cancel,
@@ -585,8 +658,12 @@ async fn viewer(app: Arc<App>, h: HeaderMap, s: Arc<Session>, mut ws: WebSocket)
             },
             frame=ws.recv()=>match frame {
                 Some(Ok(Message::Binary(b)))=>if !b.is_empty() {
-                    if s.input.try_send(Input::Bytes(b.to_vec())).is_err(){if s.input.is_closed(){s.cancel.cancel();continue}break}
-                    s.typed(viewer_id, &display_name);
+                    match s.viewer_input(&b) {
+                        Ok(true) => s.typed(viewer_id, &display_name),
+                        Ok(false) => {},
+                        Err(_) if s.input.is_closed() => { s.cancel.cancel(); continue; }
+                        Err(_) => break,
+                    }
                 },
                 Some(Ok(Message::Text(t))) => {
                     let Ok(event) = serde_json::from_str(&t) else { break; };
@@ -625,6 +702,7 @@ mod tests {
             login_token: String::new(),
             share: Mutex::default(),
             viewports: Mutex::default(),
+            device_attributes: Mutex::default(),
             dimensions: watch::channel((80,24)).0,
             input,
             cancel: CancellationToken::new(),
@@ -635,6 +713,33 @@ mod tests {
             typing: watch::channel(None).0,
         };
         (session, rx)
+    }
+
+    #[test]
+    fn device_attributes_replies_are_forwarded_once_per_live_query() {
+        let (session, mut input) = test_session();
+        let primary = b"\x1b[?1;2c";
+        let secondary = b"\x1b[>0;276;0c";
+        assert!(matches!(session.viewer_input(primary), Ok(false)));
+        assert!(input.try_recv().is_err());
+
+        for _ in 0..2 {
+            // tmux queries both attributes on attach, and SSH may split a query.
+            session.append(b"\x1b[?1049h\x1b[");
+            session.append(b"c\x1b[>");
+            session.append(b"0c");
+            for reply in [primary.as_slice(), secondary.as_slice()] {
+                for _ in 0..2 {
+                    assert!(matches!(session.viewer_input(reply), Ok(false)));
+                }
+                assert!(matches!(input.try_recv(), Ok(Input::Bytes(bytes)) if bytes == reply));
+                assert!(input.try_recv().is_err());
+            }
+        }
+
+        session.append(b"\r\nshell$ ");
+        assert!(matches!(session.viewer_input(b"echo ok\r"), Ok(true)));
+        assert!(matches!(input.try_recv(), Ok(Input::Bytes(bytes)) if bytes == b"echo ok\r"));
     }
 
     #[test]

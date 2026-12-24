@@ -876,13 +876,15 @@ async fn socket(mut ws: WebSocket, s: Arc<Session>, share: Arc<Share>) {
             }
             match frame {
                 Message::Binary(bytes) if share.permission == "control" && bytes.len() <= PAGE => {
-                    if !bytes.is_empty() && s.input.try_send(Input::Bytes(bytes.to_vec())).is_err()
-                    {
-                        break;
-                    }
+                    let typed = if bytes.is_empty() {
+                        false
+                    } else {
+                        let Ok(typed) = s.viewer_input(&bytes) else { break; };
+                        typed
+                    };
                     if let Some(c) = share.current().get_mut(&hello.client_token) {
                         c.seen = Instant::now();
-                        if !bytes.is_empty() { s.typed(c.id, &c.name); }
+                        if typed { s.typed(c.id, &c.name); }
                     }
                 }
                 Message::Text(text) => {
