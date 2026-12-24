@@ -5555,7 +5555,7 @@ dependencies = [
 
 [[package]]
 name = "porthub-api"
-version = "1.11.139"
+version = "1.11.140"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5661,7 +5661,7 @@ dependencies = [
 
 [[package]]
 name = "porthub-edge"
-version = "1.11.139"
+version = "1.11.140"
 dependencies = [
  "anyhow",
  "axum",
@@ -5711,7 +5711,7 @@ dependencies = [
 
 [[package]]
 name = "porthub-firewall"
-version = "1.11.139"
+version = "1.11.140"
 dependencies = [
  "anyhow",
  "axum",
@@ -5763,7 +5763,7 @@ dependencies = [
 
 [[package]]
 name = "porthub-inference"
-version = "1.11.139"
+version = "1.11.140"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -5888,7 +5888,7 @@ dependencies = [
 
 [[package]]
 name = "porthub-runtime"
-version = "1.11.139"
+version = "1.11.140"
 dependencies = [
  "anyhow",
  "axum",
