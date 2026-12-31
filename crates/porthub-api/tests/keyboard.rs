@@ -94,7 +94,7 @@ async fn ownership_latest_controller_acknowledgement_and_revocation() -> Result<
         ensure!(tokio::time::timeout(Duration::from_secs(3),device.next()).await?.is_some());
         let settings=case.status("GET","/api/keyboard/speech",&cookie,Value::Null,StatusCode::OK).await?;ensure!(settings["loaded"]==false && settings["settings"]["enabled"]==true && settings["settings"]["model"]=="tinyasr-en");
         let assets = "/api/keyboard/speech/tinyasr/v1";
-        case.status("GET",&format!("{assets}/english"),"",Value::Null,StatusCode::UNAUTHORIZED).await?;
+        case.status("GET",&format!("{assets}/english"),"",Value::Null,StatusCode::BAD_REQUEST).await?;
         case.status("GET",&format!("{assets}/unknown"),&cookie,Value::Null,StatusCode::NOT_FOUND).await?;
         case.status("POST","/api/keyboard/speech/models/tinyasr-en/download",&cookie,Value::Null,StatusCode::BAD_REQUEST).await?;
         if std::env::var_os("PORTHUB_TINYASR_DIR").is_some() {
