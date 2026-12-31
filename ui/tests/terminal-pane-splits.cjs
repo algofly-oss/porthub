@@ -210,7 +210,19 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
     sameBox(await box("left"),left);
     assert.equal(await fontSize("right"), "15px");
     assert.equal(await fontSize("left"), "14px");
-    await page.setViewportSize({width:402,height:850});
+    const header=page.locator("[data-ssh-header]");
+    for (const width of [320,402]) {
+      await page.setViewportSize({width,height:850});
+      await waitForWorkspaceLayout(page);
+      const catalog = await page.getByRole("tab",{name:"All Hosts",exact:true}).boundingBox();
+      const selected = await header.locator('[role="tab"][aria-selected="true"]').boundingBox();
+      const add = await header.getByLabel("New terminal",{exact:true}).boundingBox();
+      const voice = await mic.boundingBox();
+      assert.ok(catalog.width<=44 && catalog.x>=0);
+      assert.ok(selected.x>=catalog.x+catalog.width && selected.width>=60);
+      assert.ok(selected.x+selected.width<=add.x && add.x+add.width<=voice.x && voice.x+voice.width<=width);
+      assert.ok((await header.boundingBox()).height<=45);
+    }
     await page.getByRole("button",{name:"left",exact:true}).click();
     assert(await pane("left").isVisible());
     assert.equal(await page.locator("[data-ssh-pane]:visible").count(),1);

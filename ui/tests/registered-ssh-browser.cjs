@@ -767,11 +767,8 @@ const { launchBrowser } = require("./browser.cjs");
             el.querySelector("[data-tab-slot]"),
           ].map((tab) => tab.getBoundingClientRect().width),
         );
-      assert.equal(
-        initialWidths[0],
-        initialWidths[1],
-        "All Hosts and a single SSH tab should have equal widths",
-      );
+      assert(initialWidths[0] < initialWidths[1], "All Hosts leaves room for the SSH title");
+      if (width === 402) assert(initialWidths[0] <= 44, "compact catalog button on phones");
       await capture("single-terminal");
       const streamCount = openedStreams;
       const originalTerminal = await surface.locator(".xterm").elementHandle();

@@ -115,7 +115,7 @@ export default function TerminalDictation({ shell, actions, ready, onError }) {
     <Button type="button" variant="ghost" size="icon" aria-label={label}
       title={label} disabled={!ready} aria-disabled={!ready || busy}
       onMouseDown={event => event.preventDefault()} onClick={toggle}
-      className="h-9 w-9 shrink-0 rounded-lg focus-visible:ring-2 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
+      className="h-11 w-11 shrink-0 rounded-lg focus-visible:ring-2 sm:h-8 sm:w-8 md:h-8 md:w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
       {busy ? <IconLoader2 size={17} className="motion-safe:animate-spin" aria-hidden="true"/> :
         phase === "idle" ? <IconMicrophone size={18} aria-hidden="true"/> :
           <IconPlayerStop size={17} className="fill-red-500 text-red-500" aria-hidden="true"/>}

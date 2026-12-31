@@ -148,7 +148,7 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
         aria-expanded={menuOpen}
         title={people.length ? `Terminal actions · ${people.length} guests connected` : "Terminal actions"}
         onClick={onMenu}
-        className="group/actions mx-1 inline-flex h-11 min-w-[2rem] shrink-0 items-center justify-center bg-transparent outline-none sm:h-8"
+        className="group/actions inline-flex h-10 min-w-9 sm:min-w-8 shrink-0 items-center justify-center bg-transparent outline-none sm:h-8"
       >
         <span className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-md px-1.5 transition-colors group-hover/actions:bg-accent group-focus-visible/actions:bg-accent ${menuOpen ? "bg-accent" : ""}`}>
           <IconTerminal2 size={16} aria-hidden="true" className="shrink-0 text-blue-600 dark:text-blue-400" />
