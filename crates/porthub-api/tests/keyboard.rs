@@ -92,9 +92,25 @@ async fn ownership_latest_controller_acknowledgement_and_revocation() -> Result<
         let listed=case.status("GET","/api/keyboard/targets",&cookie,Value::Null,StatusCode::OK).await?;ensure!(!listed.to_string().contains(board["token"].as_str().unwrap()));
         case.status("DELETE",&format!("/api/keyboard/devices/{board_id}"),&cookie,Value::Null,StatusCode::OK).await?;
         ensure!(tokio::time::timeout(Duration::from_secs(3),device.next()).await?.is_some());
-        let settings=case.status("GET","/api/keyboard/speech",&cookie,Value::Null,StatusCode::OK).await?;ensure!(settings["loaded"]==false && settings["settings"]["enabled"]==true && settings["settings"]["model"]=="whisper-tiny");
-        case.status("PATCH","/api/keyboard/speech",&other,json!({"enabled":false,"model":"whisper-tiny","engine":"cpu"}),StatusCode::FORBIDDEN).await?;
+        let settings=case.status("GET","/api/keyboard/speech",&cookie,Value::Null,StatusCode::OK).await?;ensure!(settings["loaded"]==false && settings["settings"]["enabled"]==true && settings["settings"]["model"]=="tinyasr-en");
+        let assets = "/api/keyboard/speech/tinyasr/v1";
+        case.status("GET",&format!("{assets}/english"),"",Value::Null,StatusCode::UNAUTHORIZED).await?;
+        case.status("GET",&format!("{assets}/unknown"),&cookie,Value::Null,StatusCode::NOT_FOUND).await?;
+        case.status("POST","/api/keyboard/speech/models/tinyasr-en/download",&cookie,Value::Null,StatusCode::BAD_REQUEST).await?;
+        if std::env::var_os("PORTHUB_TINYASR_DIR").is_some() {
+            let client = reqwest::Client::new();
+            let base = base.replace("ws://", "http://");
+            for (name, size) in [("english", 33_400_935), ("vad", 1_936_861), ("wasm", 885_977)] {
+                let response = client.get(format!("{base}{assets}/{name}"))
+                    .header("cookie", &cookie).send().await?.error_for_status()?;
+                ensure!(response.headers()["cache-control"].to_str()?.contains("private"));
+                let data = response.bytes().await?;
+                ensure!(data.len() == size, "unexpected {name} size {}",data.len());
+            }
+        }
+        case.status("PATCH","/api/keyboard/speech",&other,json!({"enabled":false,"model":"tinyasr-en","engine":"cpu"}),StatusCode::FORBIDDEN).await?;
         let disabled=case.status("PATCH","/api/keyboard/speech",&cookie,json!({"enabled":false,"model":"moonshine-tiny","engine":"cpu"}),StatusCode::OK).await?;ensure!(disabled["loaded"]==false && disabled["settings"]["enabled"]==false);
+        case.status("GET",&format!("{assets}/wasm"),&cookie,Value::Null,StatusCode::CONFLICT).await?;
         let saved=case.app.collection("settings").find_one(doc!{"_id":"keyboard_speech"}).await?.unwrap();ensure!(saved.get_document("settings")?.get_bool("enabled")==Ok(false));
         Ok(())
     }.await;

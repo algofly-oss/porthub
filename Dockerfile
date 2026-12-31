@@ -70,6 +70,12 @@ FROM scratch AS prebuilt-server
 COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime deploy/native/server-bin/porthub-inference /usr/local/bin/
 COPY deploy/native/server-bin/porthub-api deploy/native/server-bin/porthub-runtime deploy/native/server-bin/porthub-edge deploy/native/server-bin/porthub-firewall deploy/native/server-bin/porthub-inference /out/
 
+# Package all dictation assets at build time so clients and Core need no external model host.
+FROM scratch AS tinyasr-assets
+ADD --chmod=0444 --checksum=sha256:5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53 https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/en-ru-uk.tzf.gz /tinyasr/en-ru-uk.tzf.gz
+ADD --chmod=0444 --checksum=sha256:4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/silero_vad.onnx.gz /tinyasr/silero_vad.onnx.gz
+ADD --chmod=0444 --checksum=sha256:feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7 https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/web/tinyasr.wasm /tinyasr/tinyasr.wasm
+
 FROM mongo:7.0 AS database
 FROM node:22-bookworm-slim AS node-runtime
 
@@ -102,6 +108,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends acl libcurl4 li
 COPY --from=core-artifacts /usr/local/bin/porthub-api /usr/local/bin/porthub-runtime /usr/local/bin/porthub-inference /usr/local/bin/
 COPY --from=database /usr/bin/mongod /usr/local/bin/mongod
 COPY --from=ui-artifacts --chown=10001:10001 /out/ui /app/ui/
+COPY --from=tinyasr-assets /tinyasr/ /app/tinyasr/
 COPY deploy/native/core.toml /app/core.toml
 USER 10001:10001
 ENTRYPOINT ["porthub-runtime", "supervise", "--config", "/app/core.toml"]

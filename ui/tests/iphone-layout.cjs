@@ -14,7 +14,7 @@ const {launchBrowser,navigateWorkspace,waitForWorkspaceLayout}=require('./browse
   await context.route('**/api/**',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;let data;
    if(path==='/api/keyboard/targets')data={targets:[{id:host._id,name:host.name,online:true,kind:'agent'}]};
-   else if(path==='/api/keyboard/speech')data={settings:{enabled:false,model:'whisper-tiny'},models:[],engines:[]};
+   else if(path==='/api/keyboard/speech')data={settings:{enabled:false,model:'tinyasr-en'},models:[],engines:[]};
    else if(path==='/api/usb/inventory')data={machines:state.machines.slice(0,2).map(m=>({id:m._id,name:m.name,owner:true,online:true,report:{enabled:true,supported:true,can_import:true,devices:m._id===host._id?[{busid:'1-1',name:'Fixture external SSD',vendor:'1234',product:'5678'}]:[]}}))};
    else if(path==='/api/usb/forwards')data={forwards:[]};
    else if(path==='/api/machines/metrics')data={machines:[{id:host._id,name:host.name,live:true,reading:latest()}]};

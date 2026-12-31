@@ -1,0 +1,3 @@
+The Rust library in this directory is vendored from [TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) at revision `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` under Apache-2.0. Cargo.toml, LICENSE, README.md and src/ are copied verbatim. PortHub uses the default std library and forces recognition to English. The browser uses the upstream single-worker WebAssembly build from the same revision.
+
+Only the English-capable en-ru-uk pack, Silero VAD (MIT, see ui/public/licenses/silero-vad.txt) and single-threaded WebAssembly runtime are packaged by Dockerfile. The build verifies each file against its pinned digest. See README.md for training data credits and LICENSE for redistribution terms.

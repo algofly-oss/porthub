@@ -28,6 +28,13 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 use transcribe_cpp::{Backend, CancelToken, Model, ModelOptions, RunOptions, SessionOptions, Task};
 
+mod tinyasr;
+
+enum Engine {
+    Tiny(Box<::tinyasr::Models>),
+    Native(Model),
+}
+
 const IDLE: Duration = Duration::from_secs(60);
 const MAX_AUDIO: usize = 16_000 * 2 * 60;
 #[derive(Clone, Deserialize, Serialize)]
@@ -70,7 +77,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
-            model: "whisper-tiny".into(),
+            model: tinyasr::ID.into(),
             engine: "cpu".into(),
         }
     }
@@ -117,7 +124,7 @@ impl Speech {
         let cancel = CancelToken::new();
         let (st, sc, ss) = (state.clone(), cancel.clone(), shared_settings.clone());
         tokio::spawn(async move {
-            let mut loaded: Option<Model> = None;
+            let mut loaded: Option<Engine> = None;
             let mut settings = settings;
             let mut deadline = tokio::time::Instant::now() + IDLE;
             loop {
@@ -172,6 +179,9 @@ impl Speech {
                         let result = tokio::task::spawn_blocking(move || {
                             let model = match old {
                                 Some(m) => Ok(m),
+                                None if config.model == tinyasr::ID => {
+                                    tinyasr::load().map(|models| Engine::Tiny(Box::new(models)))
+                                }
                                 None => {
                                     let model = spec(&config.model)
                                         .map_err(|_| "Unknown model".to_owned())?;
@@ -201,6 +211,7 @@ impl Speech {
                                             ..Default::default()
                                         },
                                     )
+                                    .map(Engine::Native)
                                     .map_err(|_| {
                                         "Could not load model; download it or choose another engine"
                                             .to_owned()
@@ -208,6 +219,12 @@ impl Speech {
                                 }
                             }?;
                             let text = (|| {
+                                let model = match &model {
+                                    Engine::Tiny(models) => {
+                                        return tinyasr::recognize(models, &pcm, &cancellation);
+                                    }
+                                    Engine::Native(model) => model,
+                                };
                                 let threads = std::thread::available_parallelism()
                                     .map_or(2, |n| n.get().min(4))
                                     as i32;
@@ -270,7 +287,7 @@ impl Speech {
         let models: Vec<_> = catalog()
             .into_iter()
             .map(|m| {
-                let installed = root().join(&m.filename).is_file();
+                let installed = is_installed(&m);
                 let mut v = serde_json::to_value(m).unwrap();
                 v["installed"] = installed.into();
                 v.as_object_mut().unwrap().remove("url");
@@ -280,7 +297,23 @@ impl Speech {
         json!({"settings":*settings,"loaded":s.loaded,"busy":s.busy,"error":s.error,"download":s.download.as_ref().map(|(id,done,total)|json!({"model":id,"bytes":done,"total":total})),"idle_seconds":IDLE.as_secs(),"gpu_available":gpu,"devices":devices,"models":models})
     }
 }
-fn release_model(model: Option<Model>) {
+fn is_installed(model: &Spec) -> bool {
+    if model.id == tinyasr::ID {
+        tinyasr::installed()
+    } else {
+        root().join(&model.filename).is_file()
+    }
+}
+
+fn migrate_settings(mut settings: Settings) -> Settings {
+    if settings.model == "whisper-tiny" {
+        settings.model = tinyasr::ID.into();
+        settings.engine = "cpu".into();
+    }
+    settings
+}
+
+fn release_model(model: Option<Engine>) {
     drop(model);
     // All native sessions have ended before this call. Return free allocator
     // arenas as well as unmapping weights, so idle RAM actually falls on Linux.
@@ -301,7 +334,7 @@ async fn manager(app: &App) -> ApiResult<&Speech> {
                 .and_then(|d| d.get_document("settings").ok().cloned())
                 .and_then(|d| mongodb::bson::from_document(d).ok())
                 .unwrap_or_default();
-            Ok::<_, ApiError>(Speech::new(settings))
+            Ok::<_, ApiError>(Speech::new(migrate_settings(settings)))
         })
         .await
 }
@@ -318,6 +351,10 @@ async fn admin(app: &App, headers: &HeaderMap) -> ApiResult<Document> {
 pub fn router() -> Router<Arc<App>> {
     Router::new()
         .route("/api/keyboard/speech", get(status).patch(configure))
+        .route(
+            "/api/keyboard/speech/tinyasr/v1/{name}",
+            get(tinyasr::asset),
+        )
         .route("/api/keyboard/speech/unload", post(unload))
         .route("/api/keyboard/speech/models/{id}/download", post(download))
         .route("/api/keyboard/speech/transcribe", post(transcribe))
@@ -335,7 +372,8 @@ async fn configure(
     super::same_origin(&app, &headers)?;
     admin(&app, &headers).await?;
     spec(&settings.model)?;
-    if !matches!(settings.engine.as_str(), "cpu" | "gpu")
+    if settings.model == tinyasr::ID && settings.engine != "cpu"
+        || !matches!(settings.engine.as_str(), "cpu" | "gpu")
         || settings.engine == "gpu" && !available().iter().any(|d| d["kind"] == "gpu")
     {
         return Err(ApiError::bad_request(
@@ -384,6 +422,7 @@ async fn unload(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Js
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Options {
+    model: Option<String>,
     #[serde(default = "english")]
     language: String,
     #[serde(default)]
@@ -417,11 +456,21 @@ async fn transcribe(
     let m = manager(&app).await?;
     let _configuration = m.config_lock.try_lock().map_err(|_| busy())?;
     let settings = lock(&m.settings).clone();
+    if options
+        .model
+        .as_deref()
+        .is_some_and(|id| id != settings.model)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "Dictation model changed",
+        ));
+    }
     let model = spec(&settings.model)?;
     if !settings.enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "Dictation is disabled"));
     }
-    if !root().join(&model.filename).is_file() {
+    if !is_installed(&model) {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "Download the selected model before dictating",
@@ -474,13 +523,16 @@ async fn download(
     super::same_origin(&app, &headers)?;
     admin(&app, &headers).await?;
     let model = spec(&id)?;
+    if id == tinyasr::ID {
+        return Err(ApiError::bad_request("TinyASR is bundled with PortHub"));
+    }
     let m = manager(&app).await?;
     {
         let mut state = lock(&m.state);
         if state.download.is_some() {
             return Err(busy());
         }
-        if root().join(&model.filename).is_file() {
+        if is_installed(&model) {
             return Ok(Json(json!({"installed":true})));
         }
         state.download = Some((id, 0, model.size));
@@ -561,22 +613,74 @@ mod tests {
         assert!(pcm(&vec![0; MAX_AUDIO + 2]).is_err());
         assert_eq!(pcm(&vec![0; 3200]).ok().unwrap().len(), 1600);
         let specs = catalog();
-        assert_eq!(specs[0].id, "whisper-tiny");
+        assert_eq!(specs[0].id, tinyasr::ID);
+        assert_eq!(specs[0].languages, ["en"]);
+        assert_eq!(Settings::default().model, tinyasr::ID);
+        let migrated = migrate_settings(Settings {
+            enabled: false,
+            model: "whisper-tiny".into(),
+            engine: "gpu".into(),
+        });
+        assert!(!migrated.enabled);
+        assert_eq!(migrated.model, tinyasr::ID);
+        assert_eq!(migrated.engine, "cpu");
         assert!(specs.iter().all(|s| s.sha256.len() == 64
             && !s.filename.contains('/')
-            && s.url.starts_with("https://huggingface.co/")));
+            && (s.id == tinyasr::ID && s.url.is_empty()
+                || s.url.starts_with("https://huggingface.co/"))));
     }
 }
 
 #[cfg(test)]
 mod native_tests {
     use super::*;
+    fn native_settings() -> Settings {
+        Settings {
+            model: "whisper-base".into(),
+            ..Default::default()
+        }
+    }
+    #[tokio::test]
+    #[ignore = "requires bundled assets and 16 kHz JFK speech PCM"]
+    async fn tinyasr_english_on_server() {
+        let bytes = std::fs::read(std::env::var("PORTHUB_TEST_SPEECH_PCM").unwrap()).unwrap();
+        let speech = Speech::new(Settings::default());
+        for samples in [pcm(&bytes).ok().unwrap(), vec![0.0; 16000]] {
+            let silent = samples.len() == 16000;
+            let (tx, rx) = oneshot::channel();
+            speech
+                .send
+                .send(Work::Run {
+                    generation: speech.generation.load(Ordering::SeqCst),
+                    pcm: samples,
+                    options: RunOptions {
+                        language: Some("en".into()),
+                        ..Default::default()
+                    },
+                    reply: tx,
+                })
+                .await
+                .unwrap();
+            let text = rx.await.unwrap().unwrap();
+            if silent {
+                assert!(text.is_empty());
+            } else {
+                assert!(text.to_lowercase().contains("country"), "{text}");
+            }
+        }
+        assert_eq!(speech.status().await["loaded"], true);
+        let (tx, rx) = oneshot::channel();
+        speech.send.send(Work::Unload(tx)).await.unwrap();
+        rx.await.unwrap();
+        assert_eq!(speech.status().await["loaded"], false);
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    #[ignore = "requires pinned tiny model and PCM; observes actual 60-second idle unload"]
+    #[ignore = "requires pinned Whisper Base model and PCM; observes actual 60-second idle unload"]
     async fn native_cpu_disable_and_idle_release_model_mapping() {
         let bytes = std::fs::read(std::env::var("PORTHUB_TEST_SPEECH_PCM").unwrap()).unwrap();
-        let model = spec("whisper-tiny").ok().unwrap();
+        let model = spec("whisper-base").ok().unwrap();
         let path = root().join(&model.filename).canonicalize().unwrap();
         let model_bytes = std::fs::read(&path).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&model_bytes)), model.sha256);
@@ -599,7 +703,7 @@ mod native_tests {
                 .unwrap()
                 * 1024
         };
-        let speech = Speech::new(Settings::default());
+        let speech = Speech::new(native_settings());
         assert!(!mapped(), "run this ignored case alone in its own process");
         let baseline = rss();
         let mut measurements = Vec::new();
@@ -637,7 +741,7 @@ mod native_tests {
                     .send(Work::Configure(
                         Settings {
                             enabled: false,
-                            ..Settings::default()
+                            ..native_settings()
                         },
                         tx,
                     ))
@@ -667,7 +771,7 @@ mod native_tests {
                 let (tx, rx) = oneshot::channel();
                 speech
                     .send
-                    .send(Work::Configure(Settings::default(), tx))
+                    .send(Work::Configure(native_settings(), tx))
                     .await
                     .unwrap();
                 tokio::time::timeout(Duration::from_secs(10), rx)
@@ -687,7 +791,7 @@ mod native_tests {
 
     #[cfg(all(target_os = "linux", feature = "speech-cuda"))]
     #[tokio::test]
-    #[ignore = "requires CUDA, nvidia-smi, pinned tiny model and public PCM fixture; run alone"]
+    #[ignore = "requires CUDA, nvidia-smi, pinned Whisper Base model and public PCM fixture; run alone"]
     async fn native_gpu_toggle_inference_and_disable_release() {
         fn own_vram_mib() -> u64 {
             let output = std::process::Command::new("nvidia-smi")
@@ -739,7 +843,7 @@ mod native_tests {
             rx.await.unwrap()
         }
         let bytes = std::fs::read(std::env::var("PORTHUB_TEST_SPEECH_PCM").unwrap()).unwrap();
-        let model = spec("whisper-tiny").ok().unwrap();
+        let model = spec("whisper-base").ok().unwrap();
         let weights = std::fs::read(root().join(&model.filename)).unwrap();
         assert_eq!(format!("{:x}", Sha256::digest(&weights)), model.sha256);
         drop(weights);
@@ -747,14 +851,14 @@ mod native_tests {
             available().iter().any(|d| d["kind"] == "gpu"),
             "actual GPU required"
         );
-        let speech = Speech::new(Settings::default());
+        let speech = Speech::new(native_settings());
         let baseline = own_vram_mib();
         assert_eq!(speech.status().await["loaded"], false);
         configure(
             &speech,
             Settings {
                 engine: "gpu".into(),
-                ..Settings::default()
+                ..native_settings()
             },
         )
         .await;
@@ -776,7 +880,7 @@ mod native_tests {
             Settings {
                 enabled: false,
                 engine: "gpu".into(),
-                ..Settings::default()
+                ..native_settings()
             },
         )
         .await;
@@ -796,7 +900,7 @@ mod native_tests {
             .await
             .unwrap_err()
             .contains("disabled"));
-        configure(&speech, Settings::default()).await;
+        configure(&speech, native_settings()).await;
         assert_eq!(
             speech.status().await["loaded"],
             false,
@@ -813,10 +917,10 @@ mod native_tests {
         );
     }
     #[tokio::test]
-    #[ignore = "requires a downloaded pinned tiny model and 16kHz PCM fixture"]
+    #[ignore = "requires a downloaded pinned Whisper Base model and 16kHz PCM fixture"]
     async fn native_cpu_dictation_and_explicit_unload() {
         let bytes = std::fs::read(std::env::var("PORTHUB_TEST_SPEECH_PCM").unwrap()).unwrap();
-        let speech = Speech::new(Settings::default());
+        let speech = Speech::new(native_settings());
         assert_eq!(speech.status().await["loaded"], false);
         let (tx, rx) = oneshot::channel();
         speech
@@ -845,7 +949,7 @@ mod native_tests {
             .send(Work::Configure(
                 Settings {
                     enabled: false,
-                    ..Settings::default()
+                    ..native_settings()
                 },
                 tx,
             ))

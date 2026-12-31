@@ -19,6 +19,8 @@ zeroize = { version="1", features=["derive"] }
 porthub-forward-ssh = { path = "../porthub-forward-ssh" }
 hashbrown = { version = "0.17", default-features = false, features = ["equivalent"] }
 transcribe-cpp = { version = "=0.4.2", default-features = false }
+tinyasr = { path = "../../vendor/tinyasr" }
+flate2 = "1"
 
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 porthub-components = { path = "../porthub-components" }
@@ -69,7 +71,6 @@ russh-sftp = "3.0.0"
 
 
 [dev-dependencies]
-flate2 = "1"
 tar = "0.4"
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 rcgen = "0.14"

@@ -108,21 +108,31 @@ private-network routing policy that requires gateway traffic.
 
 ## Dictation and models
 
-The Rust API embeds `transcribe-cpp`, the native ggml engine used by Handy, through
-its safe Rust API. Audio is mono 16 kHz PCM; the browser splits speech at pauses,
-limits queued segments, and never saves recordings to browser storage. Inference
-is serialized and uses at most four CPU threads. It runs in the existing core.
+VKeyboard defaults to **TinyASR English**. Existing Whisper Tiny selections
+migrate automatically, preserving the dictation switch. In **General → Dictation**
+each user can choose **Browser** (default) or **Server** on this device.
 
-Dictation is enabled on demand by default, using quantized multilingual **Whisper
-Tiny Q8**. No model is loaded at server startup or merely by opening the tab.
-The model library downloads files only after an administrator selects Download.
-Installed models remain on disk. Select any installed model; only one is loaded
-at a time. Model or CPU/GPU changes cancel stale queued inference and unload the
-previous engine. The Disabled switch and Unload now action release the current
-model. Sixty idle seconds also unload it and release its mapped weights and
-native allocations. Settings persist independently for each deployment.
+The browser starts a WebAssembly worker on microphone use. It fetches the
+runtime, English weights and Silero voice detector from the authenticated
+PortHub API under `/api/keyboard/speech/tinyasr/v1/` (about 36 MB, privately
+cacheable). The production image includes all three checksum-pinned files.
+For development, run `docker build --target tinyasr-assets --output type=local,dest=/tmp/speech .`
+and set `PORTHUB_TINYASR_DIR=/tmp/speech/tinyasr` for the API.
 
-The library includes Whisper Tiny, Base, Small and large-v3 Turbo, Moonshine Tiny
+Audio is mono 16 kHz PCM. The browser splits speech at pauses, limits queued
+segments and keeps recordings in memory. Successful local recognition sends
+only the resulting text to the keyboard client. When the browser lacks support,
+initialization takes over three seconds after a pause, or transcription exceeds
+its time budget (1.5–6 seconds depending on segment length), PortHub sends that
+segment once to Core for native English recognition. Server mode sends audio
+directly to Core and skips the browser download.
+
+Core loads one model on demand and releases it after 60 seconds idle, on
+disable, on model changes or on explicit unload. Server recognition runs in
+the existing Core process with up to four CPU threads. Administrators can also
+select optional server models using the embedded `transcribe-cpp` engine.
+
+The optional library includes Whisper Base, Small and large-v3 Turbo, Moonshine Tiny
 and Base, Canary 180M Flash and Parakeet Unified English. The UI lists the exact
 download size, languages, translation support, installation state and download
 progress. Model weights are obtained from the same pinned Hugging Face URLs as
@@ -130,7 +140,7 @@ progress. Model weights are obtained from the same pinned Hugging Face URLs as
 Every download is streamed, checked against its pinned size and SHA-256, then
 atomically published. Model licenses remain those of their respective sources.
 
-Default builds support CPU. GPU builds additionally enable `speech-cuda` or
+TinyASR uses CPU. Default builds support CPU. GPU builds additionally enable `speech-cuda` or
 `speech-vulkan`; the UI offers GPU only when the native engine enumerates an
 actual GPU device. CPU can still be selected explicitly in a GPU build. Use CPU
 for the final deployments on both URM2 and Luna. GPU is tested separately on Luna;

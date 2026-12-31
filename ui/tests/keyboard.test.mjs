@@ -146,3 +146,43 @@ test('manual Bluetooth off cancels window-blocked input while retaining in-fligh
  f.transport.device({type:'bluetooth',on:false});await Promise.resolve();assert.equal(rejected,true);assert.equal(f.transport.pending.size,4,'already sent inputs remain pending rather than falsely cancelled');
  for(const x of f.sent.filter(x=>x.type==='input'))f.transport.event({type:'ack',ack:{id:x.input.id,ok:true}});await Promise.all([...pending,queued]);assert.equal(f.sent.length,5);assert.equal(f.sent[4].command.on,false);f.transport.close();
 });
+
+import {BrowserDictation, dictationLocation, saveDictationLocation} from '../src/lib/keyboardDictation.mjs';
+
+test('English dictation defaults to browser and remembers an explicit server choice', t => {
+  const values = new Map();
+  t.after(() => { delete globalThis.localStorage; });
+  globalThis.localStorage = {
+    getItem: key => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+  };
+  assert.equal(dictationLocation(), 'browser');
+  saveDictationLocation('server');
+  assert.equal(dictationLocation(), 'server');
+  saveDictationLocation('browser');
+  assert.equal(dictationLocation(), 'browser');
+});
+
+test('local silence is final and a failed worker preserves audio for fallback', async t => {
+  let worker;
+  class TestWorker {
+    constructor() { worker = this; }
+    postMessage(msg) {
+      if (msg.type === 'load') this.onmessage({data:{type:'ready'}});
+      else if (msg.bytes.byteLength === 3200) this.onmessage({data:{type:'result',text:''}});
+      else this.onerror();
+    }
+    terminate() { this.terminated = true; }
+  }
+  t.after(() => { delete globalThis.Worker; });
+  globalThis.Worker = TestWorker;
+  const client = new BrowserDictation();
+  t.after(() => client.dispose());
+  assert.equal(await client.recognize(new ArrayBuffer(3200)), '');
+  const segment = new ArrayBuffer(6400);
+  assert.equal(await client.recognize(segment), null);
+  assert.equal(segment.byteLength, 6400);
+  assert.equal(worker.terminated, true);
+  worker.onmessage({data:{type:'result', text:'late'}});
+  assert.equal(await client.recognize(segment), null);
+});

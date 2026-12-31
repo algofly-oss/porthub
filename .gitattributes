@@ -2,6 +2,7 @@
 Cargo.toml text eol=lf
 # Preserve upstream source and license whitespace in this vendored crate.
 vendor/notify/** -whitespace
+vendor/tinyasr/** -whitespace
 
 # Optional helper provenance hashes raw source bytes on GNU and Windows builders.
 .gitattributes text eol=lf
