@@ -8,7 +8,7 @@ import { IconBluetooth,IconDeviceMobile,IconDeviceTablet,IconKeyboard,IconRefres
 import useAuth from '@/shared/hooks/useAuth';
 import useAccountUiState from '@/shared/hooks/useAccountUiState';
 import { KeyboardTransport } from '@/lib/keyboardTransport.mjs';
-import { BrowserDictation, ENGLISH_MODEL, dictationLocation, saveDictationLocation } from '@/lib/keyboardDictation.mjs';
+import { BrowserDictation, ENGLISH_MODEL, transcribeSegment, dictationLocation, saveDictationLocation } from '@/lib/keyboardDictation.mjs';
 import { VoiceRecorder } from '@/lib/keyboardRecorder.mjs';
 import Controls from './Controls';
 import styles from './Surface.module.css';
@@ -21,7 +21,7 @@ const names={en:'English',hi:'Hindi',hinglish:'Hinglish (Hindi in Latin letters)
 const keyboardDefaults={layout:'auto',padView:false,preferences:{touchpad:true,mouseButtons:true,functionKeys:false,reverseScroll:false}};
 const keyboardKeys=['porthub.keyboard.layout','porthub.keyboard.padView','porthub.keyboard.preferences'];
 function cleanKeyboard(){for(const key of keyboardKeys){try{localStorage.removeItem(key);}catch{}}}
-export default function VKeyboard({active=true}){
+export default function VKeyboard({active=true,onRecordingChange}){
   const {user}=useAuth();const isAdmin=user?.role==='admin';
   const [targets,setTargets]=useState([]),[selected,setSelected]=useState(''),[connection,setConnection]=useState({state:'disconnected'}),[error,setError]=useState(''),[status,setStatus]=useState(null),[text,setText]=useState(''),[recording,setRecording]=useState(false),[processing,setProcessing]=useState(false),[level,setLevel]=useState(0),[language,setLanguage]=useState('en'),[translate,setTranslate]=useState(false),[live,setLive]=useState(true),[after,setAfter]=useState('space'),[failedAudio,setFailedAudio]=useState(null),[loading,setLoading]=useState(false);
   const [dictationSession,setDictationSession]=useState(0);
@@ -35,13 +35,15 @@ export default function VKeyboard({active=true}){
   const tiny=status?.settings.model===ENGLISH_MODEL;
   const useBrowser=tiny&&dictationMode==='browser';
   useEffect(()=>{ setDictationMode(dictationLocation()); },[]);
+  const [settingsOpen,setSettingsOpen]=useState(false);
+  const keepListening=active||recording||processing;
   useEffect(()=>{
-    if(!active||!useBrowser||!status?.settings.enabled)return;
+    if(!keepListening||!useBrowser||!status?.settings.enabled)return;
     const client=new BrowserDictation();
     dictation.current=client;
     return ()=>{client.dispose();dictation.current=null;};
-  },[active,useBrowser,status?.settings.enabled]);
-  latest.current={live,after,language:tiny?'en':language,translate:!tiny&&translate,active,enabled:status?.settings.enabled,model:status?.settings.model,useBrowser,connected:connection.state==='connected'};
+  },[keepListening,useBrowser,status?.settings.enabled]);
+  latest.current={live,after,language:tiny?'en':language,translate:!tiny&&translate,enabled:status?.settings.enabled,model:status?.settings.model,useBrowser,connected:connection.state==='connected'};
   const refresh=useCallback(async()=>{setLoading(true);try{const {data}=await axios.get('/api/keyboard/targets');if(alive.current){setTargets(data.targets);}}catch(e){if(alive.current)setError(e.response?.data?.detail||'Could not load keyboard clients');}finally{if(alive.current)setLoading(false);}},[]);
   const stop=useCallback(async()=>{const current=recorder.current;recorder.current=null;setRecording(false);await current?.stop();},[]);
   // The main microphone must not depend on first opening the Settings drawer.
@@ -50,8 +52,34 @@ export default function VKeyboard({active=true}){
   useEffect(()=>{if(speechEnabled===false&&recorder.current){const current=recorder.current;recorder.current=null;setRecording(false);void current.stop(false);}},[speechEnabled]);
   const disconnect=useCallback(()=>{void stop();transport.current?.close();transport.current=null;setConnection({state:'disconnected'});},[stop]);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;clearTimeout(captionTimer.current);void recorder.current?.stop(false);transport.current?.close();};},[]);
-  useEffect(()=>{if(!active){disconnect();setText('');clearCaption();setFailedAudio(null);return;}void refresh();const timer=setInterval(refresh,10000);return()=>clearInterval(timer);},[active,refresh,disconnect,clearCaption]);
-  useEffect(()=>{if(!active)return;const hidden=()=>{if(document.hidden){void stop();void transport.current?.send({type:'release_all'}).catch(()=>{});}};document.addEventListener('visibilitychange',hidden);return()=>document.removeEventListener('visibilitychange',hidden);},[active,stop]);
+  useEffect(()=>{
+    onRecordingChange?.(recording ? {stop} : null);
+    return ()=>onRecordingChange?.(null);
+  },[recording,stop,onRecordingChange]);
+  useEffect(()=>{
+    if(!keepListening){
+      disconnect();
+      return;
+    }
+    if(!active)return;
+    void refresh();
+    const timer=setInterval(refresh,10000);
+    return ()=>clearInterval(timer);
+  },[active,keepListening,refresh,disconnect]);
+  // Release held keys when leaving the surface. Keep the recording and its
+  // original transport alive while the user switches workspaces or tabs.
+  useEffect(()=>{
+    const release=()=>{void transport.current?.send({type:'release_all'}).catch(()=>{});};
+    if(!active){release();setSettingsOpen(false);}
+    const visibility=()=>{if(document.hidden)release();};
+    const leave=()=>{const current=recorder.current;recorder.current=null;setRecording(false);void current?.stop(false);release();};
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',leave);
+    return ()=>{
+      document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('pagehide',leave);
+    };
+  },[active]);
   const send=useCallback(command=>{const promise=transport.current?.send(command)||Promise.reject(Error('Connect to a client first'));return promise.catch(e=>{if(alive.current)setError(e.message);});},[]);
   const target=targets.find(t=>t.id===selected),connected=connection.state==='connected';
   const connect=()=>{
@@ -66,27 +94,20 @@ export default function VKeyboard({active=true}){
     transport.current=next;next.connect();
   };
   const transcribe=async(bytes,settings)=>{
-    const current=()=>alive.current&&latest.current.active&&latest.current.enabled&&latest.current.model===settings.model;
+    const current=()=>alive.current&&latest.current.enabled&&latest.current.model===settings.model;
     if(!current())return;
     const client=settings.useBrowser?dictation.current:null;
-    let recognized=client?await client.recognize(bytes):null;
+    const {text:recognized,route}=await transcribeSegment(bytes,settings,client);
     if(!current())return;
-    const fallback=recognized===null;
-    if(fallback){
-      setSpeechRoute(settings.useBrowser?'Server fallback':'Server');
-      const response=await axios.post(`/api/keyboard/speech/transcribe?language=${encodeURIComponent(settings.language==='hinglish'?'hi':settings.language)}&romanize=${['en','hinglish'].includes(settings.language)?'true':'false'}&translate=${settings.translate?'true':'false'}&model=${encodeURIComponent(settings.model)}`,bytes,{headers:{'Content-Type':'application/octet-stream'},timeout:180000});
-      recognized=response.data.text;
-    }else{
-      setSpeechRoute('Browser');
-    }
-    if(!current()||!recognized)return;
+    setSpeechRoute(route);
+    if(!recognized)return;
     const suffix=settings.after==='space'?' ':settings.after==='newline'?'\n':'';
     setText(old=>(old+recognized+suffix).slice(-8192));
     clearTimeout(captionTimer.current);
     setCaption(current=>({before:current.text.length>400?current.text.slice(-400).replace(/^\S*\s/,''):current.text,piece:recognized+suffix,text:(current.text+recognized+suffix).slice(-8192),revision:current.revision+1,visible:true}));
     if(settings.live&&latest.current.connected&&transport.current===settings.transport&&transport.current.session===settings.session){await transport.current.send({type:'text',text:recognized+suffix});}
     // A status refresh must never turn successful typing into a failed audio retry.
-    if(fallback&&settings.model!==ENGLISH_MODEL){
+    if(settings.model!==ENGLISH_MODEL){
       axios.get('/api/keyboard/speech').then(({data})=>{if(current())setStatus(data);}).catch(()=>{});
     }
   };
@@ -118,10 +139,8 @@ export default function VKeyboard({active=true}){
   const setLayout=value=>setKeyboard(current=>({...current,layout:value}));
   const setPadView=value=>setKeyboard(current=>({...current,padView:typeof value==='function'?value(current.padView):value}));
   const [sheet,setSheet]=useState('general');
-  const [settingsOpen,setSettingsOpen]=useState(false);
   const preference=(key,value)=>setKeyboard(current=>({...current,preferences:{...current.preferences,[key]:value}}));
   const openSheet=tab=>{setSheet(tab);void transport.current?.send({type:'release_all'}).catch(()=>{});setSettingsOpen(true);};
-  useEffect(()=>{if(!active)setSettingsOpen(false);},[active]);
   const micDisabled=!recording&&(!status?.settings.enabled||!model?.installed||processing);
   const speechMessage=recording?'Listening…':processing?'Transcribing…':!status?.settings.enabled?'Dictation off':!model?.installed?'Choose a dictation model in Settings':tiny&&speechRoute?'Ready · '+speechRoute:'Ready';
   return <div className="relative h-full min-h-0" aria-label="VKeyboard content">
@@ -136,11 +155,13 @@ export default function VKeyboard({active=true}){
         </div>
       </header>}
       caption={<div className={`${styles.caption} ${recording?styles.captionRecording:''} ${caption.visible&&caption.piece?styles.captionHasText:''}`}>
-        <button type="button" className={styles.captionText} aria-label={caption.piece?'Read recognized text':'Dictation status'} onClick={()=>openSheet(caption.piece?'text':!model?.installed?'models':'general')} title={caption.text||speechMessage}>
-          {caption.piece?<span className={`${styles.captionViewport} ${!caption.visible?styles.captionEmpty:''}`} aria-live="polite" aria-label="Recognized text"><span className={styles.captionInner}>{caption.before}<span key={caption.revision} className={styles.captionNew}>{caption.piece}</span></span></span>:<span role="status">{speechMessage}</span>}
-        </button>
+        <div className={styles.captionLine}>
+          <button type="button" className={styles.captionText} aria-label={caption.piece?'Read recognized text':'Dictation status'} onClick={()=>openSheet(caption.piece?'text':!model?.installed?'models':'general')} title={caption.text||speechMessage}>
+            {caption.piece?<span className={`${styles.captionViewport} ${!caption.visible?styles.captionEmpty:''}`} aria-live="polite" aria-label="Recognized text"><span className={styles.captionInner}>{caption.before}<span key={caption.revision} className={styles.captionNew}>{caption.piece}</span></span></span>:<span role="status">{speechMessage}</span>}
+          </button>
+          <DictationWave recording={recording} level={level}/>
+        </div>
         <DictationTimer key={dictationSession} recording={recording} processing={processing}/>
-        <DictationWave recording={recording} level={level}/>
         <span className={`${styles.micPosition} ${recording?styles.micListening:''}`}>
           <span className={styles.micHalo} aria-hidden="true" style={{transform:`scale(${1+Math.max(0,Math.min(1,level))*.18})`}}/>
           <span className={styles.micPulse} aria-hidden="true"/><span className={`${styles.micPulse} ${styles.micPulseSecond}`} aria-hidden="true"/>
@@ -158,21 +179,25 @@ export default function VKeyboard({active=true}){
             <details className={settingsStyles.help}><summary>Gestures and keyboard shortcuts</summary><p>Tap to click. Two fingers scroll or tap to right-click. Tap, then hold briefly in the same spot and move to drag.</p>
             <p className="text-xs text-muted-foreground">Tap Ctrl, Alt or Shift for the next key; hold for combinations. Double-tap Shift to lock capitals. Hold arrows or Backspace to repeat.</p></details>
             <h3 className="pt-2 text-sm font-medium">Dictation</h3>
-            {tiny&&<fieldset className="space-y-2" disabled={recording||processing}>
-              <legend className="text-xs text-muted-foreground">English dictation on this device</legend>
-              <div className="flex gap-2">
-                {['browser','server'].map(value=><button type="button" key={value}
-                  aria-pressed={dictationMode===value}
-                  className={button+(dictationMode===value?' border-primary bg-primary/10 text-primary':'')}
-                  onClick={()=>{saveDictationLocation(value);setDictationMode(value);setSpeechRoute('');}}>
-                  {value==='browser'?'Browser':'Server'}
-                </button>)}
-              </div>
-              <p className="text-xs text-muted-foreground" role="status">{dictationMode==='browser'
-                ? 'Your browser downloads TinyASR English from PortHub (36 MB). If it cannot keep up, audio goes to your PortHub server automatically.'
-                : 'Audio goes directly to your PortHub server for English transcription.'}</p>
-            </fieldset>}
-            <div className="grid gap-3 sm:grid-cols-2">{!tiny&&<label className="text-xs text-muted-foreground">Language<SearchDropdown aria-label="Dictation language" className={input} value={language} disabled={recording} onChange={e=>setLanguage(e.target.value)}>{languages.map(value=><option value={value} key={value}>{names[value]||value.toUpperCase()}</option>)}</SearchDropdown></label>}<label className="text-xs text-muted-foreground">After each segment<SearchDropdown className={input} value={after} disabled={recording} onChange={e=>setAfter(e.target.value)}><option value="space">Space</option><option value="none">Nothing</option><option value="newline">New line (Enter)</option></SearchDropdown></label></div><div className={settingsStyles.group}><SettingSwitch label="Type while dictating" checked={live} onChange={e=>setLive(e.target.checked)} disabled={recording}/>{!tiny&&<SettingSwitch label="Translate to English" checked={translate} disabled={recording||!model?.translate} onChange={e=>setTranslate(e.target.checked)}/>}</div>
+            <div className={settingsStyles.group}>
+              {tiny&&<SettingSwitch
+                label="Use browser for dictation"
+                hint={useBrowser
+                  ? 'TinyASR English (36 MB) runs on this device. PortHub handles audio if the browser is slow or unsupported.'
+                  : 'Audio goes directly to your PortHub server for English transcription.'}
+                checked={useBrowser}
+                disabled={recording||processing}
+                onChange={event=>{
+                  const mode=event.target.checked?'browser':'server';
+                  saveDictationLocation(mode);
+                  setDictationMode(mode);
+                  setSpeechRoute('');
+                }}
+              />}
+              <SettingSwitch label="Type while dictating" checked={live} onChange={e=>setLive(e.target.checked)} disabled={recording}/>
+              {!tiny&&<SettingSwitch label="Translate to English" checked={translate} disabled={recording||!model?.translate} onChange={e=>setTranslate(e.target.checked)}/>}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">{!tiny&&<label className="text-xs text-muted-foreground">Language<SearchDropdown aria-label="Dictation language" className={input} value={language} disabled={recording} onChange={e=>setLanguage(e.target.value)}>{languages.map(value=><option value={value} key={value}>{names[value]||value.toUpperCase()}</option>)}</SearchDropdown></label>}<label className="text-xs text-muted-foreground">After each segment<SearchDropdown className={input} value={after} disabled={recording} onChange={e=>setAfter(e.target.value)}><option value="space">Space</option><option value="none">Nothing</option><option value="newline">New line (Enter)</option></SearchDropdown></label></div>
 
           </section>
           <section id="keyboard-panel-clients" role="tabpanel" aria-labelledby="keyboard-tab-clients" hidden={sheet!=='clients'} className="min-w-0 space-y-3 p-2">

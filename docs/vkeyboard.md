@@ -110,7 +110,18 @@ private-network routing policy that requires gateway traffic.
 
 VKeyboard defaults to **TinyASR English**. Existing Whisper Tiny selections
 migrate automatically, preserving the dictation switch. In **General → Dictation**
-each user can choose **Browser** (default) or **Server** on this device.
+leave **Use browser for dictation** on (default) or turn it off to always use the server on this device.
+
+VKeyboard keeps listening when you switch workspace views or browser tabs.
+The original client continues to receive live typing. Use **Stop mic** in the
+navigation bar or return to VKeyboard to finish. Mobile browsers may suspend
+microphone capture in the background.
+
+In **Terminals**, the microphone beside **New terminal** types into the focused
+shell using the same dictation preference. Pause or press Stop to insert the
+recognized words, then press Enter yourself to run a command. Speech stays in
+that pane even when broadcast input is on. Changing terminal tabs or focus
+cancels pending audio so it cannot reach a different shell.
 
 The browser starts a WebAssembly worker on microphone use. It fetches the
 runtime, English weights and Silero voice detector from the authenticated

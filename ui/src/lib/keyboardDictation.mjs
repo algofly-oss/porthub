@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 export const ENGLISH_MODEL = 'tinyasr-en';
 const preference = 'porthub.keyboard.dictation.location';
 
@@ -10,8 +12,24 @@ export function saveDictationLocation(location) {
   try { localStorage.setItem(preference, location); } catch { /* Session only. */ }
 }
 
-// One worker per keyboard. Recorder segments are already serialized by its queue.
-// Keep the original PCM available for a single server retry if a worker stalls.
+// Both dictation surfaces retain the original bytes for a single server retry.
+export async function transcribeSegment(bytes, settings, client, signal) {
+  const local = client ? await client.recognize(bytes) : null;
+  if (local !== null) return {text: local, route: 'Browser'};
+
+  const query = new URLSearchParams({
+    language: settings.language === 'hinglish' ? 'hi' : settings.language,
+    romanize: String(['en', 'hinglish'].includes(settings.language)),
+    translate: String(settings.translate),
+    model: settings.model,
+  });
+  const {data} = await axios.post('/api/keyboard/speech/transcribe?' + query, bytes, {
+    headers: {'Content-Type': 'application/octet-stream'}, timeout: 180000, signal,
+  });
+  return {text: data.text, route: settings.useBrowser ? 'Server fallback' : 'Server'};
+}
+
+// Each recorder serializes its own segments before calling the worker.
 export class BrowserDictation {
   constructor() {
     this.worker = null;

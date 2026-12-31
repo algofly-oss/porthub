@@ -12,13 +12,7 @@ exports.createKeyboardFixture=async(browser,viewport,{reducedMotion='no-preferen
  const records=[],errors=[],deviceRecords=[];let boardSocket;let held=false,transcription=0,releaseFirst,releaseSecond;
  const firstResponse=new Promise(resolve=>releaseFirst=resolve),secondResponse=new Promise(resolve=>releaseSecond=resolve);
  const firstText=`${'Earlier recognized context needs to scroll away. '.repeat(20)}THE NEWEST SPOKEN WORDS ARE VISIBLE`;
- await context.addInitScript(()=>{
-  const track={stop(){},onended:null};const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
-  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{window.fixtureMicrophoneRequests=(window.fixtureMicrophoneRequests||0)+1;return stream;}}});
-  class Node{connect(next){return next;}disconnect(){}}
-  window.AudioContext=class{constructor(){this.state='running';this.audioWorklet={addModule:async()=>{}};this.destination=new Node();}async resume(){}createMediaStreamSource(){return new Node();}createGain(){const n=new Node();n.gain={value:1};return n;}async close(){this.state='closed';}};
-  window.AudioWorkletNode=class extends Node{constructor(){super();this.port={onmessage:null};window.fixtureAudioNode=this;}};
- });
+ await installMicrophone(context);
  await context.route('**/api/**',async route=>{const req=route.request(),path=new URL(req.url()).pathname;let data;
   if(path==='/api/keyboard/targets')data={targets:[{id,name:targetKind==='esp32'?'Fixture ESP32':'Fixture desktop',kind:targetKind,platform:targetKind==='esp32'?'esp32':'macos',online:true}]};
   else if(path==='/api/keyboard/speech')data={settings:{enabled:true,model:'fixture'},models:[{id:'fixture',name:'Local fixture model',installed:true,languages:['en'],translate:false,auto_language:false}]};
@@ -28,7 +22,7 @@ exports.createKeyboardFixture=async(browser,viewport,{reducedMotion='no-preferen
  });
  await context.routeWebSocket('**/api/keyboard/control/**',socket=>{boardSocket=socket;socket.send(JSON.stringify({type:'ready',session:'local-keyboard-review-session',clipboard:true,direct:false}));if(targetKind==='esp32')socket.send(JSON.stringify({type:'device_status',bluetooth:'off'}));socket.onMessage(raw=>{const event=JSON.parse(raw);if(event.type==='device'){deviceRecords.push(event.command);if(event.command.type==='bluetooth')socket.send(JSON.stringify({type:'device_status',bluetooth:event.command.on?'waiting':'off'}));return;}if(event.type!=='input')return;const command=event.input.command;if(command.type==='release_all')held=false;if(command.type==='pointer'&&command.action==='press'&&command.button==='left')held=true;if(command.type==='pointer'&&command.action==='release'&&command.button==='left')held=false;records.push({command,held,id:event.input.id,at:Date.now()});socket.send(JSON.stringify({type:'ack',ack:{id:event.input.id,ok:true}}));});});
  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
- return {page,context,records,errors,deviceRecords,reportBluetooth:state=>boardSocket.send(JSON.stringify({type:'device_status',bluetooth:state})),firstText,releaseFirst,releaseSecond,finalText:'FINAL WORDS AFTER STOP',feed:async amplitude=>page.evaluate(amplitude=>{const pcm=new Float32Array(amplitude?8000:16000).fill(amplitude);window.fixtureAudioNode.port.onmessage({data:{pcm,rate:16000}});},amplitude),close:async()=>{releaseFirst();releaseSecond();await context.close();}};
+ return {page,context,records,errors,deviceRecords,reportBluetooth:state=>boardSocket.send(JSON.stringify({type:'device_status',bluetooth:state})),firstText,releaseFirst,releaseSecond,finalText:'FINAL WORDS AFTER STOP',feed:amplitude=>feedMicrophone(page,amplitude),close:async()=>{releaseFirst();releaseSecond();await context.close();}};
 };
 
 // Chromium's browser input pipeline creates real touch/pointer events. Observe
@@ -53,3 +47,16 @@ exports.verifyNativeBrowserTouch=async fixture=>{
  assert.equal(new Set(records.map(r=>r.id)).size,records.length,'commands have distinct transport identities');
  const proof=records.map(r=>({command:r.command,held:r.held}));await cdp.detach();return proof;
 };
+
+async function installMicrophone(context){
+ await context.addInitScript(()=>{
+  const track={stop(){},onended:null};const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{window.fixtureMicrophoneRequests=(window.fixtureMicrophoneRequests||0)+1;return stream;}}});
+  class Node{connect(next){return next;}disconnect(){}}
+  window.AudioContext=class{constructor(){this.state='running';this.audioWorklet={addModule:async()=>{}};this.destination=new Node();}async resume(){}createMediaStreamSource(){return new Node();}createGain(){const n=new Node();n.gain={value:1};return n;}async close(){this.state='closed';}};
+  window.AudioWorkletNode=class extends Node{constructor(){super();this.port={onmessage:null};window.fixtureAudioNode=this;}};
+ });
+}
+const feedMicrophone=(page,amplitude)=>page.evaluate(amplitude=>{const pcm=new Float32Array(amplitude?8000:16000).fill(amplitude);window.fixtureAudioNode.port.onmessage({data:{pcm,rate:16000}});},amplitude);
+exports.installMicrophone=installMicrophone;
+exports.feedMicrophone=feedMicrophone;

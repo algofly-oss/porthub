@@ -35,20 +35,39 @@ async function check(browser, mode) {
       await page.getByRole('tab',{name:'General',exact:true}).click();
     };
     await settings();
-    assert.equal(await button('Browser').getAttribute('aria-pressed'),'true');
+    const useBrowser = page.getByRole('switch',{name:'Use browser for dictation'});
+    assert.equal(await useBrowser.isChecked(),true);
     if (mode === 'server') {
-      await button('Server').click();
+      await useBrowser.uncheck();
       await page.reload();
       await waitForWorkspaceLayout(page);
       await settings();
-      assert.equal(await button('Server').getAttribute('aria-pressed'),'true');
+      assert.equal(await useBrowser.isChecked(),false);
     }
     await button('Close VKeyboard settings').click();
     await button('Start dictation').click();
     await button('Stop recording').waitFor();
+    if (mode === 'browser') {
+      await page.evaluate(() => {
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await button('Stop recording').waitFor();
+      await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await button('Terminals').click();
+      await button('Stop VKeyboard recording').waitFor();
+    }
     await fixture.feed(.08);
     await fixture.feed(0);
-    await button('Stop recording').click();
+    if (mode === 'browser') {
+      await button('Stop VKeyboard recording').click();
+      await button('More navigation').click();
+      await button('VKeyboard').click();
+      assert.equal(await page.evaluate(()=>window.fixtureMicrophoneRequests),1);
+    } else await button('Stop recording').click();
     const text = mode === 'browser' ? 'Browser transcript' : 'Server transcript';
     await page.getByLabel('Recognized text',{exact:true}).getByText(text,{exact:false}).waitFor();
     assert.equal(workers, mode === 'server' ? 0 : 1);

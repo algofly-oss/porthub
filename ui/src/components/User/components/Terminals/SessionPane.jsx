@@ -264,9 +264,9 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
           socket.send(bytes.subarray(i, i + 32768));
       }
       let localPaste = false;
-      function pasteFilePath(path) {
+      function pasteLocally(text) {
         localPaste = true;
-        try { term.paste(path); } finally { localPaste = false; }
+        try { term.paste(text); } finally { localPaste = false; }
       }
       function mirrorInput(bytes) {
         if (!localPaste && document.activeElement === term.textarea)
@@ -293,7 +293,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
       const chooseImage = attachImagePaste(element.current, {
         signal: controller.signal,
         status: setPasteStatus,
-        pasteFilePath,
+        pasteFilePath: pasteLocally,
         paste: text => { if (socket.readyState === WebSocket.OPEN) term.paste(text); else throw Error("The terminal disconnected. Paste again after reconnecting."); },
         upload: async file => {
           if (socket.readyState !== WebSocket.OPEN) throw Error("Wait for the terminal to connect before pasting.");
@@ -308,7 +308,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
       attachFileDrop(element.current, {
         url: `/api/ssh-sessions/${encodeURIComponent(id)}/files`, signal: controller.signal,
         ready: () => socket.readyState === WebSocket.OPEN,
-        paste: pasteFilePath,
+        paste: pasteLocally,
       });
       const presence = attachTypingPresence(term, element.current, controller.signal);
       const writeOutput = terminalOutput(term, () => disposed);
@@ -358,7 +358,7 @@ export default function SessionPane({ id, files, onFilesChange, fontSize = DEFAU
             setMessage("");
             claim();
             readyTerminal.current = term;
-            terminalActions.current.set(id, { editorCommand: command => editorFrame.current?.contentWindow?.postMessage(command, location.origin), sendTmuxKey, chooseImage, sendInput, focus: () => focusTerminal(term) });
+            terminalActions.current.set(id, { editorCommand: command => editorFrame.current?.contentWindow?.postMessage(command, location.origin), sendTmuxKey, chooseImage, sendInput, pasteDictation: pasteLocally, focus: () => focusTerminal(term) });
             if (selected.current) focusTerminal(term);
           }
         } catch {

@@ -88,6 +88,7 @@ export default function UserHome() {
   useEffect(() => {
     if (tab === "Terminals" && terminalOwner && !demo) setVisitedTerminalOwner(terminalOwner);
   }, [tab, terminalOwner, demo]);
+  const [keyboardRecording, setKeyboardRecording] = useState(null);
   const [keyboardVisited,setKeyboardVisited]=useState(false);
   useEffect(()=>{if(tab === "VKeyboard")setKeyboardVisited(true);},[tab]);
   const setTab = (nextTab) => {
@@ -126,6 +127,7 @@ export default function UserHome() {
           demo={demo}
           tab={tab}
           setTab={setTab}
+          stopDictation={tab !== "VKeyboard" && keyboardRecording?.stop}
           machineStats={machineStats}
           isAdmin={isAdmin}
         />
@@ -144,10 +146,10 @@ export default function UserHome() {
         <div hidden={tab !== "Boards"} aria-hidden={tab !== "Boards"} className="h-full min-h-0">{demo?<div className="p-6 text-sm text-muted-foreground"><Link href="/home?view=boards" className="text-primary underline">Open your workspace</Link> to create and share saved boards.</div>:<Boards active={tab === "Boards"} />}</div>
         <div hidden={tab !== "Terminals"} aria-hidden={tab !== "Terminals"} className="h-full min-h-0">
           {!demo && terminalOwner && (tab === "Terminals" || visitedTerminalOwner === terminalOwner) && (
-            <Terminals key={terminalOwner} owner={terminalOwner} active={tab === "Terminals"} />
+            <Terminals keyboardRecording={Boolean(keyboardRecording)} key={terminalOwner} owner={terminalOwner} active={tab === "Terminals"} />
           )}
         </div>
-        <div hidden={tab !== "VKeyboard"} aria-hidden={tab !== "VKeyboard"} className="h-full min-h-0">{!demo&&(tab === "VKeyboard"||keyboardVisited)&&<VKeyboard active={tab === "VKeyboard"}/>}</div>
+        <div hidden={tab !== "VKeyboard"} aria-hidden={tab !== "VKeyboard"} className="h-full min-h-0">{!demo&&(tab === "VKeyboard"||keyboardVisited)&&<VKeyboard active={tab === "VKeyboard"} onRecordingChange={setKeyboardRecording}/>}</div>
         <div hidden={tab !== "Images"} aria-hidden={tab !== "Images"} className="h-full min-h-0"><HostedImages active={tab === "Images"} /></div>
         <div hidden={tab !== "Settings"} aria-hidden={tab !== "Settings"} className="h-full min-h-0"><Settings active={tab === "Settings"} /></div>
         {isAdmin && !demo && tab === "Inference" && <Inference />}

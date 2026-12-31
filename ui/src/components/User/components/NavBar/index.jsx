@@ -1,6 +1,7 @@
 import {
   IconServer,
   IconKeyboard,
+  IconPlayerStop,
   IconCpu,
   IconTerminal2,
   IconPhoto,
@@ -23,10 +24,18 @@ export default function UserNavBar({
   tab,
   setTab,
   isAdmin,
+  stopDictation,
   collapsed = false,
   demo = false,
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const stopButton = stopDictation && (
+    <button type="button" className={`nav-item text-red-500 ${collapsed ? "md:justify-center" : ""}`}
+      aria-label="Stop VKeyboard recording" title="Stop VKeyboard recording" onClick={stopDictation}>
+      <IconPlayerStop size={19} className="shrink-0 fill-red-500 text-red-500" aria-hidden="true" />
+      <span className={collapsed ? "md:hidden" : ""}>Stop mic</span>
+    </button>
+  );
   const items = [
     ["Dashboard", "Dashboard", IconLayoutDashboard],
     ["Home", "Machines", IconServer],
@@ -82,6 +91,7 @@ export default function UserNavBar({
                 {label}
               </span>
             </button>
+            {id === "VKeyboard" && stopButton}
           </Fragment>
         ))}
       </nav>
@@ -105,6 +115,7 @@ export default function UserNavBar({
             </span>
           </button>
         ))}
+        {stopButton}
         <Popover
           opened={moreOpen}
           onChange={setMoreOpen}

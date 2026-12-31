@@ -37,6 +37,9 @@ const{createKeyboardFixture,verifyNativeBrowserTouch}=require('./keyboard-local-
    await page.waitForFunction(()=>{const e=document.querySelector('[aria-label="Recognized text"]');return e&&e.getAnimations({subtree:true}).every(a=>a.playState!=='running');});
    const tail=await caption.evaluate(element=>{const node=element.firstElementChild?.lastElementChild?.firstChild;if(!node||node.nodeType!==Node.TEXT_NODE)throw Error('caption text node absent');const range=document.createRange();range.setStart(node,Math.max(0,node.textContent.length-7));range.setEnd(node,node.textContent.length);const r=range.getBoundingClientRect(),clip=element.getBoundingClientRect();return{top:r.top,bottom:r.bottom,clipTop:clip.top,clipBottom:clip.bottom,viewport:innerHeight};});
    assert.ok(tail.bottom<=tail.clipBottom+2&&tail.bottom>tail.clipTop&&tail.bottom<=tail.viewport,'newest words are actually visible, pinned to bottom');
+   const meter=await wave.boundingBox(),preview=await caption.boundingBox();
+   assert.ok(Math.abs(meter.y+meter.height/2-preview.y-preview.height/2)<2,'waveform and text share the recording row');
+   assert.ok(preview.x+preview.width<=meter.x+1,'text fits beside the waveform');
    await page.screenshot({path:`${out}/${label}-live-recognized.png`,scale:'css'});
    await fixture.feed(.08);await fixture.feed(0);await stop.click();
    await page.screenshot({path:`${out}/${label}-processing.png`,scale:'css'});

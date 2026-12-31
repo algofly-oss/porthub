@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
-const { launchBrowser } = require("./browser.cjs");
+const { installMicrophone, feedMicrophone } = require("./keyboard-local-fixture.cjs");
+const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
 
 (async () => {
   const origin = new URL(process.env.PORTHUB_TEST_UI_URL);
@@ -17,13 +18,24 @@ const { launchBrowser } = require("./browser.cjs");
   } } } };
   const browser = await launchBrowser();
   try {
-    const page = await browser.newPage({viewport:{width:1280,height:850}});
+    const page = await browser.newPage({viewport:{width:1280,height:850},serviceWorkers:"block"});
+    await page.addInitScript(()=>{ delete Object.getPrototypeOf(navigator).serviceWorker; });
+    await installMicrophone(page.context());
+    let releaseSpeech, beganSpeech;
+    const inFlight = new Promise(resolve => beganSpeech = resolve);
+    const queuedSpeech = new Promise(resolve => releaseSpeech = resolve);
+    let segments = 0;
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/**", async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       let json;
-      if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
+      if (path === "/api/keyboard/speech") {
+        json = {settings:{model:"fixture",enabled:true},models:[{id:"fixture",languages:["en"],installed:true}]};
+      } else if (path === "/api/keyboard/speech/transcribe") {
+        if (++segments === 2) {beganSpeech();await queuedSpeech;}
+        json = {text:"echo hello\r\n"};
+      } else if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
       else if (path === "/api/ssh-sessions" && req.method() === "POST") {
         const {hostId, workspaceId} = req.postDataJSON();
         json = { id:"created", hostId, workspaceId };
@@ -87,6 +99,37 @@ const { launchBrowser } = require("./browser.cjs");
     await terminalInput("right").press("d");
     await checkBytes("abc","bc\x1b[0nd");
     assert.equal(await border(pane("left")), "solid");
+    const mic = page.getByRole("button",{name:"Dictate into terminal",exact:true});
+    const stop = page.getByRole("button",{name:"Stop terminal dictation",exact:true});
+    await terminalInput("left").press("f");
+    await page.getByLabel("Drag left pane").hover();
+    await broadcast("left").click();
+    const before = await box("left");
+    await mic.click();
+    await stop.waitFor();
+    sameBox(await box("left"),before);
+    await terminalInput("left").press("g");
+    await feedMicrophone(page,.08);
+    await feedMicrophone(page,0);
+    await stop.click();
+    await mic.waitFor();
+    await checkBytes("abcfgecho hello","bc\x1b[0ndg");
+    await page.getByLabel("Drag left pane").hover();
+    await broadcast("left").click();
+    await mic.focus();
+    await page.keyboard.press("Space");
+    await stop.waitFor();
+    await feedMicrophone(page,.08);
+    await feedMicrophone(page,0);
+    await inFlight;
+    await page.getByRole("tab",{name:"third",exact:true}).click();
+    await pane("third").waitFor();
+    releaseSpeech();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(inputs.get("live-third").join(""),"");
+    assert.equal(inputs.get("live-left").join(""),"abcfgecho hello");
+    console.log("PASS terminal dictation, unchanged viewport, manual Enter, isolated input, cancel on switch");
+    await page.getByRole("tab",{name:"workspace",exact:true}).click();
     console.log("PASS split group broadcast, focus handoff, terminal replies, receiver borders and toggle off");
     const fontSize = name => pane(name).locator(".xterm-rows").evaluate(el => getComputedStyle(el).fontSize);
     const fontTools = name => pane(name).locator("[data-terminal-surface]").getByRole("group", { name: "Terminal font size" });
@@ -162,6 +205,7 @@ const { launchBrowser } = require("./browser.cjs");
     const beforeReload = await box("right");
     await page.reload();
     await separator("horizontal").waitFor();
+    await waitForWorkspaceLayout(page);
     sameBox(await box("right"),beforeReload);
     sameBox(await box("left"),left);
     assert.equal(await fontSize("right"), "15px");

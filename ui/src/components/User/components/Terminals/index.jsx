@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
+import TerminalDictation from "./TerminalDictation";
 import ShareTerminal from "./ShareTerminal";
 import TabActions from "./TabActions";
 import Loading from "./Loading";
@@ -134,7 +135,7 @@ function FontControls({ size, change, save, saved, saving, inMenu }) {
     </div>
   );
 }
-export default function Terminals({ owner, active }) {
+export default function Terminals({ owner, active, keyboardRecording }) {
   const { colorScheme } = useMantineColorScheme();
   const preferences = useSelector(authSelector)?.preferences;
   const socket = useContext(SocketContext);
@@ -1088,6 +1089,7 @@ export default function Terminals({ owner, active }) {
         terminalActions.current.get(target)?.sendInput(bytes);
     }
   }
+  const focusedShell = visibleShell(group?.focus);
   const menuShell = panelGuests.get(menuGroup?.focus) || menuGroup?.focus;
   const geometry = group?.split ? paneGeometry(group) : null;
   function resizeDivider(divider, ratio) {
@@ -1449,6 +1451,11 @@ export default function Terminals({ owner, active }) {
           >
             <IconPlus size={18} />
           </Button>
+          {active && group && !keyboardRecording && (
+            <TerminalDictation shell={focusedShell} actions={terminalActions}
+              ready={streamPhases[focusedShell] === "ready" && !byId.get(focusedShell)?.revoked}
+              onError={setError} />
+          )}
         </div>
         {group && error && errorNotice}
         {!group && (
