@@ -1,11 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { IconLoader2, IconMicrophone, IconPlayerStop } from "@tabler/icons-react";
 import axios from "axios";
-import { Button } from "@/components/ui/button";
 import { BrowserDictation, ENGLISH_MODEL, dictationLocation, transcribeSegment } from "@/lib/keyboardDictation.mjs";
 import { VoiceRecorder } from "@/lib/keyboardRecorder.mjs";
 
-export default function TerminalDictation({ shell, actions, ready, onError }) {
+export default function useTerminalDictation({ shell, actions, ready, onError }) {
   const current = useRef(null);
   const [phase, setPhase] = useState("idle");
 
@@ -21,6 +19,7 @@ export default function TerminalDictation({ shell, actions, ready, onError }) {
   // Keep late transcripts out of a different tab, pane or reconnected PTY.
   useLayoutEffect(() => {
     setPhase("idle");
+    if (!ready) return;
     const hide = () => {
       if (document.hidden) {
         cancel();
@@ -36,7 +35,7 @@ export default function TerminalDictation({ shell, actions, ready, onError }) {
 
   async function start() {
     const target = actions.current.get(shell);
-    if (!target || current.current) return;
+    if (!ready || !target || current.current) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       onError("Microphone access requires HTTPS or localhost.");
       return;
@@ -68,6 +67,7 @@ export default function TerminalDictation({ shell, actions, ready, onError }) {
     };
     session.recorder = new VoiceRecorder({segment, failed: fail});
     current.current = session;
+    if (window.matchMedia("(pointer: fine)").matches) target.focus();
     setPhase("starting");
     try {
       const {data} = await axios.get("/api/keyboard/speech", {signal});
@@ -110,16 +110,11 @@ export default function TerminalDictation({ shell, actions, ready, onError }) {
     listening: "Stop terminal dictation",
     finishing: "Finishing dictation",
   };
-  const label = labels[phase];
-  return (
-    <Button type="button" variant="ghost" size="icon" aria-label={label}
-      title={label} disabled={!ready} aria-disabled={!ready || busy}
-      onMouseDown={event => event.preventDefault()} onClick={toggle}
-      className="h-11 w-11 shrink-0 rounded-lg focus-visible:ring-2 sm:h-8 sm:w-8 md:h-8 md:w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11">
-      {busy ? <IconLoader2 size={17} className="motion-safe:animate-spin" aria-hidden="true"/> :
-        phase === "idle" ? <IconMicrophone size={18} aria-hidden="true"/> :
-          <IconPlayerStop size={17} className="fill-red-500 text-red-500" aria-hidden="true"/>}
-      <span role="status" className="sr-only">{phase === "listening" ? "Listening" : busy ? label : ""}</span>
-    </Button>
-  );
+  return {
+    label: labels[phase],
+    active: phase !== "idle",
+    busy,
+    disabled: !ready || busy,
+    toggle,
+  };
 }

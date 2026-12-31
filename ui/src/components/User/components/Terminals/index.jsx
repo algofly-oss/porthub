@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 
 import SshHostEditor, { errorText } from "./SshHostEditor";
 import SessionPane from "./SessionPane";
-import TerminalDictation from "./TerminalDictation";
+import useTerminalDictation from "./useTerminalDictation";
 import ShareTerminal from "./ShareTerminal";
 import TabActions from "./TabActions";
 import Loading from "./Loading";
@@ -1089,7 +1089,14 @@ export default function Terminals({ owner, active, keyboardRecording }) {
         terminalActions.current.get(target)?.sendInput(bytes);
     }
   }
-  const focusedShell = visibleShell(group?.focus);
+  const focusedShell = group && visibleShell(group.focus);
+  const dictation = useTerminalDictation({
+    shell: focusedShell,
+    actions: terminalActions,
+    ready: Boolean(active && group && !keyboardRecording &&
+      streamPhases[focusedShell] === "ready" && !byId.get(focusedShell)?.revoked),
+    onError: setError,
+  });
   const menuShell = panelGuests.get(menuGroup?.focus) || menuGroup?.focus;
   const geometry = group?.split ? paneGeometry(group) : null;
   function resizeDivider(divider, ratio) {
@@ -1139,7 +1146,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
         {syncError && <div role="status" className="shrink-0 px-4 py-2 text-xs text-amber-500">{syncError}</div>}
         <div
           data-ssh-header
-          className="flex items-center gap-1 border-b border-border bg-background px-1"
+          className="flex min-h-11 items-center gap-1.5 border-b border-border bg-background pl-1.5 pr-2 sm:pr-4"
           onDragOver={(e) => {
             if (e.defaultPrevented) return;
             const pane = e.dataTransfer.types.includes("application/x-porthub-pane");
@@ -1179,13 +1186,11 @@ export default function Terminals({ owner, active, keyboardRecording }) {
             ref={tabstrip}
             role="tablist"
             aria-label="Terminal workspaces"
-            className="no-scrollbar flex w-max min-w-0 items-center gap-1 overflow-x-auto scroll-pl-11 py-0.5 sm:scroll-pl-28"
+            className="no-scrollbar flex w-max min-w-0 items-center gap-1.5 overflow-x-auto py-1"
           >
             <button
               role="tab"
               data-catalog-tab
-              aria-label="All Hosts"
-              title="All Hosts"
               aria-selected={!group}
               onClick={() =>
                 setLayout((old) => ({ ...old, active: "catalog" }))
@@ -1199,7 +1204,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
                     ?.focus();
                 }
               }}
-              className={`inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-sm sticky left-0 z-10 sm:h-8 ${tabs.length ? "w-10 sm:w-auto sm:px-2" : "px-2"} ${tabSurface(!group)}`}
+              className={`inline-flex h-11 w-40 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm sm:sticky sm:left-0 sm:z-10 sm:h-9 ${tabSurface(!group)}`}
             >
               <IconServer
                 size={16}
@@ -1209,13 +1214,13 @@ export default function Terminals({ owner, active, keyboardRecording }) {
                     : "text-muted-foreground"
                 }
               />{" "}
-              <span className={tabs.length ? "hidden sm:inline" : undefined}>All Hosts</span>
+              <span>All Hosts</span>
             </button>
             {tabs.map((g) => (
               <div
                 key={g.id}
                 data-tab-slot={g.id}
-                className={`relative flex h-10 w-40 max-w-40 basis-40 shrink items-center rounded-lg border sm:h-8 ${g === group ? "min-w-[8.5rem]" : "min-w-24 sm:min-w-[8.5rem]"} ${tabSurface(g === group)}`}
+                className={`relative flex h-11 w-40 min-w-[8.5rem] max-w-40 basis-40 shrink items-center rounded-lg border px-1 sm:h-9 ${tabSurface(g === group)}`}
               >
                 {drop?.id === g.id && ["before", "after"].includes(drop.type) && (
                   <span
@@ -1395,7 +1400,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
                     }
                     if (!menu) activateTab(g);
                   }}
-                  className={`inline-flex h-full min-w-0 flex-1 touch-pan-x items-center rounded-md px-1.5 text-sm ${drop?.id === g.id && drop.type === "merge" ? "ring-1 ring-inset ring-primary" : ""}`}
+                  className={`inline-flex h-full min-w-0 flex-1 touch-pan-x items-center rounded-md pl-1 pr-3 text-sm ${drop?.id === g.id && drop.type === "merge" ? "ring-1 ring-inset ring-primary" : ""}`}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="min-w-0 truncate text-left">
@@ -1407,6 +1412,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
                 {active && g === group && !byId.get(g.focus)?.recovering && (
                   <ShareTerminal
                     key={g.focus}
+                    dictation={dictation.active ? dictation : null}
                     id={g.focus}
                     name={title(g.focus)}
                     open={sharingId === g.focus}
@@ -1424,7 +1430,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
                     type="button"
                     aria-label={`Close ${title(g.ids[0])} session`}
                     onClick={() => requestClose(g.ids[0])}
-                    className="group/close order-first inline-flex h-10 w-9 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-7"
+                    className="group/close order-first inline-flex h-11 w-11 shrink-0 items-center justify-center bg-transparent text-muted-foreground hover:text-foreground sm:h-8 sm:w-8"
                   >
                     <span className="inline-flex h-6 w-6 items-center justify-center rounded-md group-hover/close:bg-accent group-focus-visible/close:bg-accent">
                       <IconX size={14} />
@@ -1435,7 +1441,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
             ))}
           </div>
           {group && connectingHost && activeConnection.current?.missingId === null && (
-            <div className="inline-flex h-10 min-w-0 max-w-40 items-center gap-1 rounded-md bg-surface px-1 text-sm sm:h-8">
+            <div className="inline-flex h-11 min-w-0 max-w-40 items-center gap-1.5 rounded-lg bg-surface px-1 text-sm sm:h-9">
               <IconButton label={`Cancel connection to ${hostNames.get(connectingHost)}`} onClick={cancelConnection}>
                 <IconX size={14} />
               </IconButton>
@@ -1447,17 +1453,12 @@ export default function Terminals({ owner, active, keyboardRecording }) {
             size="sm"
             variant="ghost"
             aria-label="New terminal"
-            className="h-11 w-11 shrink-0 px-0 sm:h-8 sm:w-8 md:h-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+            className="h-11 min-w-11 shrink-0 px-2 sm:h-9"
             disabled={!ready}
             onClick={openChooser}
           >
             <IconPlus size={18} />
           </Button>
-          {active && group && !keyboardRecording && (
-            <TerminalDictation shell={focusedShell} actions={terminalActions}
-              ready={streamPhases[focusedShell] === "ready" && !byId.get(focusedShell)?.revoked}
-              onError={setError} />
-          )}
         </div>
         {group && error && errorNotice}
         {!group && (
@@ -1773,6 +1774,7 @@ export default function Terminals({ owner, active, keyboardRecording }) {
           menu={menu}
           group={menuGroup}
           shellId={menuShell}
+          dictation={menuShell === focusedShell ? dictation : null}
           mobileFontControls={fontControls(menuShell, true)}
           canDuplicate={Boolean(duplicateHost) && !connectingHost}
           canShare={Boolean(byId.get(menuGroup.focus)) && !byId.get(menuGroup.focus)?.recovering}
