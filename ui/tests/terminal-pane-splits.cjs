@@ -18,7 +18,8 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
   } } } };
   const browser = await launchBrowser();
   try {
-    const page = await browser.newPage({viewport:{width:1280,height:850},serviceWorkers:"block"});
+    const context = await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"});
+    const page = await context.newPage();
     await page.addInitScript(()=>{ delete Object.getPrototypeOf(navigator).serviceWorker; });
     await installMicrophone(page.context());
     let releaseSpeech, beganSpeech;
@@ -34,7 +35,7 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
         json = {settings:{model:"fixture",enabled:true},models:[{id:"fixture",languages:["en"],installed:true}]};
       } else if (path === "/api/keyboard/speech/transcribe") {
         if (++segments === 2) {beganSpeech();await queuedSpeech;}
-        json = {text:"echo hello\r\n"};
+        json = {text:["echo hello\r\n","previous","left tail","third only","right only"][segments-1]};
       } else if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
       else if (path === "/api/ssh-sessions" && req.method() === "POST") {
         const {hostId, workspaceId} = req.postDataJSON();
@@ -69,12 +70,12 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
     await separator("horizontal").waitFor();
     const terminalInput = name => pane(name).locator(".xterm-helper-textarea");
     const broadcast = name => pane(name).getByRole("button", {name:"Broadcast input"});
-    async function checkBytes(left, right) {
+    async function checkBytes(left, right, third = "") {
       const until = Date.now() + 3000;
       const received = id => inputs.get("live-" + id)?.join("");
-      while (Date.now() < until && (received("left") !== left || received("right") !== right))
+      while (Date.now() < until && (received("left") !== left || received("right") !== right || received("third") !== third))
         await page.waitForTimeout(20);
-      assert.deepEqual([received("left"), received("right"), received("third")], [left, right, ""]);
+      assert.deepEqual([received("left"), received("right"), received("third")], [left, right, third]);
     }
     const border = region => region.evaluate(el => getComputedStyle(el).borderTopStyle);
     const borderColor = region => region.evaluate(el => getComputedStyle(el).borderTopColor);
@@ -104,6 +105,7 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
     const mic = page.getByRole("menuitem",{name:"Dictate into terminal",exact:true});
     assert.equal(await header.getByLabel("Dictate into terminal").count(),0);
     const actionsBox = await actions.boundingBox();
+    const terminalGlyph = await actions.locator("svg").evaluate(el=>el.innerHTML);
     const stop = page.getByRole("button",{name:"Stop terminal dictation",exact:true});
     await terminalInput("left").press("f");
     await page.getByLabel("Drag left pane").hover();
@@ -129,14 +131,56 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
     await feedMicrophone(page,.08);
     await feedMicrophone(page,0);
     await inFlight;
+    const listening = async () => {
+      await stop.waitFor();
+      assert.equal(await page.evaluate(()=>window.fixtureMicrophoneRequests),2);
+      assert.equal(await stop.locator("svg").evaluate(el=>el.innerHTML),terminalGlyph);
+      assert.equal(await stop.locator("svg").evaluate(el=>el.classList.contains("text-red-500")),true);
+    };
+    // Headless engines may leave every page visible. In that case explicitly
+    // dispatch the same hidden/visible transition as a real browser tab.
+    if (browser.browserType().name() === "chromium") {
+      // Playwright keeps background pages focused by default.
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setFocusEmulationEnabled", {enabled:false});
+    }
+    const [other] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.evaluate(()=>{window.open("about:blank", "_blank");}),
+    ]);
+    await other.bringToFront();
+    const simulated = await page.evaluate(() => {
+      if (document.hidden) return false;
+      Object.defineProperty(document,"hidden",{configurable:true,value:true});
+      document.dispatchEvent(new Event("visibilitychange"));
+      return true;
+    });
+    await feedMicrophone(page,.08);
+    await page.bringToFront();
+    if (simulated) await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await other.close();
+    await listening();
     await page.getByRole("tab",{name:"third",exact:true}).click();
     await pane("third").waitFor();
+    await listening();
+    await feedMicrophone(page,.08);
+    await feedMicrophone(page,0);
     releaseSpeech();
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    assert.equal(inputs.get("live-third").join(""),"");
-    assert.equal(inputs.get("live-left").join(""),"abcfgecho hello");
-    console.log("PASS terminal dictation, unchanged viewport, manual Enter, isolated input, cancel on switch");
+    await checkBytes("abcfgecho helloprevious left tail","bc\x1b[0ndg","third only");
     await page.getByRole("tab",{name:"workspace",exact:true}).click();
+    await pane("left").waitFor();
+    await pane("right").locator(".xterm-screen").click();
+    await listening();
+    await feedMicrophone(page,.08);
+    await stop.click();
+    await actions.waitFor();
+    await checkBytes("abcfgecho helloprevious left tail","bc\x1b[0ndgright only","third only");
+    assert.equal(segments,5);
+    console.log("PASS one mic across browser tabs, red active tab icon, pending audio pinned to original pane, new audio follows focus");
+    await pane("left").locator(".xterm-screen").click();
     console.log("PASS split group broadcast, focus handoff, terminal replies, receiver borders and toggle off");
     const fontSize = name => pane(name).locator(".xterm-rows").evaluate(el => getComputedStyle(el).fontSize);
     const fontTools = name => pane(name).locator("[data-terminal-surface]").getByRole("group", { name: "Terminal font size" });

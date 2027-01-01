@@ -12,7 +12,6 @@ import {
   IconLoader2,
   IconRobot,
   IconTerminal2,
-  IconPlayerStop,
   IconUser,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -154,12 +153,13 @@ export default function ShareTerminal({ id, name, open, onClose, onMenu, menuOpe
         className="group/actions mx-1 inline-flex h-11 min-w-[2rem] shrink-0 items-center justify-center bg-transparent outline-none sm:h-8"
       >
         <span className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-md px-1.5 transition-colors group-hover/actions:bg-accent group-focus-visible/actions:bg-accent ${menuOpen ? "bg-accent" : ""}`}>
-          {dictation ? <>
-            {dictation.busy
-              ? <IconLoader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />
-              : <IconPlayerStop size={16} className="fill-red-500 text-red-500" aria-hidden="true" />}
-            <span role="status" className="sr-only">{dictation.label}</span>
-          </> : <IconTerminal2 size={16} aria-hidden="true" className="shrink-0 text-blue-600 dark:text-blue-400" />}
+          {dictation?.busy ? (
+            <IconLoader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <IconTerminal2 size={16} aria-hidden="true"
+              className={dictation ? "shrink-0 text-red-500 dark:text-red-400" : "shrink-0 text-blue-600 dark:text-blue-400"} />
+          )}
+          {dictation && <span role="status" className="sr-only">{dictation.label} · {name}</span>}
           {people.length > 0 && (
             <span data-terminal-guests aria-label={`${people.length} guests connected`} className="inline-flex h-4 min-w-[1rem] shrink-0 items-center justify-center rounded bg-control px-1 text-[10px] font-medium leading-none tabular-nums text-muted-foreground">
               {people.length > 99 ? "99+" : people.length}

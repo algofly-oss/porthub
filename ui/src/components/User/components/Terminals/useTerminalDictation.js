@@ -16,22 +16,30 @@ export default function useTerminalDictation({ shell, actions, ready, onError })
     void session.recorder.stop(false);
   }
 
-  // Keep late transcripts out of a different tab, pane or reconnected PTY.
+  // A browser tab switch only hides the page. Leave the microphone and its
+  // in-flight requests alone until navigation, disconnect or an explicit stop.
   useLayoutEffect(() => {
     setPhase("idle");
     if (!ready) return;
-    const hide = () => {
-      if (document.hidden) {
-        cancel();
-        setPhase("idle");
-      }
+    const leave = () => {
+      cancel();
+      setPhase("idle");
     };
-    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", leave);
     return () => {
-      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", leave);
       cancel();
     };
-  }, [shell, ready]);
+  }, [ready]);
+
+  useLayoutEffect(() => {
+    const session = current.current;
+    if (!session || session.shell === shell) return;
+    // flush() emits synchronously. Seal the old pane's audio before retargeting
+    // subsequent frames, even if recognition of earlier segments is still busy.
+    session.recorder.flush();
+    session.shell = shell;
+  }, [shell]);
 
   async function start() {
     const target = actions.current.get(shell);
@@ -40,9 +48,12 @@ export default function useTerminalDictation({ shell, actions, ready, onError })
       onError("Microphone access requires HTTPS or localhost.");
       return;
     }
-    const session = { controller: new AbortController(), queue: Promise.resolve(), pending: 0 };
+    const session = {
+      shell, controller: new AbortController(), queue: Promise.resolve(), pending: 0,
+      typed: new WeakSet(),
+    };
     const { signal } = session.controller;
-    const valid = () => current.current === session && actions.current.get(shell) === target;
+    const valid = () => current.current === session && actions.current.has(session.shell);
     const fail = message => {
       if (current.current !== session) return;
       cancel();
@@ -50,17 +61,21 @@ export default function useTerminalDictation({ shell, actions, ready, onError })
       onError(message);
     };
     const segment = bytes => {
-      if (!valid()) return;
+      const destination = session.shell;
+      const receiver = actions.current.get(destination);
+      // A reconnect registers new actions even if the session ID is reused.
+      const attached = () => current.current === session && actions.current.get(destination) === receiver;
+      if (!receiver || !attached()) return;
       if (session.pending >= 3) return fail("Dictation is falling behind. Try server mode in VKeyboard.");
       session.pending++;
       session.queue = session.queue.then(async () => {
-        if (!valid()) return;
+        if (!attached()) return;
         const { text } = await transcribeSegment(bytes, session.settings, session.client, signal);
         // Dictation inserts a single line. Only the user can press Enter.
         const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
-        if (line && valid()) {
-          target.pasteDictation((session.hasText ? " " : "") + line);
-          session.hasText = true;
+        if (line && attached()) {
+          receiver.pasteDictation((session.typed.has(receiver) ? " " : "") + line);
+          session.typed.add(receiver);
         }
       }).catch(error => fail(error.response?.data?.detail || "Terminal dictation failed."))
         .finally(() => { session.pending--; });

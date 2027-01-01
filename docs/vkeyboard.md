@@ -118,12 +118,14 @@ navigation bar or return to VKeyboard to finish. Mobile browsers may suspend
 microphone capture in the background.
 
 In **Terminals**, open the blue terminal icon on the active tab and choose
-**Dictate into terminal**. It types into the focused shell using the same
-dictation preference. The icon becomes a red stop button during recording.
-Pause or press Stop to insert the
-recognized words, then press Enter yourself to run a command. Speech stays in
-that pane even when broadcast input is on. Changing terminal tabs or focus
-cancels pending audio so it cannot reach a different shell.
+**Dictate into terminal**. The icon turns red on the receiving tab. Click
+the red icon to finish. Press Enter yourself to run a command.
+
+Dictation keeps listening across browser tabs. Switching terminal tabs or
+panes sends new speech to the focused shell, even when broadcast input is on.
+Words already spoken finish in their original shell. PortHub discards pending
+text if that shell disconnects or reconnects. Leaving the Terminals workspace
+ends terminal dictation. A browser may suspend audio capture in the background.
 
 The browser starts a WebAssembly worker on microphone use. It fetches the
 runtime, English weights and Silero voice detector from the authenticated
