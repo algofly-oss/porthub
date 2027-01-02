@@ -147,7 +147,18 @@ test('manual Bluetooth off cancels window-blocked input while retaining in-fligh
  for(const x of f.sent.filter(x=>x.type==='input'))f.transport.event({type:'ack',ack:{id:x.input.id,ok:true}});await Promise.all([...pending,queued]);assert.equal(f.sent.length,5);assert.equal(f.sent[4].command.on,false);f.transport.close();
 });
 
-import {BrowserDictation, dictationLocation, saveDictationLocation} from '../src/lib/keyboardDictation.mjs';
+import {BrowserDictation, dictationLocation, saveDictationLocation, terminalDictationLine} from '../src/lib/keyboardDictation.mjs';
+
+test('terminal dictation drops pause marks without changing shell syntax', () => {
+  assert.equal(terminalDictationLine('So sometimes... It adds this…'), 'So sometimes It adds this');
+  assert.equal(terminalDictationLine('I am ... Already dictating. So. . . Maybe...\r\n'), 'I am Already dictating. So Maybe');
+  assert.equal(terminalDictationLine('... … ......'), '');
+  assert.equal(terminalDictationLine('echo hello...\r\nnext\x1b'), 'echo hello next');
+  for (const line of ['git diff main...dev', 'cd ../..', 'echo "..." ...args', 'curl host.test/v1.2.3', 'Is it working?']) {
+    assert.equal(terminalDictationLine(line), line);
+  }
+});
+
 
 test('English dictation defaults to browser and remembers an explicit server choice', t => {
   const values = new Map();

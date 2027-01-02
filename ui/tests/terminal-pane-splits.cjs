@@ -35,7 +35,7 @@ const { launchBrowser, waitForWorkspaceLayout } = require("./browser.cjs");
         json = {settings:{model:"fixture",enabled:true},models:[{id:"fixture",languages:["en"],installed:true}]};
       } else if (path === "/api/keyboard/speech/transcribe") {
         if (++segments === 2) {beganSpeech();await queuedSpeech;}
-        json = {text:["echo hello\r\n","previous","left tail","third only","right only"][segments-1]};
+        json = {text:["echo hello...\r\n","previous…","left... tail...","third only","right only"][segments-1]};
       } else if (path === "/api/ssh-hosts") json = {hosts,machines:[],groups:[]};
       else if (path === "/api/ssh-sessions" && req.method() === "POST") {
         const {hostId, workspaceId} = req.postDataJSON();

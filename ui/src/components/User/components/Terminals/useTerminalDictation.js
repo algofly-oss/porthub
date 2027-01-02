@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import axios from "axios";
-import { BrowserDictation, ENGLISH_MODEL, dictationLocation, transcribeSegment } from "@/lib/keyboardDictation.mjs";
+import { BrowserDictation, ENGLISH_MODEL, dictationLocation, terminalDictationLine, transcribeSegment } from "@/lib/keyboardDictation.mjs";
 import { VoiceRecorder } from "@/lib/keyboardRecorder.mjs";
 
 export default function useTerminalDictation({ shell, actions, ready, onError }) {
@@ -71,8 +71,7 @@ export default function useTerminalDictation({ shell, actions, ready, onError })
       session.queue = session.queue.then(async () => {
         if (!attached()) return;
         const { text } = await transcribeSegment(bytes, session.settings, session.client, signal);
-        // Dictation inserts a single line. Only the user can press Enter.
-        const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+        const line = terminalDictationLine(text);
         if (line && attached()) {
           receiver.pasteDictation((session.typed.has(receiver) ? " " : "") + line);
           session.typed.add(receiver);

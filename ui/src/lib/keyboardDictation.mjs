@@ -12,6 +12,15 @@ export function saveDictationLocation(location) {
   try { localStorage.setItem(preference, location); } catch { /* Session only. */ }
 }
 
+export function terminalDictationLine(text) {
+  // Keep the paste on one line. Only the user can press Enter.
+  const line = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
+  // TinyASR marks pauses even within a segment. Keep dots inside shell
+  // expressions (main...dev), paths and quoted literals.
+  return line.replace(/(^|[\p{L}\p{N}\s])(?:\.{3,}|…+|\. +\. +\.)(?=\s|$)/gu,
+    (_, before) => before.trim()).trim();
+}
+
 // Both dictation surfaces retain the original bytes for a single server retry.
 export async function transcribeSegment(bytes, settings, client, signal) {
   const local = client ? await client.recognize(bytes) : null;
